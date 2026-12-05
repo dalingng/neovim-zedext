@@ -63,6 +63,19 @@ if vim.fn.filereadable(csproj) ~= 1 then
     "</Project>",
   }, csproj)
 end
+-- 清空 NuGet 源：工程没有任何 PackageReference，隐式 restore 本来就不需要网络；
+-- 显式清空后即使机器在受限网络里也不会卡在 nuget.org 的超时上（那是分钟级抖动）。
+local nuget = vim.fs.joinpath(workdir, "nuget.config")
+if vim.fn.filereadable(nuget) ~= 1 then
+  vim.fn.writefile({
+    '<?xml version="1.0" encoding="utf-8"?>',
+    "<configuration>",
+    "  <packageSources>",
+    "    <clear />",
+    "  </packageSources>",
+    "</configuration>",
+  }, nuget)
+end
 local good = vim.fs.joinpath(workdir, "Good.cs")
 vim.fn.writefile({
   "class Good",
@@ -106,11 +119,29 @@ check("csharp-ls 客户端附到 cs buffer", got_client, tostring(#vim.lsp.get_c
 local t_attach = vim.uv.hrtime()
 print(("  耗时：enable→客户端 attach %.0f ms"):format((t_attach - t_enable) / 1e6))
 
-local diag_ok = vim.wait(60000, function()
+local diag_ok = vim.wait(20000, function()
   return #vim.diagnostic.get(buf_bad) > 0
 end, 200)
+local attempts = 1
+-- csharp-ls 的推送时机跟着「工程加载完成」走：冷启动时它可能整分钟一条都不推（本机与 lead
+-- 机器上都复现过 60 s 空窗口）。等不到就主动摸一次 buffer——同内容重设一遍让版本号 +1 触发
+-- didChange，再 :write 触发 didSave(includeText)——逼它重新分析当前文档。总上限 6 次 × 20 s。
+while not diag_ok and attempts < 6 do
+  attempts = attempts + 1
+  local lines = vim.api.nvim_buf_get_lines(buf_bad, 0, -1, false)
+  vim.api.nvim_buf_set_lines(buf_bad, 0, -1, false, lines)
+  vim.cmd("silent write")
+  diag_ok = vim.wait(20000, function()
+    return #vim.diagnostic.get(buf_bad) > 0
+  end, 200)
+end
 local diags = vim.diagnostic.get(buf_bad)
-print(("  耗时：attach→首条诊断 %.0f ms"):format((vim.uv.hrtime() - t_attach) / 1e6))
+print(
+  ("  耗时：attach→首条诊断 %.0f ms（摸了 %d 次 buffer）"):format(
+    (vim.uv.hrtime() - t_attach) / 1e6,
+    attempts - 1
+  )
+)
 check("真诊断送达", diag_ok and #diags > 0, vim.inspect(diags))
 if #diags > 0 then
   print(

@@ -295,10 +295,17 @@ ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-admission-csharp.lua
 ```
 
-实测耗时（同机 release）：`resolve` **0.43–0.46 s**（峰值 RSS ~25 MB）；Neovim 内 `enable` **0.44 s**；
-attach **1.2 s**；首条诊断 **3.2 s**（等 csharp-ls 用 MSBuild 载入工程）；补全往返 **0.34 s**。
+实测耗时（同机 release；工程目录全新时明显更慢，因为 csharp-ls 要隐式还原并载入工程）：
 
-两个真实边界：
+| 阶段 | 实测区间 |
+|---|---|
+| `zdext resolve` | 0.43–0.46 s，峰值 RSS ~25 MB |
+| Neovim 内 `enable` | 0.44–1.1 s |
+| attach | 1.2–3.0 s |
+| attach → 首条诊断 | 3.2–9.4 s（工程目录刚建好时偏 8–9 s，同机后续跑落到 3–4 s） |
+| 补全往返 | 0.37–1.2 s |
+
+三个真实边界：
 
 - **必须有工程文件**：csharp-ls 按 workspace 根找 `.csproj` / `.fsproj` / `.sln`，找不到直接崩
   （`Unhandled exception: no or .csproj/.fsproj or sln files found on <dir>`，进程 signal 6）。
@@ -307,6 +314,13 @@ attach **1.2 s**；首条诊断 **3.2 s**（等 csharp-ls 用 MSBuild 载入工�
 - **它会往工程目录写 `obj/` 与 `bin/`**：加载工程时跑隐式还原与构建，产物落在工程根下（不写用户
   目录）。`tests/lua/e2e-admission-csharp.lua` 的工程固定建在 `stdpath("cache")/zedext-e2e-csharp`，
   不往仓库里写东西。
+- **推送诊断的时机不可靠，必须能自愈**：csharp-ls 在工程载入完成时才推送 `publishDiagnostics`，
+  冷启动下实测出现过整分钟一条都不推的空窗口（本机与验收机上各复现过，补全同时是好的——服务端
+  活着，只是没推）。所以 `tests/lua/e2e-admission-csharp.lua` 不等死：先等 20 s，没等到就主动
+  摸一次 buffer（同内容重设让版本号 +1 触发 `didChange`，再 `:write` 触发 `didSave`），逼服务端
+  重新分析，最多 6 轮、总上限 120 s。实测「人为漏掉首次推送」时，摸一次 buffer 后 0.5–10 s 内
+  诊断就回来了。**这同时也是用户侧的行为**：csharp-ls 卡住不推时，敲一下文件（或 `:w`）就能拿到
+  诊断。
 
 另外两点小噪音：诊断文案跟 .NET 的 UI 语言走（本机 `LANG=zh_CN` 输出中文，别把措辞写死进断言）；
 `workspace_configuration` 是 `null`，csharp-ls 启动时会 warn

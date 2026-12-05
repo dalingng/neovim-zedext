@@ -52,7 +52,7 @@ end
 
 function M.on_pick(ext)
   local actions = M.actions_for(ext)
-  vim.ui.select(actions, {
+  require("zedext.picker").select(actions, {
     prompt = ext.id .. " 操作",
     format_item = function(action)
       return action.label
@@ -75,7 +75,7 @@ function M.pick()
   for _, ext in ipairs(extensions) do
     items[#items + 1] = { ext = ext, text = M.format_extension(ext) }
   end
-  vim.ui.select(items, {
+  require("zedext.picker").select(items, {
     prompt = "Zed 扩展（白名单）",
     format_item = function(item)
       return item.text

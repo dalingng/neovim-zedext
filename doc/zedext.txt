@@ -22,7 +22,7 @@ pending（见 README「未准入：lua 0.1.11」）。
   `enable(id, { settings = … })`，按扩展的 get-settings 回成 Zed LspSettings 形状）。
 
 命令 ~
-:ZedExt          打开白名单列表，选择后安装/启用/停用。
+:ZedExt          打开白名单列表（可输入过滤），选择后安装/启用/停用。
 :ZedExt refresh  清空已解析结果缓存（装好 LSP 或更新扩展后重解析）。
 :checkhealth zedext
                  检查 CLI、data_dir、已启用扩展与依赖的 LSP。
@@ -37,6 +37,15 @@ setup() 建三条默认键位（都带 desc）：
 单条设 false 只关那一条。键位只在 setup() 里建（重复 setup 幂等），
 plugin/ 加载时不会覆盖用户映射。
 
+选择器 ~
+:ZedExt 用浮窗选择器，本身不依赖任何插件。自动模式按 telescope → fzf-lua →
+snacks → 内置浮窗 取第一个可用的；一个都没有就用内置浮窗：第 1 行直接打字过滤，
+<C-n>/<C-p>/↑/↓ 移动，<CR> 选中，<Esc>/<C-c> 取消。内置浮窗零依赖，只要求
+Neovim 0.11。
+换后端：setup({ picker = "fzf-lua" })，可选 "telescope" | "fzf-lua" | "snacks" |
+"builtin" | "ui_select"。写死 ui_select 就是退回 vim.ui.select（命令行输入数字）。
+指定的后端没装或调用报错时 warn 一次并回退内置浮窗，不会让 :ZedExt 失效。
+
 enable 行为 ~
 enable(id) 会对已经打开的匹配缓冲区立即 attach（启动阶段或手动启用都不用
 重新 :e）。root_dir 按 buffer 找根：向上找 .git / Cargo.toml / composer.json /
@@ -49,6 +58,8 @@ require("zedext").setup({
   data_dir = nil,       -- 默认 stdpath("data")/zedext
   conflict = "warn",    -- warn | skip | force
   lsp_autostart = true, -- 启用后是否 vim.lsp.enable
+  picker = nil,         -- nil 自动；或 telescope | fzf-lua | snacks | builtin
+                        -- | ui_select
 })
 
 安装 ~
@@ -77,6 +88,10 @@ require("zedext").resolve(id, worktree)
 require("zedext").refresh()         清空 resolve 缓存
 require("zedext").explain_error(err, ext)
                                     把宿主错误翻成人话
+require("zedext.picker").select(items, opts, on_choice)
+                                    用同一个选择器选任意列表
+                                    （opts: prompt / format_item；
+                                    返回实际用的后端名）
 
 resolve 成功返回 ~
 { id, command, args, env = {{k, v}, ...}, init_options,

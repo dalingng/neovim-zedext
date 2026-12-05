@@ -76,6 +76,8 @@ Zed 把语言支持分成两类，这个切面决定了本插件的能力边界�
          -- 与已有配置撞车时：warn | skip | force
          conflict = "warn",
          lsp_autostart = true,
+         -- 打开文件时按 filetype 自动启用匹配的白名单扩展
+         auto_enable = true,
        })
      end,
    }
@@ -103,6 +105,18 @@ Zed 把语言支持分成两类，这个切面决定了本插件的能力边界�
 - `root_dir` 按 buffer 找根：从文件所在目录向上找 `.git` / `Cargo.toml` / `composer.json` /
   `Gemfile` / `package.json`，找不到就退到文件所在目录，最后才是 cwd；`enable` 时的 resolve
   用同一个找根函数（当前 buffer）。跨目录打开的文件不会被 LSP 判成 excluded。
+
+## 自动启用（按文件类型）
+
+装好并用 `:ZedExt` 启用扩展后，不需要每次手动开：`setup()` 会装一个 `FileType` autocmd，
+**打开文件时**才按白名单里 `supported` 扩展声明的 `filetypes` 解析并启用对应语言，启动阶段
+不再全量 spawn 子进程。
+
+- 每个扩展每会话**最多解析一次**（成功或失败都记账，不会每开一个文件都 spawn）；
+  失败只提示一次，装好 LSP 后 `:ZedExt refresh`（或 `<leader>zr`）可重试。
+- 没有扩展认领的 filetype（`text` / `markdown` 等）**一个子进程都不起**；`pending` /
+  `rejected` 的扩展不会被自动启用。
+- 完全关闭：`setup({ auto_enable = false })`；手动在 `:ZedExt` 里启用/停用的路径不受影响。
 
 ## 键位
 

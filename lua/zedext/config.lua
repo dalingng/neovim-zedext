@@ -10,6 +10,8 @@ M.defaults = {
   conflict = "warn",
   --- 启用后是否 vim.lsp.enable 自动起 LSP。
   lsp_autostart = true,
+  --- 打开文件时按 filetype 自动启用匹配的白名单扩展（每个扩展最多解析一次）。
+  auto_enable = true,
   --- 默认键位：setup() 时建立。false 关闭全部；单条设 false 关闭该条；
   --- 也可以只覆盖 rhs / desc。rhs 就是 vim.keymap.set 的第二个参数。
   keymaps = {

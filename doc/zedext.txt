@@ -39,12 +39,21 @@ enable(id) 会对已经打开的匹配缓冲区立即 attach（启动阶段或�
 Gemfile / package.json，找不到退到文件所在目录，最后才是 cwd；enable 时的
 resolve 用同一个找根函数（当前 buffer）。跨目录打开的文件不会被判 excluded。
 
+自动启用 ~
+setup() 默认装一个 FileType autocmd：打开文件时按白名单 supported 扩展声明的
+filetypes 自动解析并启用，启动阶段不再全量 spawn。每个扩展每会话最多解析一次
+（成功或失败都记账），失败只提示一次；没有扩展认领的 filetype（text / markdown
+等）一个子进程都不起，pending / rejected 的扩展不会被自动启用。
+关闭：setup({ auto_enable = false })。
+装好 LSP 后 :ZedExt refresh（或 setup 重新调用）可重置失败记录后重试。
+
 配置 ~
 require("zedext").setup({
   bin = nil,            -- 默认探测 <插件>/bin/zdext、target/release/zdext
   data_dir = nil,       -- 默认 stdpath("data")/zedext
   conflict = "warn",    -- warn | skip | force
   lsp_autostart = true, -- 启用后是否 vim.lsp.enable
+  auto_enable = true,   -- 打开文件时按 filetype 自动启用匹配扩展
 })
 
 安装 ~

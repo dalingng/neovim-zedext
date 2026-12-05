@@ -216,25 +216,6 @@ LSP 不在 PATH 时 `enable` 会报 `lsp_missing`（退出码 6）并给出缺�
   `rejected` 的扩展不会被自动启用。
 - 完全关闭：`setup({ auto_enable = false })`；手动在 `:ZedExt` 里启用/停用的路径不受影响。
 
-### 常见问题
-
-**`:ZedExt` 说「找不到 zdext CLI」** — 二进制没放在插件目录 `bin/` 下，或路径不对：
-`nvim --headless "+lua print(vim.inspect(require('zedext.config').find_bin()))" +qa` 看它找的是什么，
-用 `setup({ bin = ... })` 直接指定。
-
-**装扩展时报 `下载失败`** — 网络抖动（TLS 提前断开）现在会自动重试 3 次并打印每次原因；
-`sha256 不符` 是下载被截断或代理改写，删掉 data_dir 里该扩展目录重装一次。
-
-**装好了但补全/诊断不来** — 按顺序查：`:checkhealth zedext`（LSP 在不在 PATH）→ `:LspInfo`
-（客户端有没有 attach、`root_dir` 对不对）→ `:ZedExt refresh` 后重开文件。
-
-**扩展报 `requires_download`（退出码 5）** — 这个扩展要求宿主替它自动下载 LSP，本版不提供
-（`java` / `kotlin` / `lua` 这类）。自己把 LSP 装进 PATH 也没用：扩展取 LSP 的代码路径上就带着
-GitHub 下载调用，`resolve` 会直接失败。
-
-**主流语言（Rust/Go/Python/TS…）为什么没有** — 那些是 Zed 原生语言，不走扩展，请用
-nvim-lspconfig；清单见上文「能覆盖哪些语言，覆盖不了哪些」。
-
 ### pull 诊断（默认关闭）
 
 有些 LSP 只做 **pull 诊断**：服务端用动态注册声明 `textDocument/diagnostic`，客户端一旦宣告了
@@ -260,6 +241,25 @@ require("zedext").setup({
 开了之后 `csharp` 的语法/语义诊断（真 csharp-ls 给出）会正常出现在 `vim.diagnostic` 里。
 cold start 时服务端载入工程要几秒，插件会自己补拉；白名单里 csharp 仍是 `pending`，等「插件侧
 pull」这条验收通过后再复牌。
+
+### 常见问题
+
+**`:ZedExt` 说「找不到 zdext CLI」** — 二进制没放在插件目录 `bin/` 下，或路径不对：
+`nvim --headless "+lua print(vim.inspect(require('zedext.config').find_bin()))" +qa` 看它找的是什么，
+用 `setup({ bin = ... })` 直接指定。
+
+**装扩展时报 `下载失败`** — 网络抖动（TLS 提前断开）现在会自动重试 3 次并打印每次原因；
+`sha256 不符` 是下载被截断或代理改写，删掉 data_dir 里该扩展目录重装一次。
+
+**装好了但补全/诊断不来** — 按顺序查：`:checkhealth zedext`（LSP 在不在 PATH）→ `:LspInfo`
+（客户端有没有 attach、`root_dir` 对不对）→ `:ZedExt refresh` 后重开文件。
+
+**扩展报 `requires_download`（退出码 5）** — 这个扩展要求宿主替它自动下载 LSP，本版不提供
+（`java` / `kotlin` / `lua` 这类）。自己把 LSP 装进 PATH 也没用：扩展取 LSP 的代码路径上就带着
+GitHub 下载调用，`resolve` 会直接失败。
+
+**主流语言（Rust/Go/Python/TS…）为什么没有** — 那些是 Zed 原生语言，不走扩展，请用
+nvim-lspconfig；清单见上文「能覆盖哪些语言，覆盖不了哪些」。
 
 ## 键位
 

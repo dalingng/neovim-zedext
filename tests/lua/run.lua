@@ -223,6 +223,13 @@ local attached = vim.wait(5000, function()
 end, 50)
 check("enable 对已打开的 buffer 生效（不必重新 :e）", ok == true and attached)
 
+local gd_map = vim.fn.maparg("gd", "n", false, true)
+check(
+  "真客户端 attach 后 gd 是 buffer-local 映射且带 desc",
+  type(gd_map) == "table" and gd_map.buffer == 1 and (gd_map.desc or ""):find("zedext") ~= nil,
+  vim.inspect(gd_map)
+)
+
 for _, client in ipairs(vim.lsp.get_clients({ name = "zedext-demo" })) do
   client:stop()
 end
@@ -281,6 +288,80 @@ check(
   supported_text:find("已验证") ~= nil and supported_text:find("未准入") == nil,
   supported_text
 )
+
+-- LSP 键位：LspAttach 后只给 zdext-* 客户端建 buffer-local 映射；不覆盖用户映射；
+-- keymaps.lsp / keymaps=false 两级开关。
+local keymaps = require("zedext.keymaps")
+
+local function maparg_buf(bufnr, lhs)
+  local found = {}
+  vim.api.nvim_buf_call(bufnr, function()
+    found = vim.fn.maparg(lhs, "n", false, true)
+  end)
+  return found
+end
+
+zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false, conflict = "warn" })
+local kb1 = vim.api.nvim_create_buf(false, true)
+keymaps.attach(kb1, { name = "zedext-demo", id = 1 })
+local gd_one = maparg_buf(kb1, "gd")
+check(
+  "attach 后 5 条 buffer-local 映射存在且带 desc",
+  gd_one.desc == "zedext: 跳到定义"
+    and maparg_buf(kb1, "gD").desc == "zedext: 跳到声明"
+    and maparg_buf(kb1, "K").desc == "zedext: 悬浮文档"
+    and maparg_buf(kb1, "gl").desc == "zedext: 诊断浮窗"
+    and maparg_buf(kb1, "<C-s>").desc == "zedext: 函数签名",
+  vim.inspect(gd_one)
+)
+check(
+  "LSP 映射只作用于该 buffer",
+  gd_one.buffer == 1 and vim.fn.maparg("gd", "n", false, true).buffer ~= 1,
+  vim.inspect(gd_one)
+)
+
+local kb2 = vim.api.nvim_create_buf(false, true)
+vim.api.nvim_buf_call(kb2, function()
+  vim.keymap.set("n", "gd", function() end, { buffer = kb2, desc = "user gd" })
+end)
+keymaps.attach(kb2, { name = "zedext-demo", id = 2 })
+check(
+  "用户已有的 gd 不被覆盖",
+  maparg_buf(kb2, "gd").desc == "user gd",
+  vim.inspect(maparg_buf(kb2, "gd"))
+)
+check(
+  "用户 gd 存在时其它 4 条照样建",
+  maparg_buf(kb2, "K").desc == "zedext: 悬浮文档"
+)
+
+zedext.setup({
+  bin = fake,
+  data_dir = data_dir,
+  lsp_autostart = false,
+  keymaps = { lsp = false },
+  conflict = "warn",
+})
+local kb3 = vim.api.nvim_create_buf(false, true)
+keymaps.attach(kb3, { name = "zedext-demo", id = 3 })
+check("keymaps.lsp=false 时不建 LSP 键位", next(maparg_buf(kb3, "gd")) == nil)
+check("keymaps.lsp=false 时 .ZedExt 三条仍在", vim.fn.maparg("<leader>zx", "n") ~= "")
+
+zedext.setup({
+  bin = fake,
+  data_dir = data_dir,
+  lsp_autostart = false,
+  keymaps = false,
+  conflict = "warn",
+})
+local kb4 = vim.api.nvim_create_buf(false, true)
+keymaps.attach(kb4, { name = "zedext-demo", id = 4 })
+check("keymaps=false 时不建 LSP 键位", next(maparg_buf(kb4, "gd")) == nil)
+
+zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false, conflict = "warn" })
+for _, created_buf in ipairs({ kb1, kb2, kb3, kb4 }) do
+  pcall(vim.api.nvim_buf_delete, created_buf, { force = true })
+end
 
 -- disable
 zedext.disable("demo")

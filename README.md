@@ -267,6 +267,9 @@ nvim-lspconfig；清单见上文「能覆盖哪些语言，覆盖不了哪些」
 | `gl` | 诊断浮窗 | 插件补 |
 | `<C-s>` | 签名提示 | 插件补 |
 
+`K` 在 Neovim 0.12 里 attach 时会被 Neovim 自己挂上 `vim.lsp.buf.hover()`，效果相同，插件按
+「不覆盖已有映射」跳过，所以 `:verbose map K` 显示的 desc 可能不是本插件的。
+
 `keymaps = false` 连 `.ZedExt` 三条一起关；只要关插件补的那组用
 `setup({ keymaps = { lsp = false } })`。
 

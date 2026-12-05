@@ -2,7 +2,10 @@
 
 阶段 2 说明：真实 wasmtime 宿主已落地，只做 ABI 0.6.0–0.7.0 一个世界；
 其它版本明确返回 unsupported_abi。support.toml 里 toml 1.1.0（taplo）与 php 0.5.4
-（intelephense）已用真 LSP 跑通补全 + 诊断闭环，状态为 supported；emmylua / zig 仍是 pending。
+（intelephense）已用真 LSP 跑通补全 + 诊断闭环，状态为 supported；emmylua / zig / lua 仍是
+pending。lua 0.1.11 的扩展把取 LSP 的后备路径写成 unwrap_or(self.zed_managed_binary_path(..)?)，
+参数急切求值，PATH 里有 lua-language-server 也会调 github.latest-github-release，第一版不实现，
+故只能 pending（见 README「未准入：lua 0.1.11」）。
 只管长尾语言扩展：Rust/Go/Python/TS/C/C++ 等是 Zed 原生内置，不经扩展，请用 nvim-lspconfig。
 
 宿主边界 ~

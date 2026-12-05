@@ -123,22 +123,8 @@ fn real_extensions_end_to_end() {
         "期望 requires_download，实际 {err:?}"
     );
 
-    // lua 0.0.1 声明 ABI 0.0.6，必须被明确拒绝。
-    let lua = wasm_path(&data_dir, "lua", "0.0.1");
-    if lua.is_file() {
-        let err = host
-            .resolve(&request("lua", "0.0.1", &lua, root, "lua-language-server"))
-            .unwrap_err();
-        assert_eq!(
-            err,
-            HostError::UnsupportedAbi {
-                got: "0.0.6".into(),
-                supported: vec!["0.6.0-0.7.0".into()],
-            }
-        );
-    } else {
-        eprintln!("skip lua 负例：未安装 lua 0.0.1");
-    }
+    // ABI 0.0.6 的负例不在这里跑：它需要额外装一个旧扩展，已改由
+    // tests/abi_rejection.rs 用合成 wasm 离线覆盖（不需要网络与外部数据目录）。
 
     unsafe {
         match old_path {

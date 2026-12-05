@@ -149,8 +149,9 @@ Lua 侧把 `command + args` 拼成 `vim.lsp.config.cmd`，`env` 列表转成 map
 第一版只收语言类扩展；主题、grammar、DAP、MCP/slash command 一律不收。
 
 `status` 取值：`pending`（待准入）、`supported`（已用真 LSP 跑通闭环，见下节）、
-`rejected`（已测但不兼容，保留负例，例如 `lua 0.0.1` 声明 ABI 0.0.6，用它能够复现
-"明确拒绝"这条路径）。
+`rejected`（已测但不兼容）。白名单里不再保留"负例扩展"：ABI 不兼容必须被拒绝这条路径
+由离线测试 `crates/host/tests/abi_rejection.rs` 覆盖（合成一个声明 `0.0.6` 的最小 wasm，
+断言 `UnsupportedAbi{got:"0.0.6"}`），不需要装旧扩展、不需要网络。
 
 ## 准入记录
 
@@ -235,6 +236,37 @@ catalog，所以 attach 只要 0.7 s 而不是 5–11 s。
 不受影响，但 `intelephense.environment.includePaths` 这类配置得用户在 Neovim 侧自己写进
 `vim.lsp.config` 的 `settings`）。这是第一版的真实边界，不是 bug——要修得实现 Zed settings 映射。
 
+### 未准入：lua 0.1.11（扩展取 LSP 的写法绕不过 GitHub）
+
+`wasm_api_version` 0.7.0，`language_servers = ["lua-language-server"]`。本机 `~/.local/bin/lua-language-server`
+是 3.19.1，`zdext resolve lua` 仍然只有一条失败：
+
+```json
+{"error":"requires_download","import":"github.latest-github-release"}
+```
+
+原因在扩展源码（zed-extensions/lua `src/lua.rs`，0.1.6–0.1.11 同一写法）：
+
+```rust
+let path = binary
+    .and_then(|binary| binary.path)
+    .or_else(|| worktree.which("lua-language-server"))
+    .unwrap_or(self.zed_managed_binary_path(language_server_id)?);
+```
+
+`unwrap_or` 的参数是**急切求值**：`which` 有没有命中都先执行 `zed_managed_binary_path`，而它第一件事
+就是 `latest_github_release("LuaLS/lua-language-server")`。实测（宿主里临时打点）：
+
+```
+which(lua-language-server) = Some("/home/dng/.local/bin/lua-language-server")
+latest_github_release(LuaLS/lua-language-server) called      ← 紧随其后，仍在同一次取 LSP 里
+```
+
+把 `unwrap_or` 换成 `unwrap_or_else` 就能短路，这是扩展的写法问题，不是宿主缺能力。第一版不实现
+`github.*` 与 `download-file`，所以 lua 只能留在 `pending`：`install` 可装、`resolve` 必报
+`requires_download`（退出码 5），`zdext list` 显示「（未准入）」。要真正支持，得先开一张实现
+`github.latest-github-release` 的卡（GitHub API 在本机可达，`api.github.com` 实测 200）。
+
 ## 已知限制（第一版）
 
 - **只支持 ABI 0.6.0–0.7.0**：0.0.x 与 0.8.0 的扩展会直接报 `unsupported_abi`。
@@ -243,7 +275,8 @@ catalog，所以 attach 只要 0.7 s 而不是 5–11 s。
   （`github.latest-github-release` + `download-file`），第一版不实现。报什么错误码取决于扩展
   自己的翻译：`emmylua` 报 `requires_download`（退出码 5），`toml` 报 `host_failed`（退出码 3）
   并把扩展抛回的原因带在 `message` 里（`宿主解析失败（toml）：Failed to download latest
-  GitHub release`）。两者都表示「请自备 LSP」。
+  GitHub release`）。两者都表示「请自备 LSP」。`lua` 是例外：它连 PATH 命中时也会调 GitHub
+  （`unwrap_or` 急切求值），所以 `requires_download` 与有没有 LSP 无关。
 - 不下载 LSP、不跑 grammar（Zed 归档里是 tree-sitter 的 wasm，Neovim 吃不了 `.so` 以外的）、
   不用 nodejs 包装的扩展、不用 context server / DAP / slash command。
 - 与 nvim-lspconfig 撞车只提示、不自动禁用；用户已有 `vim.lsp.config["zedext-<id>"]` 时默认不覆盖。

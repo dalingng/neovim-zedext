@@ -84,21 +84,30 @@ host_imports = ["get-settings", "current-platform", "worktree.which"]
 PHP = "php"
 Blade = "blade"
 
-# 负例样本：lua 0.0.1 声明 ABI 0.0.6，不在第一版支持的 0.6.0–0.7.0 世界里。
-# 保留它是为了让 `zdext resolve lua` 能复现"明确拒绝"这条路径（退出码 3 +
-# unsupported_abi），而不是让用户以为 lua 扩展能用。status = "rejected"。
+# 未准入样本：lua 0.1.11 声明 ABI 0.7.0，语言服务器是 lua-language-server。
+# 旧版 lua 0.0.1 声明 ABI 0.0.6（不在支持范围），同 id 放进来会挡住真版本，已删；
+# 「ABI 不兼容必须明确拒绝」这条路径改由 crates/host/tests/abi_rejection.rs 离线覆盖。
+# 这条留在 pending 是因为实测过不去：扩展取 LSP 时把后备路径写成了
+# `binary.or_else(which).unwrap_or(self.zed_managed_binary_path(..)?)`，`unwrap_or` 的参数
+# 是急切求值——PATH 里已有 lua-language-server 也一定会调 github.latest-github-release，
+# 而第一版宿主不实现该 import，resolve 必报 requires_download（详见 README 准入记录）。
 [[extension]]
 id = "lua"
-name = "Lua（ABI 0.0.6 负例）"
-version = "0.0.1"
-abi = "0.0.6"
-archive_sha256 = "00808195b35b71c4878875e3265f9917e9721607737e55cae2f62b7fcc8d8152"
-status = "rejected"
-capabilities = []
+name = "Lua"
+version = "0.1.11"
+abi = "0.7.0"
+archive_sha256 = "cb879b1822cecf9208be174a3e1cf7fded7517ae643c6cef39a50e2430905f16"
+status = "pending"
+capabilities = ["lsp"]
 language_servers = ["lua-language-server"]
 needs_lsp_binary = "lua-language-server"
-known_limits = ["ABI 0.0.6 不在 0.6.0–0.7.0 支持范围内，resolve 会返回 unsupported_abi"]
-host_imports = []
+known_limits = [
+    "扩展请求 github.latest-github-release（急切求值，PATH 有 LSP 也照调用），第一版宿主不实现该 import → resolve 报 requires_download",
+    "LSP 需自备：lua-language-server（本机 3.19.1 实测仍不可用，原因同上）",
+    "lua 0.1.6–0.1.11 全系列同一写法，换版本绕不过去",
+]
+host_imports = ["worktree.which", "github.latest-github-release", "get-settings", "current-platform"]
 
 [extension.filetypes]
 Lua = "lua"
+EmmyLuadoc = "emmyluadoc"

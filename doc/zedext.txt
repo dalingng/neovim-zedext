@@ -2,11 +2,11 @@
 
 阶段 2 说明：真实 wasmtime 宿主已落地，只做 ABI 0.6.0–0.7.0 一个世界；
 其它版本明确返回 unsupported_abi。support.toml 里 toml 1.1.0（taplo）、php 0.5.4
-（intelephense）、ruby 0.16.22（ruby-lsp）已用真 LSP 跑通补全 + 诊断闭环，状态为
-supported；emmylua / zig / csharp / lua 仍是 pending。csharp 1.3.0（csharp-ls）只有
-补全可用：它只做 pull 诊断（diagnosticProvider），Neovim 侧这条通道收不到（动态注册
-不被接受、supports_method 为 false），零诊断，所以不能算准入；另外它必须有
-.csproj/.sln 才能起，单文件 .cs 用不了（见 README「未准入：csharp 1.3.0」）。
+（intelephense）、ruby 0.16.22（ruby-lsp）、csharp 1.3.0（csharp-ls）已用真 LSP
+跑通补全 + 诊断闭环，状态为 supported；emmylua / zig / lua 仍是 pending。
+csharp 的诊断走插件侧 pull，必须 setup({ diagnostics = { pull = { "csharp" } } })
+才拿得到（冷启动实测 4.3–11.4 s、4 条诊断，见「pull 诊断」）；另外它必须有
+.csproj/.sln 才能起，单文件 .cs 用不了（见 README「已准入：csharp 1.3.0」）。
 lua 0.1.11 的扩展把取 LSP 的后备路径写成
 unwrap_or(self.zed_managed_binary_path(..)?)，参数急切求值：PATH 里有
 lua-language-server 也会调 github.latest-github-release，第一版不实现，故只能

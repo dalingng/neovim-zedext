@@ -6,10 +6,9 @@
 --   PATH 里有 csharp-ls（dotnet tool install -g csharp-ls）
 --   PATH 里有 dotnet（csharp-ls 加载工程要 .NET SDK）
 --
--- 验的是：C# 成员补全真的返回候选；诊断**不断言**——csharp-ls 只做 pull 诊断
--- （diagnosticProvider / workspaceDiagnostics），Neovim 侧这条通道不可用（动态注册不被接受，
--- supports_method("textDocument/diagnostic") = false），用户拿不到 csharp 诊断。所以白名单里
--- csharp 是 pending，这里只把「push 0 条 / pull 不可用」打印出来当证据，不硬断言失败。
+-- 验的是：C# 成员补全真的返回候选，且 `diagnostics = { pull = { "csharp" } }` 之后 20 s 内
+-- 至少 1 条真诊断（csharp-ls 只做 pull 诊断，通道是插件侧主动 pull，见 #17）。
+-- 拿不到诊断就 FAILED——abstention 不再用打印代替断言。
 local root = vim.fn.getcwd()
 vim.opt.runtimepath:append(root)
 
@@ -52,33 +51,31 @@ end
 -- csharp-ls 必须有工程文件才能起：它按 workspace 根找 .csproj/.sln，找不到直接崩
 -- （`no or .csproj/.fsproj or sln files found`）。所以测试目录里放一个最小 csproj。
 -- 目录固定到缓存里：csharp-ls 加载工程会写 obj/ 与 bin/，别落进仓库。
+-- 整棵先删掉，保证这一轮的工程载入是冷启动（否则「首条诊断耗时」没有可比性）。
 local workdir = vim.fs.joinpath(vim.fn.stdpath("cache"), "zedext-e2e-csharp")
+vim.fn.delete(workdir, "rf")
 vim.fn.mkdir(workdir, "p")
 vim.cmd("cd " .. vim.fn.fnameescape(workdir))
 local csproj = vim.fs.joinpath(workdir, "Probe.csproj")
-if vim.fn.filereadable(csproj) ~= 1 then
-  vim.fn.writefile({
-    '<Project Sdk="Microsoft.NET.Sdk">',
-    "  <PropertyGroup>",
-    "    <TargetFramework>net10.0</TargetFramework>",
-    "    <ImplicitUsings>disable</ImplicitUsings>",
-    "  </PropertyGroup>",
-    "</Project>",
-  }, csproj)
-end
+vim.fn.writefile({
+  '<Project Sdk="Microsoft.NET.Sdk">',
+  "  <PropertyGroup>",
+  "    <TargetFramework>net10.0</TargetFramework>",
+  "    <ImplicitUsings>disable</ImplicitUsings>",
+  "  </PropertyGroup>",
+  "</Project>",
+}, csproj)
 -- 清空 NuGet 源：工程没有任何 PackageReference，隐式 restore 本来就不需要网络；
 -- 显式清空后即使机器在受限网络里也不会卡在 nuget.org 的超时上（那是分钟级抖动）。
 local nuget = vim.fs.joinpath(workdir, "nuget.config")
-if vim.fn.filereadable(nuget) ~= 1 then
-  vim.fn.writefile({
-    '<?xml version="1.0" encoding="utf-8"?>',
-    "<configuration>",
-    "  <packageSources>",
-    "    <clear />",
-    "  </packageSources>",
-    "</configuration>",
-  }, nuget)
-end
+vim.fn.writefile({
+  '<?xml version="1.0" encoding="utf-8"?>',
+  "<configuration>",
+  "  <packageSources>",
+  "    <clear />",
+  "  </packageSources>",
+  "</configuration>",
+}, nuget)
 local good = vim.fs.joinpath(workdir, "Good.cs")
 vim.fn.writefile({
   "class Good",
@@ -94,7 +91,14 @@ local bad = vim.fs.joinpath(workdir, "Bad.cs")
 vim.fn.writefile({ "class Bad", "{", "    void M( }", "}" }, bad)
 
 local zedext = require("zedext")
-zedext.setup({ bin = bin, data_dir = data_dir, conflict = "warn", lsp_autostart = true })
+zedext.setup({
+  bin = bin,
+  data_dir = data_dir,
+  conflict = "warn",
+  lsp_autostart = true,
+  -- csharp-ls 只做 pull 诊断，必须开插件侧 pull 才拿得到诊断（#17）。
+  diagnostics = { pull = { "csharp" } },
+})
 
 local t_enable = vim.uv.hrtime()
 check("enable 成功", zedext.enable("csharp") == true)
@@ -110,7 +114,8 @@ check(
 -- Neovim 侧 filetype 用 `cs`（扩展声明的是语言名 CSharp，path_suffixes 是 cs）。
 check("filetypes 含 cs", cfg ~= nil and vim.tbl_contains(cfg.filetypes or {}, "cs"))
 
--- 诊断证据（不作为断言）：先开语法错文件，等一段看有没有 push，再看 pull 通道是否可用。
+-- 诊断：先开语法错文件，20 s 内必须自己拿到诊断——测试不写文件、不手动发请求，
+-- 全靠插件自己的触发点（$/progress end / attach 后补拉）。
 vim.cmd("edit " .. vim.fn.fnameescape(bad))
 vim.bo.filetype = "cs"
 local buf_bad = vim.api.nvim_get_current_buf()
@@ -121,25 +126,28 @@ check("csharp-ls 客户端附到 cs buffer", got_client, tostring(#vim.lsp.get_c
 local t_attach = vim.uv.hrtime()
 print(("  耗时：enable→客户端 attach %.0f ms"):format((t_attach - t_enable) / 1e6))
 
--- 等 15 s：这段时间里既没有 push，Neovim 也不会自己拉（它认为服务端没声明该能力）。
-vim.wait(15000, function()
+local got_diags = vim.wait(20000, function()
   return #vim.diagnostic.get(buf_bad) > 0
 end, 200)
-local client = vim.lsp.get_clients({ bufnr = buf_bad })[1]
-local pull_supported = client ~= nil and client:supports_method("textDocument/diagnostic")
+local diags = vim.diagnostic.get(buf_bad)
 print(
-  ("  诊断通道实测（本机）：诊断 %d 条 / pull 通道 %s / server diagnosticProvider = %s"):format(
-    #vim.diagnostic.get(buf_bad),
-    pull_supported and "可用" or "不可用",
-    tostring(client ~= nil and client.server_capabilities.diagnosticProvider ~= nil)
+  ("  耗时：enable→首条诊断 %.0f ms，共 %d 条（通道：插件 pull）"):format(
+    (vim.uv.hrtime() - t_enable) / 1e6,
+    #diags
   )
 )
-print(
-  "skip - 真诊断送达：csharp-ls 只做 pull 诊断（诊文明细不 push），这条通道能不能用取决于 "
-    .. "Neovim 是否接受它的能力注册：本机 supports_method=true 时能收到，验收环境 "
-    .. "server_capabilities.diagnosticProvider=nil、supports_method=false，30 s 零诊断。"
-    .. "不可复现的证据不作为准入依据，故 csharp 在 support.toml 记 pending"
-)
+check("20 s 内收到真诊断", got_diags and #diags > 0, ("#diags=%d"):format(#diags))
+if #diags > 0 then
+  print(
+    ("  诊断样本：[%s] %s @ %d:%d"):format(
+      diags[1].source or "?",
+      diags[1].message,
+      diags[1].lnum + 1,
+      diags[1].col + 1
+    )
+  )
+  check("诊断样本非空", #(diags[1].message or "") > 0)
+end
 
 -- 成员补全：`string s` 上打 `s.ToU`，期望拿到 `ToUpper` 一类的成员。
 vim.cmd("edit " .. vim.fn.fnameescape(good))

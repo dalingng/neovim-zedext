@@ -186,6 +186,7 @@ require("zedext").setup({
 | `toml` | `taplo`（`cargo install taplo-cli` / npm / 发行版包） |
 | `php` | `intelephense`（`npm i -g intelephense`） |
 | `ruby` | `ruby-lsp`（`gem install ruby-lsp`） |
+| `csharp` | `csharp-ls`（`dotnet tool install -g csharp-ls`）+ .NET SDK；诊断要开 `diagnostics = { pull = { "csharp" } }` |
 
 LSP 不在 PATH 时 `enable` 会报 `lsp_missing`（退出码 6）并给出缺哪个二进制。装好后
 `:ZedExt refresh` 清一次解析缓存，或重启 nvim。
@@ -239,8 +240,9 @@ require("zedext").setup({
 ```
 
 开了之后 `csharp` 的语法/语义诊断（真 csharp-ls 给出）会正常出现在 `vim.diagnostic` 里。
-cold start 时服务端载入工程要几秒，插件会自己补拉；白名单里 csharp 仍是 `pending`，等「插件侧
-pull」这条验收通过后再复牌。
+cold start 时服务端载入工程要几秒，插件会自己补拉；冷启动实测 **4.3–11.4 s** 拿到 4 条诊断，
+不开 pull 时 20 s 零诊断（对照见 `tests/lua/e2e-csharp-pull.lua`）。白名单里 csharp 因此已复牌为
+`supported`（见「已准入：csharp 1.3.0」）。
 
 ### 常见问题
 
@@ -540,7 +542,7 @@ ruby-lsp 建索引，后续毫秒级）。
   再断言「无残留」。测试的 worktree 根固定到 Neovim 缓存目录（`stdpath("cache")/zedext-e2e-ruby`），
   既复用 bundle 缓存又不往仓库里写东西。
 
-### 未准入：csharp 1.3.0（补全可用，诊断拿不到）
+### 已准入：csharp 1.3.0（补全 + pull 诊断）
 
 `wasm_api_version` 0.7.0。扩展声明 3 个 language server（csharp-ls / omnisharp / roslyn），全绑语言
 `CSharp`，白名单只选 `csharp-ls`：取 LSP 的顺序是 `lsp.csharp-ls.binary.path` → `worktree.which("csharp-ls")`
@@ -549,11 +551,12 @@ ruby-lsp 建索引，后续毫秒级）。
 | 项 | 结果 |
 |---|---|
 | `zdext resolve csharp --json` | `{"command":"/home/dng/.local/bin/csharp-ls","args":[],"abi":"0.7.0"}` |
-| 补全（真实候选） | **可用**：`string s` 上打 `s.ToU` 得到 `ToUpper`（样本 `Clone, CompareTo, Contains`） |
-| 诊断（真实送达 Neovim） | **不可用**：详见下面第一条边界 |
+| 补全（真实候选） | `string s` 上打 `s.ToU` 得到 `ToUpper`（样本 `Clone, CompareTo, Contains`） |
+| 诊断（真实送达 Neovim） | `[lsp] 应输入 )` @ 3:13（4 条；通道：插件侧 pull，`diagnostics = { pull = { "csharp" } }`） |
 | 退出 | `stop_client` 后无残留 `csharp-ls` 进程 |
 
-复现（先 `dotnet tool install -g csharp-ls`，本机 0.28.0 + .NET SDK 10）：
+复现（先 `dotnet tool install -g csharp-ls`，本机 0.28.0 + .NET SDK 10；脚本自己会开
+`diagnostics.pull = { "csharp" }`，找不到诊断就 FAILED）：
 
 ```sh
 target/release/zdext install csharp --data-dir "$XDG_DATA_HOME/zedext"
@@ -562,35 +565,35 @@ ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-admission-csharp.lua
 ```
 
-实测耗时（同机 release；工程目录全新时明显更慢，因为 csharp-ls 要隐式还原并载入工程）：
+实测耗时（同机；工程目录全新时明显更慢，因为 csharp-ls 要隐式还原并载入工程）：
 
 | 阶段 | 实测区间 |
 |---|---|
 | `zdext resolve` | 0.43–0.46 s，峰值 RSS ~25 MB |
-| Neovim 内 `enable` | 0.44–1.1 s |
+| Neovim 内 `enable` | 0.44–1.1 s（冷启动 5.6 s，含 resolve 子进程） |
 | attach | 1.2–3.0 s |
+| 首条诊断（插件 pull，冷启动） | 4.3–11.4 s |
 | 补全往返 | 0.37–1.2 s |
 
 三条真实边界：
 
-- **诊断走 pull，Neovim 侧收不到 → 这就是它只能 pending 的原因**：csharp-ls 在 `initialize` 里声明
-  `diagnosticProvider`（`workspaceDiagnostics = true`），客户端一旦宣告 `textDocument.diagnostic`
-  （Neovim 0.11 默认就宣告），它就**不再发 `publishDiagnostics`**，诊断只从 `textDocument/diagnostic`
-  的响应回来。而 Neovim 对这条动态注册的处理不稳：验收环境里 attach 后
-  `client.server_capabilities.diagnosticProvider = nil`、`supports_method("textDocument/diagnostic") = false`，
-  `vim.lsp.buf_request*` 直接被拦（日志：`method "textDocument/diagnostic" is not supported by any
-  server activated for this buffer`），30 s 内零诊断。裸 stdio 探针（不宣告该能力）**5.7 s** 就能收到
-  `publishDiagnostics`，走客户端零诊断——**差异在客户端能力宣告，不在等待时间**。
-  本机另有一半概率能收到（`supports_method=true` 时 pull 会落到 `vim.diagnostic`），但同一提交在验收环境
-  复现不出来，**不可复现的证据不作为准入依据**，所以 `status = "pending"`，`tests/lua/e2e-admission-csharp.lua`
-  只把「诊断 N 条 / pull 通道可用性 / server diagnosticProvider」打印出来、不断言。
+- **诊断走 pull，必须开插件侧 pull**：csharp-ls 在 `initialize` 里声明 `diagnosticProvider`
+  （`workspaceDiagnostics = true`），客户端一旦宣告 `textDocument.diagnostic`（Neovim 0.11 默认就宣告），
+  它就**不再发 `publishDiagnostics`**，诊断只从 `textDocument/diagnostic` 的响应回来。而 Neovim 对这条
+  动态注册的处理不稳：attach 后 `client.server_capabilities.diagnosticProvider = nil`、
+  `supports_method("textDocument/diagnostic") = false`，`vim.lsp.buf_request*` 直接被拦（日志：
+  `method "textDocument/diagnostic" is not supported by any server activated for this buffer`），
+  表现为零诊断。裸 stdio 探针（不宣告该能力）**5.7 s** 就能收到 `publishDiagnostics`——**差异在客户端
+  能力宣告，不在等待时间**。插件侧 #17 用低层 `client:request` 绕开能力检查（见「pull 诊断」），
+  冷启动 **4.3–11.4 s** 拿到 4 条真诊断、不开 pull 时 20 s 零诊断，`tests/lua/e2e-csharp-pull.lua`
+  三轮对照可复现，所以这条不再挡准入。
 - **必须有工程文件**：csharp-ls 按 workspace 根找 `.csproj` / `.fsproj` / `.sln`，找不到直接崩
   （`Unhandled exception: no or .csproj/.fsproj or sln files found on <dir>`，进程 signal 6）。
   单个 `.cs` 文件用不了，项目里得有一个最小 csproj。测试用 `dotnet new console` 等价的最小
   `<Project Sdk="Microsoft.NET.Sdk">`（不需要联网 restore，csharp-ls 自己会隐式 restore/build）。
 - **它会往工程目录写 `obj/` 与 `bin/`**：加载工程时跑隐式还原与构建，产物落在工程根下（不写用户
   目录）。`tests/lua/e2e-admission-csharp.lua` 的工程固定建在 `stdpath("cache")/zedext-e2e-csharp`，
-  不往仓库里写东西。
+  每轮先整棵删掉（保证冷启动），不往仓库里写东西。
 
 ### 未准入：lua 0.1.11（扩展取 LSP 的写法绕不过 GitHub）
 
@@ -629,7 +632,7 @@ latest_github_release(LuaLS/lua-language-server) called      ← 紧随其后，
   组件模型的世界是静态类型化的，没有宽容降级。
 - **只支持「PATH 里已有 LSP」，且扩展取 LSP 的路径不能硬依赖 GitHub**：第一版不实现
   `github.*` 与 `download-file`。长尾扩展实测分两派——一派先 `worktree.which("…")`、命中就用
-  （toml / php / ruby / csharp——csharp 能 resolve 到 LSP，但诊断走 pull、Neovim 侧收不到，见准入记录），另一派在取 LSP 的路径上自己
+  （toml / php / ruby / csharp），另一派在取 LSP 的路径上自己
   去 GitHub 下二进制，这就一律
   `requires_download`（lua / kotlin / java；`api.github.com` 本身可达，是我们主动不做下载）。
   **急切求值也算硬依赖**：`lua 0.1.11` 把后备路径写成

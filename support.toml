@@ -60,6 +60,27 @@ host_imports = ["get-settings", "current-platform", "worktree.which"]
 [extension.filetypes]
 TOML = "toml"
 
+# 第二条准入样本：php 0.5.4（ABI 0.7.0），语言服务器取声明里的 intelephense。
+[[extension]]
+id = "php"
+name = "PHP"
+version = "0.5.4"
+abi = "0.7.0"
+archive_sha256 = "54d85b070efe152adabfe06f5df8b6e60b8d7ab7fa845ef1fbcea5c441f32e85"
+status = "supported"
+capabilities = ["lsp"]
+language_servers = ["intelephense"]
+needs_lsp_binary = "intelephense"
+known_limits = [
+    "需自备 LSP：npm i -g intelephense",
+    "扩展会用 get-settings 拼 workspace_configuration，我们只回 {}，所以它是 {\"intelephense\": null}——用户在 Neovim 侧自配 settings，扩展不代传",
+]
+host_imports = ["get-settings", "current-platform", "worktree.which"]
+
+[extension.filetypes]
+PHP = "php"
+Blade = "blade"
+
 # 负例样本：lua 0.0.1 声明 ABI 0.0.6，不在第一版支持的 0.6.0–0.7.0 世界里。
 # 保留它是为了让 `zdext resolve lua` 能复现"明确拒绝"这条路径（退出码 3 +
 # unsupported_abi），而不是让用户以为 lua 扩展能用。status = "rejected"。

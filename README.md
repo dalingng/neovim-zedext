@@ -6,8 +6,14 @@
 
 > **状态：阶段 2（真实 wasmtime 宿主，只做 0.6.0 世界）。**
 > 支持扩展声明 ABI **0.6.0–0.7.0**（生态里 0.7.0 占约 59%，两者合计约 68%）；
-> 其它版本明确返回 `unsupported_abi`（退出码 3）。`support.toml` 里的条目仍是 `pending`
-> （还没跑完准入），**不构成"已支持"承诺**。
+> 其它版本明确返回 `unsupported_abi`（退出码 3）。只有 `status = "supported"` 的条目算验证过，
+> 其余 `pending` 不构成"已支持"承诺。
+
+> **适用范围（重要）**：Zed 对主流语言是**原生内置**支持，不走扩展——Rust、Go、Python、
+> JavaScript/TypeScript、C/C++、Bash、YAML、CSS、JSON、Markdown 这些在 marketplace 里根本
+> 没有对应的语言服务器扩展。所以本插件**救不了主流语言**，请直接用 nvim-lspconfig。
+> 它真正能吃到的是 marketplace 里的**长尾语言扩展**：PHP、Java、Kotlin、Zig、Lua、Swift、
+> C#、Dart、Elixir、Haskell、Ruby、Nix、Dockerfile、TOML 之类。
 
 ## 组成
 
@@ -134,12 +140,14 @@ Lua 侧把 `command + args` 拼成 `vim.lsp.config.cmd`，`env` 列表转成 map
 `rejected`（已测但不兼容，保留负例，例如 `lua 0.0.1` 声明 ABI 0.0.6，用它能够复现
 "明确拒绝"这条路径）。
 
-## 准入（第一条：toml 1.1.0）
+## 准入记录
 
 判据五条，缺一条只能留在 `pending`：`zdext verify` 通过、LSP 能起、**补全有真实候选**、
 **诊断真实送达**、退出无残留进程。
 
-`toml` 1.1.0（`wasm_api_version` 0.7.0，LSP 为上游 `taplo lsp stdio`）已全部通过：
+### 已准入：toml 1.1.0
+
+`wasm_api_version` 0.7.0，LSP 为上游 `taplo lsp stdio`。
 
 | 项 | 证据 |
 |---|---|
@@ -178,6 +186,42 @@ attach 会等它超时（失败只打 warning，不影响本地 `#:schema` 校�
 顺带修掉的一个真实缺陷：`enable` 生成的 `vim.lsp.config` 原先不给 `root_dir`，Neovim 便
 不发 `workspaceFolders`，`taplo` 会把文档判成 `excluded`——既不校验也不补全。现在固定用
 resolve 所用的同一个 worktree 根。
+
+### 已准入：php 0.5.4
+
+`wasm_api_version` 0.7.0，LSP 为 `intelephense --stdio`（扩展声明里第一个 language server）。
+
+| 项 | 证据 |
+|---|---|
+| `zdext resolve php --json` | `{"command":"…/intelephense","args":["--stdio"],"abi":"0.7.0"}` |
+| 补全（真实候选） | `STREAM_BUFFER_FULL`、`STREAM_BUFFER_LINE`…（`str` 前缀） |
+| 诊断（真实送达 Neovim） | `[intelephense] Undefined function 'unknown_function_zz'.` @ 2:1 |
+| 退出 | `stop_client` 后无残留 `intelephense` 进程 |
+
+复现（先 `npm i -g intelephense`，再装扩展）：
+
+```sh
+target/release/zdext install php --data-dir "$XDG_DATA_HOME/zedext"
+target/release/zdext resolve php --worktree . --data-dir "$XDG_DATA_HOME/zedext"
+ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
+  nvim --headless -u NONE -l tests/lua/e2e-admission-php.lua
+```
+
+实测耗时（同机 release）：`enable` **0.37 s**；`enable → attach` **0.71 s**；attach → 首条诊断
+**0.10 s**；补全往返 **42 ms**。`intelephense` 冷启动比 `taplo` 快一个数量级——它不拉远程
+catalog，所以 attach 只要 0.7 s 而不是 5–11 s。
+
+#### `get-settings` 的边界（php 实测）
+
+扩展会把 `get-settings` 的结果拼进 `workspace_configuration`；我们只回 `{}`，所以解析结果是：
+
+```json
+"workspace_configuration": { "intelephense": null }
+```
+
+也就是说 **扩展无法把 Zed 里的用户设置透传给 LSP**，`intelephense` 只能吃默认配置（补全/诊断
+不受影响，但 `intelephense.environment.includePaths` 这类配置得用户在 Neovim 侧自己写进
+`vim.lsp.config` 的 `settings`）。这是第一版的真实边界，不是 bug——要修得实现 Zed settings 映射。
 
 ## 已知限制（第一版）
 
@@ -218,9 +262,11 @@ ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-real.lua
 ```
 
-准入闭环（真 CLI + 真 wasm + **真 LSP**，另外需要 PATH 里有 `taplo`）：
+准入闭环（真 CLI + 真 wasm + **真 LSP**；toml 要 PATH 里有 `taplo`，php 要 `intelephense`）：
 
 ```sh
 ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-admission.lua
+ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
+  nvim --headless -u NONE -l tests/lua/e2e-admission-php.lua
 ```

@@ -72,6 +72,24 @@ Zed 把语言支持分成两类，这个切面决定了本插件的能力边界�
 - 本插件吃的是**长尾语言扩展**——那些社区用 `zed_extension_api` 写、把 LSP 包装成 Zed 扩展的
   语言。`toml` 能成，正因为 TOML 不在原生列表里。
 
+## 除了语言服务器，Zed 扩展还能带什么
+
+Zed 扩展 manifest 能声明的类别（`zed/crates/extension/src/extension_manifest.rs`）：
+
+| 类别 | 作用 | 本插件 |
+|---|---|---|
+| `language_servers` | LSP 命令、初始化参数、settings | **支持**——本插件只做这一项 |
+| `languages` + `grammars` | 语言定义与 tree-sitter grammar（高亮） | 未做（Neovim 要编译好的 parser，见上节用 nvim-treesitter） |
+| `themes` / `icon_themes` | 编辑器配色 / 文件图标 | 未做（Zed 主题 JSON 可转 colorscheme，但 Neovim 主题生态已足够，暂不做） |
+| `snippets` | 代码片段 | 未做（可转 `vim.snippet` / LuaSnip，暂不做） |
+| `debug_adapters` / `debug_locators` | 调试适配器（DAP） | 未做（Neovim 侧要 nvim-dap 才有意义） |
+| `context_servers` | MCP 上下文服务器 | 未做（Zed 助手侧协议，无对应物） |
+| `slash_commands` | 助手斜杠命令 | 未做（无 Neovim 对应物） |
+| `language_model_providers` | AI 模型提供方 | 未做（无对应物） |
+
+所以「Zed 插件能用」在本插件里等于「Zed 语言扩展里的 LSP 能用」；其余类别要么没有 Neovim 对应物，
+要么需要另写适配层，当前版本不做。
+
 ## 组成
 
 | 部分 | 作用 |
@@ -218,6 +236,8 @@ nvim-lspconfig；清单见上文「能覆盖哪些语言，覆盖不了哪些」
 
 ## 键位
 
+### 插件自己的键位
+
 `setup()` 会建三条默认键位（都带 `desc`，`maparg` 可查）：
 
 | 键位 | 动作 |
@@ -225,6 +245,30 @@ nvim-lspconfig；清单见上文「能覆盖哪些语言，覆盖不了哪些」
 | `<leader>zx` | 扩展列表：安装 / 启用 / 停用（`:ZedExt`） |
 | `<leader>zr` | 清空解析缓存（`:ZedExt refresh`） |
 | `<leader>zh` | `:checkhealth zedext` |
+
+### LSP 通用键位
+
+任何一门语言扩展启用后，客户端 attach 到 buffer 就有下面这些键。**上半是 Neovim 0.11+ 自带的**，
+**下半由本插件补**（buffer-local，只在该 buffer 生效，不覆盖你自己设过的同名键）：
+
+| 键位 | 动作 | 来源 |
+|---|---|---|
+| `[d` / `]d` | 上一条 / 下一条诊断 | Neovim 内置 |
+| `grn` | 重命名 | Neovim 内置 |
+| `gra` | 代码动作 | Neovim 内置 |
+| `grr` | 找引用 | Neovim 内置 |
+| `gri` | 找实现 | Neovim 内置 |
+| `grt` | 找类型定义 | Neovim 内置 |
+| `gO` | 文档符号 | Neovim 内置 |
+| `grx` | 运行 codelens | Neovim 内置 |
+| `gd` | 跳到定义 | 插件补 |
+| `gD` | 跳到声明 | 插件补 |
+| `K` | 悬浮文档 | 插件补 |
+| `gl` | 诊断浮窗 | 插件补 |
+| `<C-s>` | 签名提示 | 插件补 |
+
+`keymaps = false` 连 `.ZedExt` 三条一起关；只要关插件补的那组用
+`setup({ keymaps = { lsp = false } })`。
 
 关闭全部：`require("zedext").setup({ keymaps = false })`；只关一条或改一条：
 

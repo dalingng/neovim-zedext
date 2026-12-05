@@ -42,6 +42,8 @@ function M.format_extension(ext)
   local mark = ""
   if ext.status == "pending" then
     mark = "（未准入）"
+  elseif ext.status == "supported" then
+    mark = "（已验证）"
   elseif ext.status == "rejected" then
     mark = "（ABI 不兼容，仅作负例）"
   end

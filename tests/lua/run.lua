@@ -148,6 +148,20 @@ check(
 result, msg = enable_error("host_failed")
 check("host_failed 时给出兜底提示", result == false and msg:find("解析失败") ~= nil, msg)
 
+-- 列表渲染：supported 要能一眼看出「已验证」，其余状态不加这句。
+local list = require("zedext.list")
+local supported_text = list.format_extension({
+  id = "toml",
+  name = "TOML",
+  version = "1.1.0",
+  status = "supported",
+})
+check(
+  "supported 标注为（已验证）",
+  supported_text:find("已验证") ~= nil and supported_text:find("未准入") == nil,
+  supported_text
+)
+
 -- disable
 zedext.disable("demo")
 check("disable 清除 enabled 状态", zedext.is_enabled("demo") == false)

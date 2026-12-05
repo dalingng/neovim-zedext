@@ -1,7 +1,8 @@
 *zedext.txt*  Zed 扩展白名单 + Neovim LSP 映射
 
 阶段 2 说明：真实 wasmtime 宿主已落地，只做 ABI 0.6.0–0.7.0 一个世界；
-其它版本明确返回 unsupported_abi。support.toml 中条目仍为 pending（待准入）。
+其它版本明确返回 unsupported_abi。support.toml 里 toml 1.1.0 已用真 LSP
+（taplo）跑通补全 + 诊断闭环，状态为 supported；emmylua / zig 仍是 pending。
 
 宿主边界 ~
 - 只支持扩展声明 ABI 0.6.0–0.7.0（0.0.x 与 0.8.0 直接拒绝）。

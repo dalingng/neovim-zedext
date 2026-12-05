@@ -130,8 +130,54 @@ Lua 侧把 `command + args` 拼成 `vim.lsp.config.cmd`，`env` 列表转成 map
 准入必须同时满足：`zdext verify` 通过、LSP 能起、补全/诊断有真实响应、filetype 映射正确、退出无残留。
 第一版只收语言类扩展；主题、grammar、DAP、MCP/slash command 一律不收。
 
-`status` 取值：`pending`（待准入）、`rejected`（已测但不兼容，保留负例，例如 `lua 0.0.1`
-声明 ABI 0.0.6，用它能够复现"明确拒绝"这条路径）。
+`status` 取值：`pending`（待准入）、`supported`（已用真 LSP 跑通闭环，见下节）、
+`rejected`（已测但不兼容，保留负例，例如 `lua 0.0.1` 声明 ABI 0.0.6，用它能够复现
+"明确拒绝"这条路径）。
+
+## 准入（第一条：toml 1.1.0）
+
+判据五条，缺一条只能留在 `pending`：`zdext verify` 通过、LSP 能起、**补全有真实候选**、
+**诊断真实送达**、退出无残留进程。
+
+`toml` 1.1.0（`wasm_api_version` 0.7.0，LSP 为上游 `taplo lsp stdio`）已全部通过：
+
+| 项 | 证据 |
+|---|---|
+| `zdext verify toml` | `{"command":"…/taplo","id":"toml","ok":true}` |
+| 解析出的 LSP 命令 | `/home/dng/.local/bin/taplo lsp stdio` |
+| 补全（真实候选） | `port`、`host`（来自文档 `#:schema` 指向的 JSON Schema） |
+| 诊断（真实送达 Neovim） | `expected "]"` @ 1:8（语法错误文件） |
+| 退出 | `stop_client` 后无残留 `taplo lsp stdio` 进程 |
+
+复现（先 `cargo install taplo-cli --locked`，再装扩展）：
+
+```sh
+target/release/zdext install toml --data-dir "$XDG_DATA_HOME/zedext"
+target/release/zdext resolve toml --worktree . --data-dir "$XDG_DATA_HOME/zedext"
+ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
+  nvim --headless -u NONE -l tests/lua/e2e-admission.lua
+```
+
+`tests/lua/e2e-admission.lua` 缺 `ZDEXT_BIN` / 扩展 / `taplo` 任一条件就 SKIP 并以 0 退出。
+
+实测耗时（本机 x86_64 Linux，release 构建）：
+
+| 指标 | 数值 |
+|---|---|
+| `zdext install toml`（从零，含下载 2 MB 归档） | 20.0 s |
+| `zdext resolve toml`（含 wasm 实例化） | 0.28–0.29 s，峰值 RSS ~26 MB |
+| Neovim 内 `enable`（含 resolve 子进程） | 0.3–0.6 s |
+| 开 buffer → taplo 客户端 attach | 5–11 s（taplo 启动时会拉 schemastore catalog，受限网络下更久） |
+| attach → 首条诊断 | 2–28 ms |
+| 一次补全往返 | 1–9 ms |
+
+已知环境因素：`taplo` 冷启动会请求 `https://www.schemastore.org` 的 catalog，网络受限时
+attach 会等它超时（失败只打 warning，不影响本地 `#:schema` 校验与补全）；同一进程复用后
+不再重复请求。
+
+顺带修掉的一个真实缺陷：`enable` 生成的 `vim.lsp.config` 原先不给 `root_dir`，Neovim 便
+不发 `workspaceFolders`，`taplo` 会把文档判成 `excluded`——既不校验也不补全。现在固定用
+resolve 所用的同一个 worktree 根。
 
 ## 已知限制（第一版）
 
@@ -168,4 +214,11 @@ ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext cargo test -p zedext-host --test real_
 ```sh
 ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-real.lua
+```
+
+准入闭环（真 CLI + 真 wasm + **真 LSP**，另外需要 PATH 里有 `taplo`）：
+
+```sh
+ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
+  nvim --headless -u NONE -l tests/lua/e2e-admission.lua
 ```

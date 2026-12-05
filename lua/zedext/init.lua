@@ -282,6 +282,10 @@ function M.enable(id)
   local lsp_config = {
     cmd = cmd,
     filetypes = filetypes,
+    -- 必须给 root_dir：Neovim 只会把「有根的客户端」作为 workspaceFolders 发过去，
+    -- 而 taplo 这类 LSP 拿不到 workspace 就把文档判成 excluded（不校验、不给补全）。
+    -- 与 resolve 用同一个 worktree 根，保证扩展看到的项目边界和 LSP 一致。
+    root_dir = vim.fn.getcwd(),
   }
   if resolved.env and #resolved.env > 0 then
     local env = {}

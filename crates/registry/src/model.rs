@@ -108,12 +108,18 @@ Other = "demo"
         assert!(list.find("emmylua").is_some());
         assert!(list.find("zig").is_some());
         for ext in &list.extension {
-            // pending = 待准入；rejected = 已测但不兼容（负例样本，不得宣称支持）。
+            // pending = 待准入；supported = 已用真 LSP 验过；rejected = 已测但不兼容（负例样本）。
             assert!(
-                ext.status == "pending" || ext.status == "rejected",
-                "{} 的状态必须是 pending 或 rejected，实际 {}",
+                ext.status == "pending" || ext.status == "supported" || ext.status == "rejected",
+                "{} 的状态必须是 pending、supported 或 rejected，实际 {}",
                 ext.id,
                 ext.status
+            );
+            // 宣称 supported 必须有可复现的归档校验和，否则别人装不到同一份字节。
+            assert!(
+                ext.status != "supported" || !ext.archive_sha256.is_empty(),
+                "{} 已标 supported 却没有 archive_sha256",
+                ext.id
             );
             assert!(
                 ext.archive_sha256.is_empty()

@@ -1,7 +1,8 @@
 # zdext 白名单：只收我们逐个测过、满足准入判据的语言类扩展。
 # 准入门槛见 design thread（LSP 能起、补全/诊断有响应、filetype 映射正确、退出无残留）。
-# status = "pending" 表示尚未跑完准入，不得对外称"已支持"；archive_sha256 留空时
-# `zdext install <id>` 只打印实测 sha256 并以 0 退出，回填后重跑才会解包。
+# status = "pending" 表示尚未跑完准入，不得对外称"已支持"；"supported" 表示已用真 LSP
+# 跑通补全 + 诊断闭环（证据见 README「准入」与 tests/lua/e2e-admission.lua）。
+# archive_sha256 留空时 `zdext install <id>` 只打印实测 sha256 并以 0 退出，回填后重跑才会解包。
 
 [[extension]]
 id = "emmylua"
@@ -36,6 +37,28 @@ host_imports = ["worktree.which", "worktree.root-path", "worktree.shell-env", "g
 
 [extension.filetypes]
 Zig = "zig"
+
+# 第一条准入样本：toml 1.1.0 的 language server 是 taplo（crates.io 的 taplo-cli，MIT）。
+# 真补全 + 真诊断验过之后才把 status 改成 supported（见 README「准入」一节）。
+[[extension]]
+id = "toml"
+name = "TOML"
+version = "1.1.0"
+abi = "0.7.0"
+archive_sha256 = "bd8d0386f2619f0739c0a52dd772283986c13499a47e48927c3aedd08be96665"
+status = "supported"
+capabilities = ["lsp"]
+language_servers = ["taplo"]
+needs_lsp_binary = "taplo"
+known_limits = [
+    "LSP 需自备：cargo install taplo-cli --locked",
+    "PATH 里没有 taplo 时扩展会去 GitHub 下载，第一版不实现，表现为 host_failed 而非 requires_download",
+]
+# 归档还声明了 dap / context-server / slash-command / process 等接口，解析路径不调用。
+host_imports = ["get-settings", "current-platform", "worktree.which"]
+
+[extension.filetypes]
+TOML = "toml"
 
 # 负例样本：lua 0.0.1 声明 ABI 0.0.6，不在第一版支持的 0.6.0–0.7.0 世界里。
 # 保留它是为了让 `zdext resolve lua` 能复现"明确拒绝"这条路径（退出码 3 +

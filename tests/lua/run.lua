@@ -1145,7 +1145,7 @@ local ca_items = {
   { action = { title = "Organize Imports" }, ctx = { bufnr = 0 } },
   { action = { title = "Add test for target" }, ctx = {} },
   { action = { title = "Server Only Action" }, ctx = {} },
-  { action = { title = "Suppress this warning" }, ctx = {}, disabled = true },
+  { action = { title = "Suppress this warning", disabled = { reason = "nope" } }, ctx = {} },
 }
 local picked_cn, picker_calls = {}, 0
 local saved_picker_select = picker_mod.select
@@ -1183,18 +1183,29 @@ check(
   picked_cn.opts.format_item(ca_items[3])
 )
 check(
-  "disabled 动作标（不可用）",
+  "action.disabled 标（不可用）",
   picked_cn.opts.format_item(ca_items[4])
     == "忽略警告 this warning（Suppress this warning）（不可用）",
   picked_cn.opts.format_item(ca_items[4])
+)
+check(
+  "action.disabled 为 nil 时不加（不可用）",
+  picked_cn.opts.format_item({ action = { title = "Quick Fix" }, ctx = {} })
+    == "快速修复（Quick Fix）",
+  picked_cn.opts.format_item({ action = { title = "Quick Fix" }, ctx = {} })
 )
 
 local first_on_choice = picked_cn.on_choice
 first_on_choice(ca_items[4])
 check(
   "选中回传原始 item（disabled 语义保留）与 index",
-  ca_chosen.item == ca_items[4] and ca_chosen.index == 4 and ca_chosen.item.disabled == true,
-  vim.inspect({ index = ca_chosen.index, disabled = ca_chosen.item and ca_chosen.item.disabled })
+  ca_chosen.item == ca_items[4]
+    and ca_chosen.index == 4
+    and ca_chosen.item.action.disabled.reason == "nope",
+  vim.inspect({
+    index = ca_chosen.index,
+    disabled = ca_chosen.item and ca_chosen.item.action.disabled,
+  })
 )
 
 ca_chosen = {}

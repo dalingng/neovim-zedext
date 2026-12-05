@@ -55,12 +55,13 @@ function M.translate(title)
   return nil
 end
 
---- picker 的条目文案：`中文注解（English title）`；disabled 再标「不可用」。
+--- picker 的条目文案：`中文注解（English title）`；CodeAction.disabled 再标「不可用」。
 function M.format_item(item)
   local title = action_title(item)
   local zh = M.translate(title)
   local text = zh and (zh .. "（" .. title .. "）") or title
-  if type(item) == "table" and item.disabled then
+  local action = type(item) == "table" and item.action or nil
+  if type(action) == "table" and action.disabled then
     text = text .. "（不可用）"
   end
   return text

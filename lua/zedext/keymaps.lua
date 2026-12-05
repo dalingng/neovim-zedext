@@ -6,9 +6,13 @@ local M = {}
 
 local GROUP = "zedext_lsp_keymaps"
 
---- 5 条默认映射：动作包一层函数，按键时才 require/取 vim.lsp.buf（和内置映射一致）。
+--- 默认映射：动作包一层函数，按键时才 require/取 vim.lsp.buf（和内置映射一致）。
+--- name 是 keymaps.lsp 里覆盖键位的键；any_client 映射对任何 LSP 客户端都建，
+--- 其余只建在 zdext-* 客户端 attach 的 buffer 上；default_desc 表示「这是 Neovim
+--- 内置默认映射，可以覆盖」，用户自己 set 过的同名映射仍然跳过。
 local MAPS = {
   {
+    name = "definition",
     lhs = "gd",
     desc = "zedext: 跳到定义",
     action = function()
@@ -16,6 +20,7 @@ local MAPS = {
     end,
   },
   {
+    name = "declaration",
     lhs = "gD",
     desc = "zedext: 跳到声明",
     action = function()
@@ -23,6 +28,7 @@ local MAPS = {
     end,
   },
   {
+    name = "hover",
     lhs = "K",
     desc = "zedext: 悬浮文档",
     action = function()
@@ -30,6 +36,7 @@ local MAPS = {
     end,
   },
   {
+    name = "diagnostics",
     lhs = "gl",
     desc = "zedext: 诊断浮窗",
     action = function()
@@ -37,13 +44,53 @@ local MAPS = {
     end,
   },
   {
+    name = "signature",
     lhs = "<C-s>",
     desc = "zedext: 函数签名",
     action = function()
       vim.lsp.buf.signature_help()
     end,
   },
+  {
+    name = "references",
+    lhs = "grr",
+    desc = "zedext: 引用列表（浮窗）",
+    action = function()
+      require("zedext.references").show()
+    end,
+    -- 原生语言（gopls / rust-analyzer）也要能按，所以不限 zdext-* 客户端
+    any_client = true,
+    -- grr 是 Neovim 内置默认映射：内置的要覆盖，用户自己 set 过的要保留
+    default_desc = "vim.lsp.buf.references()",
+  },
 }
+
+--- keymaps.lsp 可以是 true / false / 表；表里按 name 覆盖键位，false 表示不绑。
+local function lhs_for(spec, keymaps)
+  local lsp = type(keymaps) == "table" and keymaps.lsp or nil
+  if type(lsp) == "table" then
+    local value = lsp[spec.name]
+    if value == false then
+      return nil
+    end
+    if type(value) == "string" and value ~= "" then
+      return value
+    end
+  end
+  return spec.lhs
+end
+
+--- 目标 buffer 里这个键位是不是 Neovim 内置默认映射（内置的可以覆盖）。
+local function builtin_default(bufnr, lhs, spec)
+  if spec.default_desc == nil then
+    return false
+  end
+  local info = {}
+  vim.api.nvim_buf_call(bufnr, function()
+    info = vim.fn.maparg(lhs, "n", false, true)
+  end)
+  return type(info) == "table" and (info.desc or "") == spec.default_desc
+end
 
 --- `keymaps = false` 整组关；`keymaps = { lsp = false }` 只关这一组。
 function M.enabled(options)
@@ -82,24 +129,27 @@ local function mapped(bufnr, lhs)
   return type(found) == "table" and next(found) ~= nil
 end
 
---- 给一个 buffer 建映射；client 必须是 zdext-*（别的 LSP 客户端不碰）。
+--- 给一个 buffer 建映射。zedext-* 客户端全建；别的 LSP 客户端只建 any_client 的那几个
+--- （`grr` 引用列表对原生语言也要能用）。
 function M.attach(bufnr, client)
-  if not client or type(client.name) ~= "string" or not client.name:match("^zedext%-") then
+  if not client or type(client.name) ~= "string" then
     return
   end
+  local zedext_client = client.name:match("^zedext%-") ~= nil
   if not vim.api.nvim_buf_is_valid(bufnr) then
     return
   end
-  if not M.enabled(config.ensure()) then
+  local options = config.ensure()
+  if not M.enabled(options) then
     return
   end
   local created = installed[bufnr] or {}
   installed[bufnr] = created
   vim.api.nvim_buf_call(bufnr, function()
     for _, spec in ipairs(MAPS) do
-      local lhs = spec.lhs
-      if not created[lhs] then
-        if mapped(bufnr, lhs) then
+      local lhs = lhs_for(spec, options.keymaps)
+      if lhs ~= nil and not created[lhs] and (zedext_client or spec.any_client) then
+        if mapped(bufnr, lhs) and not builtin_default(bufnr, lhs, spec) then
           created[lhs] = "skipped"
           vim.notify(("zedext: %s 已有映射，跳过"):format(lhs), vim.log.levels.DEBUG)
         else
@@ -131,7 +181,7 @@ function M.setup(options)
     end,
   })
   for _, client in ipairs(vim.lsp.get_clients()) do
-    if type(client.name) == "string" and client.name:match("^zedext%-") then
+    if type(client.name) == "string" then
       for _, bufnr in ipairs(vim.lsp.get_buffers_by_client_id(client.id)) do
         M.attach(bufnr, client)
       end

@@ -34,18 +34,33 @@ setup() 建三条默认键位（都带 desc）：
   <leader>zx     扩展列表（安装 / 启用 / 停用）
   <leader>zr     清空解析缓存
   <leader>zh     :checkhealth zedext
-LSP 通用键位（buffer-local，只建在 zdext 客户端 attach 的 buffer 上）：
+LSP 通用键位（buffer-local，LSP attach 到 buffer 时建）：
   gd             跳到定义
   gD             跳到声明
   K              悬浮文档
   gl             诊断浮窗
   <C-s>          函数签名
-只对 zdext-* 客户端生效，不覆盖用户已设过的同名映射；关闭这一组：
+  grr            引用列表（浮窗）
+前五条只建在 zdext-* 客户端 attach 的 buffer 上；grr 对任何 LSP 都建（原生语言也要
+能用）。已存在同名映射就跳过，但 grr 例外：Neovim 内置的那个默认映射会被插件覆盖，
+用户自己 set 过的 grr 则保留。关闭这一组：
   setup({ keymaps = { lsp = false } })
+只动 grr：
+  setup({ keymaps = { lsp = { references = false } } })   不绑
+  setup({ keymaps = { lsp = { references = "gr" } } })    改绑（gr 是前缀，要等
+                                                          timeoutlen 才触发）
 关闭全部：setup({ keymaps = false })；只改一条：
   keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } }
 单条设 false 只关那一条。键位只在 setup() 里建（重复 setup 幂等），
 plugin/ 加载时不会覆盖用户映射。
+
+引用列表 ~
+grr 打开当前符号的引用/调用列表，浮窗与 :ZedExt 同一套组件：标题「引用 <符号>
+（条数） · 操作提示」，每条 `相对路径:行: 代码`，定义排最前，其余按文件 → 行号排序；
+↑/↓（或 <C-n>/<C-p>）移动，<CR> 跳过去并关窗，<Esc>/<C-c>/q 关。
+没有 LSP 客户端时提示「这个 buffer 没有 LSP 客户端」，符号没有引用时提示「<符号>
+没有引用」，都不弹空窗。请求走 textDocument/definition + textDocument/references，
+位置参数与编码换算用 Neovim 自己的实现。
 
 选择器 ~
 :ZedExt 用浮窗选择器，本身不依赖任何插件。自动模式按 telescope → fzf-lua →
@@ -97,6 +112,7 @@ require("zedext").setup({
   auto_enable = true,   -- 打开文件时按 filetype 自动启用匹配扩展
   picker = nil,         -- nil 自动；或 telescope | fzf-lua | snacks | builtin
                         -- | ui_select
+  keymaps = nil,        -- 见「键位」；lsp = { references = false | "gr" } 只动 grr
   native = false,       -- 原生语言 LSP 预设：false | true | 表（见「原生语言」）
   diagnostics = { pull = {} }, -- 客户端侧主动 pull 诊断的扩展 id（默认空）
 })

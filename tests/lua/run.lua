@@ -860,6 +860,242 @@ vim.lsp.enable = orig_enable_native
 vim.notify = saved_notify
 zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false })
 
+-- 引用列表（references.lua）与 grr 键位
+local references = require("zedext.references")
+local lsp_keymaps = require("zedext.keymaps")
+local picker_mod = require("zedext.picker")
+
+local ref_dir = vim.fs.joinpath(root, ".agent", "tmp", "refs")
+vim.fn.mkdir(ref_dir, "p")
+local ref_file = vim.fs.joinpath(ref_dir, "main.go")
+vim.fn.writefile({
+  "package main",
+  "",
+  "func target() {}",
+  "",
+  "func main() {",
+  "\ttarget()",
+  "}",
+}, ref_file)
+local ref_uri = vim.uri_from_fname(ref_file)
+
+local function location(lnum)
+  return {
+    uri = ref_uri,
+    range = {
+      start = { line = lnum - 1, character = 0 },
+      ["end"] = { line = lnum - 1, character = 5 },
+    },
+  }
+end
+
+--- 装一套假 LSP：clients 决定有没有客户端，results 决定返回什么。
+local function stub_lsp(opts)
+  opts = opts or {}
+  local clients = opts.clients or { { id = 1, name = "gopls", offset_encoding = "utf-16" } }
+  local original = {
+    get_clients = vim.lsp.get_clients,
+    get_client_by_id = vim.lsp.get_client_by_id,
+    request_all = vim.lsp.buf_request_all,
+    select = picker_mod.select,
+  }
+  vim.lsp.get_clients = function(filter)
+    if filter ~= nil and filter.method ~= nil then
+      return opts.supports_references == false and {} or clients
+    end
+    return clients
+  end
+  vim.lsp.get_client_by_id = function(id)
+    return { id = id, name = "gopls", offset_encoding = "utf-16" }
+  end
+  vim.lsp.buf_request_all = function(_, method, _, handler)
+    if method == "textDocument/definition" then
+      handler({ [1] = { result = opts.definitions or {} } })
+    else
+      handler({ [1] = { result = opts.references or {} } })
+    end
+  end
+  local ref_picked = {}
+  picker_mod.select = function(items, picker_opts, on_choice)
+    ref_picked.items = items
+    ref_picked.opts = picker_opts
+    ref_picked.on_choice = on_choice
+    return "builtin", nil
+  end
+  return ref_picked,
+    function()
+      vim.lsp.get_clients = original.get_clients
+      vim.lsp.get_client_by_id = original.get_client_by_id
+      vim.lsp.buf_request_all = original.request_all
+      picker_mod.select = original.select
+    end
+end
+
+-- ① 有客户端：走 picker，条目/标题/排序都对
+vim.cmd("edit " .. vim.fn.fnameescape(ref_file))
+vim.bo.filetype = "go"
+vim.api.nvim_win_set_cursor(0, { 6, 1 })
+local ref_picked, restore = stub_lsp({
+  definitions = { location(3) },
+  references = { location(6), location(3) },
+})
+native_notify = {}
+vim.notify = function(message, level)
+  native_notify[#native_notify + 1] = { msg = message, level = level }
+end
+references.show()
+restore()
+check(
+  "有客户端时引用列表走 picker",
+  ref_picked.items ~= nil and #ref_picked.items == 2,
+  vim.inspect(ref_picked.items)
+)
+check(
+  "标题含符号名与条数",
+  ref_picked.opts ~= nil
+    and ref_picked.opts.prompt:find("引用 target") ~= nil
+    and ref_picked.opts.prompt:find("（2/2）") ~= nil,
+  ref_picked.opts and ref_picked.opts.prompt
+)
+check(
+  "条目格式为 相对路径:行: 代码",
+  ref_picked.items ~= nil
+    and ref_picked.opts.format_item(ref_picked.items[2]):find("main%.go:6: target%(%)") ~= nil,
+  ref_picked.items and ref_picked.opts.format_item(ref_picked.items[2])
+)
+check(
+  "定义排在第一条，其余按行号排",
+  ref_picked.items ~= nil
+    and ref_picked.items[1].lnum == 3
+    and ref_picked.items[1].is_definition == true
+    and ref_picked.items[2].lnum == 6,
+  vim.inspect(vim.tbl_map(function(item)
+    return { item.lnum, item.is_definition }
+  end, ref_picked.items or {}))
+)
+check("有结果时不乱发提示", #native_notify == 0, vim.inspect(native_notify))
+
+-- ② 选中后跳转：切到目标文件并定位
+references.jump(ref_picked.items[2])
+check(
+  "选中后跳到目标行",
+  vim.api.nvim_buf_get_name(0) == ref_file and vim.api.nvim_win_get_cursor(0)[1] == 6,
+  vim.api.nvim_buf_get_name(0) .. ":" .. tostring(vim.api.nvim_win_get_cursor(0)[1])
+)
+
+-- ③ 有客户端但没结果：只提示，不弹窗
+native_notify = {}
+ref_picked, restore = stub_lsp({ definitions = {}, references = {} })
+vim.notify = function(message, level)
+  native_notify[#native_notify + 1] = { msg = message, level = level }
+end
+references.show()
+restore()
+check(
+  "没有引用时只提示不弹窗",
+  ref_picked.items == nil
+    and #native_notify == 1
+    and native_notify[1].msg:find("target 没有引用") ~= nil,
+  vim.inspect(native_notify)
+)
+
+-- ④ 没有 LSP 客户端
+native_notify = {}
+ref_picked, restore = stub_lsp({ clients = {} })
+vim.notify = function(message, level)
+  native_notify[#native_notify + 1] = { msg = message, level = level }
+end
+references.show()
+restore()
+check(
+  "没有 LSP 客户端时只提示不弹窗",
+  ref_picked.items == nil
+    and #native_notify == 1
+    and native_notify[1].msg:find("没有 LSP 客户端") ~= nil,
+  vim.inspect(native_notify)
+)
+
+-- ⑤ 客户端不支持引用
+native_notify = {}
+ref_picked, restore = stub_lsp({ supports_references = false })
+vim.notify = function(message, level)
+  native_notify[#native_notify + 1] = { msg = message, level = level }
+end
+references.show()
+restore()
+check(
+  "LSP 不支持引用时说明原因",
+  ref_picked.items == nil
+    and #native_notify == 1
+    and native_notify[1].msg:find("不支持引用列表") ~= nil,
+  vim.inspect(native_notify)
+)
+
+-- ⑥ 键位：默认建 buffer-local grr，覆盖 Neovim 内置默认，desc 是插件的
+--- 只看 buffer-local 映射（nvim_buf_get_keymap 不含全局，正好用来验键位建在哪个 buffer）。
+local function buffer_map(bufnr, lhs)
+  for _, spec in ipairs(vim.api.nvim_buf_get_keymap(bufnr, "n")) do
+    if spec.lhs == lhs then
+      return spec
+    end
+  end
+  return nil
+end
+
+local fake_client = { id = 1, name = "gopls" }
+zedext.setup(base_opts())
+vim.cmd("edit " .. vim.fn.fnameescape(ref_file))
+vim.bo.filetype = "go"
+local kb_buf = vim.api.nvim_get_current_buf()
+lsp_keymaps.attach(kb_buf, fake_client)
+local grr = buffer_map(kb_buf, "grr")
+check(
+  "非 zdext 客户端也建了 buffer-local grr 并覆盖内置默认",
+  grr ~= nil and grr.buffer == kb_buf and (grr.desc or ""):find("引用列表") ~= nil,
+  vim.inspect(grr)
+)
+check(
+  "gr 不绑（只是前缀）",
+  buffer_map(kb_buf, "gr") == nil,
+  vim.inspect(buffer_map(kb_buf, "gr"))
+)
+
+-- ⑦ 用户自己设过的 grr 不被覆盖
+local user_buf = vim.api.nvim_create_buf(true, false)
+vim.keymap.set("n", "grr", function() end, { buffer = user_buf, desc = "我自己的引用" })
+lsp_keymaps.attach(user_buf, fake_client)
+check(
+  "用户自设的 grr 保留不动",
+  (buffer_map(user_buf, "grr") or {}).desc == "我自己的引用",
+  vim.inspect(buffer_map(user_buf, "grr"))
+)
+
+-- ⑧ references = false 时不建；改成 gr 时按新键建
+zedext.setup(base_opts({ keymaps = { lsp = { references = false } } }))
+local off_buf = vim.api.nvim_create_buf(true, false)
+lsp_keymaps.attach(off_buf, fake_client)
+check(
+  "references = false 时不建 grr",
+  buffer_map(off_buf, "grr") == nil,
+  vim.inspect(buffer_map(off_buf, "grr"))
+)
+
+zedext.setup(base_opts({ keymaps = { lsp = { references = "gr" } } }))
+local moved_buf = vim.api.nvim_create_buf(true, false)
+lsp_keymaps.attach(moved_buf, fake_client)
+check(
+  'references = "gr" 时按 gr 建',
+  buffer_map(moved_buf, "gr") ~= nil,
+  vim.inspect(buffer_map(moved_buf, "gr"))
+)
+
+vim.notify = saved_notify
+zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false })
+vim.cmd("bwipeout! " .. kb_buf)
+pcall(vim.api.nvim_buf_delete, user_buf, { force = true })
+pcall(vim.api.nvim_buf_delete, off_buf, { force = true })
+pcall(vim.api.nvim_buf_delete, moved_buf, { force = true })
+
 -- 残留检查：测试脚本内所有 CLI 都是同步 wait，不应有存活 job。
 local procs = vim.system({ "pgrep", "-f", "fake-zdext" }, { text = true }):wait()
 check("无残留 fake-zdext 进程", procs.code == 1, procs.stdout)

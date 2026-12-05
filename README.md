@@ -236,6 +236,42 @@ catalog，所以 attach 只要 0.7 s 而不是 5–11 s。
 不受影响，但 `intelephense.environment.includePaths` 这类配置得用户在 Neovim 侧自己写进
 `vim.lsp.config` 的 `settings`）。这是第一版的真实边界，不是 bug——要修得实现 Zed settings 映射。
 
+### 已准入：ruby 0.16.22
+
+`wasm_api_version` 0.7.0。扩展声明了 8 个 language server（fuzzy-ruby-server / herb / kanayago /
+rubocop / ruby-lsp / solargraph / sorbet / steep），白名单只选 `ruby-lsp`：`zdext resolve` 拿到的
+就是 `which("ruby-lsp")` 的结果。
+
+| 项 | 证据 |
+|---|---|
+| `zdext resolve ruby --json` | `{"command":"/home/dng/.local/bin/ruby-lsp","args":[],"abi":"0.7.0"}` |
+| 补全（真实候选） | `"world".up` 之后：`upcase`、`upcase!`、`upto` |
+| 诊断（真实送达 Neovim） | `[Prism] unexpected end-of-input; expected a ) to close the parameters` @ 1:12（`def broken(`） |
+| 退出 | `stop_client` 后无残留 `ruby-lsp` 进程 |
+
+复现（先 `gem install ruby-lsp`，再装扩展）：
+
+```sh
+target/release/zdext install ruby --data-dir "$XDG_DATA_HOME/zedext"
+target/release/zdext resolve ruby --worktree . --data-dir "$XDG_DATA_HOME/zedext"
+ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
+  nvim --headless -u NONE -l tests/lua/e2e-admission-ruby.lua
+```
+
+实测耗时（同机 release）：`resolve` **1.17–1.25 s**（峰值 RSS 63.6 MB，比 toml 的 26 MB 高——
+扩展每次都要跑一遍 `worktree.shell-env`）；Neovim 内 `enable` **1.2 s**；attach **1.8 s**；首条诊断
+**1 ms**；补全往返 **3.0 s**（首次要等 ruby-lsp 建索引，后续毫秒级）。
+
+两个真实边界：
+
+- **先探测 bundler，失败才回退**：扩展第一步用 `process.run-command` 问 `bundle`，我们拒掉该 import，
+  它落到 `Err` 分支才走 `worktree.which("ruby-lsp")`。所以只要本机 `ruby-lsp` 在位，项目里不需要 Gemfile。
+- **ruby-lsp 会在项目根写 `.ruby-lsp/`**：首次启动准备 composed bundle，后台跑 `bundle install` /
+  `bundle update`（网络受限时几十秒起步）。它不影响补全/诊断，但项目里会多一个目录，而且
+  `client:stop` 管不到它派生的 bundle 子进程——`tests/lua/e2e-admission-ruby.lua` 按 PID 清理后
+  再断言「无残留」。测试的 worktree 根固定到 Neovim 缓存目录（`stdpath("cache")/zedext-e2e-ruby`），
+  既复用 bundle 缓存又不往仓库里写东西。
+
 ### 未准入：lua 0.1.11（扩展取 LSP 的写法绕不过 GitHub）
 
 `wasm_api_version` 0.7.0，`language_servers = ["lua-language-server"]`。本机 `~/.local/bin/lua-language-server`
@@ -271,12 +307,17 @@ latest_github_release(LuaLS/lua-language-server) called      ← 紧随其后，
 
 - **只支持 ABI 0.6.0–0.7.0**：0.0.x 与 0.8.0 的扩展会直接报 `unsupported_abi`。
   组件模型的世界是静态类型化的，没有宽容降级。
-- **只支持"PATH 里已有 LSP"**：扩展取不到本地二进制时会去 GitHub 下载
-  （`github.latest-github-release` + `download-file`），第一版不实现。报什么错误码取决于扩展
-  自己的翻译：`emmylua` 报 `requires_download`（退出码 5），`toml` 报 `host_failed`（退出码 3）
-  并把扩展抛回的原因带在 `message` 里（`宿主解析失败（toml）：Failed to download latest
-  GitHub release`）。两者都表示「请自备 LSP」。`lua` 是例外：它连 PATH 命中时也会调 GitHub
-  （`unwrap_or` 急切求值），所以 `requires_download` 与有没有 LSP 无关。
+- **只支持「PATH 里已有 LSP」，且扩展取 LSP 的路径不能硬依赖 GitHub**：第一版不实现
+  `github.*` 与 `download-file`。长尾扩展实测分两派——一派先 `worktree.which("…")`、命中就用
+  （ruby / toml / php；csharp 探针实测也能走通，白名单尚未收），另一派在取 LSP 的路径上自己
+  去 GitHub 下二进制，这就一律
+  `requires_download`（lua / kotlin / java；`api.github.com` 本身可达，是我们主动不做下载）。
+  **急切求值也算硬依赖**：`lua 0.1.11` 把后备路径写成
+  `which(...).unwrap_or(self.zed_managed_binary_path(..)?)`，`unwrap_or` 的参数无论 `Some` 与否
+  都会执行，所以 PATH 里有 `lua-language-server` 也照样撞 `github.latest-github-release`——写卡
+  或选扩展时先确认取 LSP 的调用路径，别只看「本机有没有 LSP」。报什么错误码取决于扩展自己的
+  翻译：`emmylua` / `lua` / `kotlin` / `java` 报 `requires_download`（退出码 5），`toml` 报
+  `host_failed`（退出码 3）并把扩展抛回的原因带在 `message` 里。
 - 不下载 LSP、不跑 grammar（Zed 归档里是 tree-sitter 的 wasm，Neovim 吃不了 `.so` 以外的）、
   不用 nodejs 包装的扩展、不用 context server / DAP / slash command。
 - 与 nvim-lspconfig 撞车只提示、不自动禁用；用户已有 `vim.lsp.config["zedext-<id>"]` 时默认不覆盖。
@@ -307,11 +348,14 @@ ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-real.lua
 ```
 
-准入闭环（真 CLI + 真 wasm + **真 LSP**；toml 要 PATH 里有 `taplo`，php 要 `intelephense`）：
+准入闭环（真 CLI + 真 wasm + **真 LSP**；toml 要 PATH 里有 `taplo`，php 要 `intelephense`，
+ruby 要 `ruby-lsp`）：
 
 ```sh
 ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-admission.lua
 ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-admission-php.lua
+ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
+  nvim --headless -u NONE -l tests/lua/e2e-admission-ruby.lua
 ```

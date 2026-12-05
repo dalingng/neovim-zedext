@@ -47,3 +47,4 @@ jobs:
       - run: nvim --headless -u NONE -l tests/lua/e2e-real.lua
       - run: nvim --headless -u NONE -l tests/lua/e2e-admission.lua
       - run: nvim --headless -u NONE -l tests/lua/e2e-admission-php.lua
+      - run: nvim --headless -u NONE -l tests/lua/e2e-admission-ruby.lua

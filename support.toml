@@ -84,6 +84,40 @@ host_imports = ["get-settings", "current-platform", "worktree.which"]
 PHP = "php"
 Blade = "blade"
 
+# 第三条准入样本：ruby 0.16.22（ABI 0.7.0），语言服务器取声明里的 ruby-lsp。
+# 扩展声明了 8 个 server（fuzzy-ruby-server / herb / kanayago / rubocop / ruby-lsp /
+# solargraph / sorbet / steep），这里只选 ruby-lsp：它 which("ruby-lsp") 命中即用，
+# 找不到才去装 gem（第一版不实现 process.run-command，会自然回落成 lsp_missing）。
+[[extension]]
+id = "ruby"
+name = "Ruby"
+version = "0.16.22"
+abi = "0.7.0"
+archive_sha256 = "3363a9b29525e35a467079cc66aed918b20dfd677d3482afad26d7965de4aac8"
+status = "supported"
+capabilities = ["lsp"]
+language_servers = ["ruby-lsp"]
+needs_lsp_binary = "ruby-lsp"
+known_limits = [
+    "需自备 LSP：gem install ruby-lsp（本机 0.26.11）",
+    "扩展声明 8 个 server，本白名单只选 ruby-lsp；fuzzy-ruby-server / solargraph / sorbet / steep / rubocop 未测",
+    "扩展先跑 process.run-command 探测 bundler，我们拒掉该 import 后它回退 worktree.which，正好落到本机 ruby-lsp",
+    "ruby-lsp 首次启动会在项目根写 .ruby-lsp/ 并后台跑 bundle install/update（composed bundle），网络受限时几十秒起步；不影响补全/诊断，但要放行 bundle",
+    "扩展把整份 shell env 塞进 env，resolve 输出较长（~60 条环境变量）",
+]
+host_imports = [
+    "worktree.which",
+    "worktree.shell-env",
+    "worktree.root-path",
+    "worktree.read-text-file",
+    "get-settings",
+    "process.run-command",
+    "current-platform",
+]
+
+[extension.filetypes]
+Ruby = "ruby"
+
 # 未准入样本：lua 0.1.11 声明 ABI 0.7.0，语言服务器是 lua-language-server。
 # 旧版 lua 0.0.1 声明 ABI 0.0.6（不在支持范围），同 id 放进来会挡住真版本，已删；
 # 「ABI 不兼容必须明确拒绝」这条路径改由 crates/host/tests/abi_rejection.rs 离线覆盖。

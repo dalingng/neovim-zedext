@@ -164,7 +164,7 @@ ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
 
 | 指标 | 数值 |
 |---|---|
-| `zdext install toml`（从零，含下载 2 MB 归档） | 20.0 s |
+| `zdext install toml`（从零，下载 141 KB 归档 + 解包 424 KB） | 14–20 s |
 | `zdext resolve toml`（含 wasm 实例化） | 0.28–0.29 s，峰值 RSS ~26 MB |
 | Neovim 内 `enable`（含 resolve 子进程） | 0.3–0.6 s |
 | 开 buffer → taplo 客户端 attach | 5–11 s（taplo 启动时会拉 schemastore catalog，受限网络下更久） |
@@ -184,8 +184,10 @@ resolve 所用的同一个 worktree 根。
 - **只支持 ABI 0.6.0–0.7.0**：0.0.x 与 0.8.0 的扩展会直接报 `unsupported_abi`。
   组件模型的世界是静态类型化的，没有宽容降级。
 - **只支持"PATH 里已有 LSP"**：扩展取不到本地二进制时会去 GitHub 下载
-  （`github.latest-github-release` + `download-file`），第一版不实现，返回
-  `requires_download`（退出码 5）。用户需自备 LSP。
+  （`github.latest-github-release` + `download-file`），第一版不实现。报什么错误码取决于扩展
+  自己的翻译：`emmylua` 报 `requires_download`（退出码 5），`toml` 报 `host_failed`（退出码 3）
+  并把扩展抛回的原因带在 `message` 里（`宿主解析失败（toml）：Failed to download latest
+  GitHub release`）。两者都表示「请自备 LSP」。
 - 不下载 LSP、不跑 grammar（Zed 归档里是 tree-sitter 的 wasm，Neovim 吃不了 `.so` 以外的）、
   不用 nodejs 包装的扩展、不用 context server / DAP / slash command。
 - 与 nvim-lspconfig 撞车只提示、不自动禁用；用户已有 `vim.lsp.config["zedext-<id>"]` 时默认不覆盖。

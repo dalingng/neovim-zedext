@@ -146,7 +146,11 @@ check(
   msg
 )
 result, msg = enable_error("host_failed")
-check("host_failed 时给出兜底提示", result == false and msg:find("解析失败") ~= nil, msg)
+check(
+  "host_failed 时带上扩展抛回的原因（不只回错误码）",
+  result == false and msg:find("宿主解析失败") ~= nil and msg:find("boom") ~= nil,
+  msg
+)
 
 -- 列表渲染：supported 要能一眼看出「已验证」，其余状态不加这句。
 local list = require("zedext.list")

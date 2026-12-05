@@ -145,6 +145,13 @@ function M.explain_error(err, ext)
         tostring(err.binary),
         tostring(err.hint or "请先安装")
       )
+    elseif err.error == "host_failed" then
+      -- 最常见的一种：LSP 没装，扩展自己去 GitHub 下载然后失败。
+      -- 真正有用的信息在 message 里，不能只回一个错误码。
+      return ("宿主解析失败（%s）：%s"):format(
+        id,
+        tostring(err.message or "未提供原因")
+      )
     end
     return ("%s 解析失败：%s"):format(id, tostring(err.error or vim.inspect(err)))
   end

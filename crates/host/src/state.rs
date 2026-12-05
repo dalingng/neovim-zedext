@@ -1,10 +1,11 @@
 //! 宿主状态：资源（worktree/project/key-value-store）、WASI 上下文，
 //! 以及 0.6.0 世界所有 import 的实现。
 //!
-//! 第一版的取舍：只实现"能解析出 LSP 启动命令"所需的最小能力。凡是会把
-//! 控制权交给网络或外部进程的 import（下载、GitHub、HTTP、npm、run-command、
-//! DAP）一律返回 `unsupported host import: <name>`，扩展会把这个字符串当作
+//! 第一版的取舍：只实现"能解析出 LSP / DAP 启动命令"所需的最小能力。凡是会把
+//! 控制权交给网络或外部进程的 import（下载、GitHub、HTTP、npm、run-command）
+//! 一律返回 `unsupported host import: <name>`，扩展会把这个字符串当作
 //! 自己的错误抛回来，`resolve` 再据此区分"需要下载 LSP"。
+//! `dap.resolve-tcp-template` 只做缺省填充，不需要进程或网络，已实现。
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -415,11 +416,17 @@ impl nodejs::Host for HostState {
 }
 
 impl dap::Host for HostState {
+    /// 只做缺省填充，不建连接：`port` 缺省 0（让系统分配）、`host` 缺省
+    /// `127.0.0.1`（`0x7f000001`）、`timeout` 缺省 `none`。
     fn resolve_tcp_template(
         &mut self,
-        _template: dap::TcpArgumentsTemplate,
+        template: dap::TcpArgumentsTemplate,
     ) -> Result<dap::TcpArguments, String> {
-        Err(unsupported_import("dap.resolve-tcp-template"))
+        Ok(dap::TcpArguments {
+            port: template.port.unwrap_or(0),
+            host: template.host.unwrap_or(0x7f00_0001),
+            timeout: template.timeout,
+        })
     }
 }
 
@@ -513,6 +520,43 @@ mod tests {
             json!({ "php": { "tab_size": 4 } })
         );
         assert_eq!(settings_for(&settings, "unknown", Some("x")), json!({}));
+    }
+
+    fn test_state() -> HostState {
+        HostState::new(
+            PathBuf::from("/tmp"),
+            wasmtime_wasi::WasiCtxBuilder::new().build(),
+            None,
+            json!({}),
+        )
+    }
+
+    #[test]
+    fn resolve_tcp_template_fills_defaults() {
+        let mut state = test_state();
+        let filled = dap::Host::resolve_tcp_template(
+            &mut state,
+            dap::TcpArgumentsTemplate {
+                port: None,
+                host: None,
+                timeout: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(filled.port, 0);
+        assert_eq!(filled.host, 0x7f00_0001, "缺省 host 是 127.0.0.1");
+        assert_eq!(filled.timeout, None);
+
+        let kept = dap::Host::resolve_tcp_template(
+            &mut state,
+            dap::TcpArgumentsTemplate {
+                port: Some(5000),
+                host: Some(0),
+                timeout: Some(1_000),
+            },
+        )
+        .unwrap();
+        assert_eq!((kept.port, kept.host, kept.timeout), (5000, 0, Some(1_000)));
     }
 
     #[test]

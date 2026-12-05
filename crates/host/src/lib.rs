@@ -64,6 +64,79 @@ pub struct ExtensionRef {
     pub version: String,
 }
 
+/// 一次 DAP 解析所需的上下文。与 [`ResolveRequest`] 同源，只换掉语言服务器。
+#[derive(Debug, Clone)]
+pub struct DapRequest<'a> {
+    pub id: &'a str,
+    /// 白名单里的扩展版本（写进结果，便于排查）。
+    pub version: &'a str,
+    /// 已解包的 `extension.wasm` 路径。
+    pub wasm_path: &'a Path,
+    /// 扩展 `extension.toml` 里 `[debug_adapters.<name>]` 的名字（不是扩展 id）。
+    pub adapter: &'a str,
+    /// `debug-task-definition.config`：按调试适配器 schema 填的 JSON 字符串。
+    pub config: String,
+    /// 用户已经装好的适配器路径（Zed 的 `user-installed-path`）；`None` 时扩展会
+    /// 退回「自己下载」的道路，宿主就只会拿到 `github.*` / `download-file` 未实现。
+    pub user_installed_path: Option<String>,
+    /// 扩展实例化时用的 worktree（`worktree.which` 等靠它）。
+    pub worktree_root: &'a Path,
+}
+
+/// 扩展 `get-dap-binary` 的结果，字段即 `zdext dap --json` 的 schema。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedDapBinary {
+    /// 已解析成绝对路径的调试适配器命令。
+    pub command: String,
+    pub arguments: Vec<String>,
+    /// 有序的 `[key, value]`；转 JSON 时合成对象。
+    pub envs: Vec<(String, String)>,
+    pub cwd: Option<String>,
+    pub connection: Option<TcpArgumentsOut>,
+    pub request_args: RequestArgsOut,
+}
+
+/// `dap.tcp-arguments`：`host` 是 `u32` 形态的 IPv4（`127.0.0.1` = `0x7f000001`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TcpArgumentsOut {
+    pub port: u16,
+    pub host: u32,
+    pub timeout: Option<u64>,
+}
+
+/// `dap.start-debugging-request-arguments`：`request` 只有 launch / attach。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestArgsOut {
+    pub configuration: String,
+    pub request: String,
+}
+
+impl ResolvedDapBinary {
+    /// CLI 与 Lua 侧共用的 JSON 形状。
+    pub fn to_json(&self) -> Value {
+        let envs: serde_json::Map<String, Value> = self
+            .envs
+            .iter()
+            .map(|(key, value)| (key.clone(), Value::String(value.clone())))
+            .collect();
+        json!({
+            "command": self.command,
+            "arguments": self.arguments,
+            "envs": envs,
+            "cwd": self.cwd,
+            "connection": self.connection.as_ref().map(|conn| json!({
+                "port": conn.port,
+                "host": conn.host,
+                "timeout": conn.timeout,
+            })),
+            "requestArgs": {
+                "configuration": self.request_args.configuration,
+                "request": self.request_args.request,
+            },
+        })
+    }
+}
+
 /// 宿主层失败，CLI 负责映射退出码与 JSON。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostError {
@@ -73,6 +146,8 @@ pub enum HostError {
     RequiresDownload { import: String },
     /// LSP 二进制不在 PATH。
     LspMissing { binary: String, hint: String },
+    /// 调试适配器解析不出来（扩展报错、适配器不存在、命令不在 PATH）。
+    DapUnavailable { message: String },
     /// wasm 实例化或调用失败。
     Wasm { message: String },
 }
@@ -94,6 +169,10 @@ impl HostError {
                 "error": "lsp_missing",
                 "binary": binary,
                 "hint": hint,
+            }),
+            Self::DapUnavailable { message } => json!({
+                "error": "dap_unavailable",
+                "message": message,
             }),
             Self::Wasm { message } => json!({
                 "error": "host_failed",
@@ -117,6 +196,7 @@ impl fmt::Display for HostError {
             Self::LspMissing { binary, hint } => {
                 write!(f, "lsp_missing: {binary} ({hint})")
             }
+            Self::DapUnavailable { message } => write!(f, "dap_unavailable: {message}"),
             Self::Wasm { message } => write!(f, "host_failed: {message}"),
         }
     }
@@ -150,6 +230,11 @@ impl WasmtimeHost {
     pub fn new(timeout: Duration) -> Self {
         Self { timeout }
     }
+
+    /// 解析调试适配器启动命令（与 [`Host::resolve`] 同一套实例化流程）。
+    pub fn resolve_dap(&self, request: &DapRequest<'_>) -> Result<ResolvedDapBinary, HostError> {
+        resolve_dap_extension(request, self.timeout)
+    }
 }
 
 impl Host for WasmtimeHost {
@@ -162,74 +247,12 @@ pub fn resolve_extension(
     request: &ResolveRequest<'_>,
     timeout: Duration,
 ) -> Result<ResolvedConfig, HostError> {
-    let wasm = std::fs::read(request.wasm_path).map_err(|err| HostError::Wasm {
-        message: format!("cannot read {}: {err}", request.wasm_path.display()),
-    })?;
-    let abi = abi::read_abi_version(&wasm).map_err(|err| HostError::Wasm {
-        message: format!("{}: {err}", request.wasm_path.display()),
-    })?;
-    if !abi.is_supported_world() {
-        return Err(HostError::UnsupportedAbi {
-            got: abi.to_string(),
-            supported: SUPPORTED_WORLDS.iter().map(|s| s.to_string()).collect(),
-        });
-    }
-
-    let mut config = Config::new();
-    config.epoch_interruption(true);
-    let engine = Engine::new(&config).map_err(|err| HostError::Wasm {
-        message: format!("engine: {err:#}"),
-    })?;
-
-    let mut linker = Linker::new(&engine);
-    add_to_linker_sync(&mut linker).map_err(|err| HostError::Wasm {
-        message: format!("wasi linker: {err:#}"),
-    })?;
-    Extension::add_to_linker::<HostState, HasSelf<HostState>>(&mut linker, |state| state).map_err(
-        |err| HostError::Wasm {
-            message: format!("host linker: {err:#}"),
-        },
-    )?;
-
-    let component =
-        wasmtime::component::Component::from_file(&engine, request.wasm_path).map_err(|err| {
-            HostError::Wasm {
-                message: format!("component: {err:#}"),
-            }
-        })?;
-
-    let mut wasi = WasiCtxBuilder::new();
-    // 扩展要读 shell 环境（`worktree.shell-env` 之外，有些扩展直接看 WASI 环境）。
-    wasi.inherit_env();
-    if let Some(ext_dir) = request.wasm_path.parent() {
-        // Zed 会设 PWD 指向扩展目录，有些扩展（如 zig）在 init 里读它，缺了就 panic。
-        wasi.env("PWD", ext_dir.to_string_lossy().as_ref());
-        wasi.env("RUST_BACKTRACE", "full");
-        // 扩展目录只读挂载；失败不致命（扩展很少直接读文件）。
-        let _ = wasi.preopened_dir(ext_dir, ".", wasmtime_wasi::FsPerms::ReadOnly);
-    }
-    let wasi = wasi.build();
-
-    let state = HostState::new(
-        request.worktree_root.to_path_buf(),
-        wasi,
-        None,
+    let (mut store, instance, abi) = instantiate_extension(
+        request.wasm_path,
+        request.worktree_root,
         request.settings.clone(),
-    );
-    let mut store = Store::new(&engine, state);
-    store.set_epoch_deadline(1);
-    arm_timeout(&engine, timeout);
-
-    let instance =
-        Extension::instantiate(&mut store, &component, &linker).map_err(|err| HostError::Wasm {
-            message: format!("instantiate: {err:#}"),
-        })?;
-
-    instance
-        .call_init_extension(&mut store)
-        .map_err(|err| HostError::Wasm {
-            message: format!("init-extension: {err:#}"),
-        })?;
+        timeout,
+    )?;
 
     // Resource 不是 Copy，而三个 export 都借用同一个 worktree：各推一个句柄。
     let worktree = push_worktree(&mut store)?;
@@ -277,6 +300,142 @@ pub fn resolve_extension(
     })
 }
 
+/// 解析扩展声明的调试适配器启动命令。
+///
+/// 只做解析：不启动进程、不建 TCP 连接。`get-dap-binary` 返回的 `command` 会像
+/// LSP 那样校验（绝对路径查文件、裸名字查 PATH），查不到就是 `dap_unavailable`。
+pub fn resolve_dap_extension(
+    request: &DapRequest<'_>,
+    timeout: Duration,
+) -> Result<ResolvedDapBinary, HostError> {
+    let (mut store, instance, _abi) =
+        instantiate_extension(request.wasm_path, request.worktree_root, json!({}), timeout)?;
+
+    let config = crate::bindings::zed::extension::dap::DebugTaskDefinition {
+        label: request.adapter.to_string(),
+        adapter: request.adapter.to_string(),
+        config: request.config.clone(),
+        tcp_connection: None,
+    };
+    let worktree = push_worktree(&mut store)?;
+    let binary = instance
+        .call_get_dap_binary(
+            &mut store,
+            request.adapter,
+            &config,
+            request.user_installed_path.as_deref(),
+            worktree,
+        )
+        .map_err(|err| HostError::Wasm {
+            message: format!("get-dap-binary: {err:#}"),
+        })?
+        .map_err(|message| dap_error_from_extension(request.adapter, message))?;
+
+    let Some(command) = binary.command else {
+        return Err(HostError::DapUnavailable {
+            message: format!(
+                "适配器 {} 没给出启动命令（扩展只返回了连接参数？），本版要求有 command",
+                request.adapter
+            ),
+        });
+    };
+    let command = resolve_dap_command(request.adapter, &command)?;
+
+    Ok(ResolvedDapBinary {
+        command,
+        arguments: binary.arguments,
+        envs: binary.envs,
+        cwd: binary.cwd,
+        connection: binary.connection.map(|conn| TcpArgumentsOut {
+            port: conn.port,
+            host: conn.host,
+            timeout: conn.timeout,
+        }),
+        request_args: RequestArgsOut {
+            configuration: binary.request_args.configuration,
+            request: match binary.request_args.request {
+                crate::bindings::zed::extension::dap::StartDebuggingRequestArgumentsRequest::Launch => "launch".to_string(),
+                crate::bindings::zed::extension::dap::StartDebuggingRequestArgumentsRequest::Attach => "attach".to_string(),
+            },
+        },
+    })
+}
+
+/// LSP 与 DAP 两条路径共用的 wasm 实例化：读 wasm、验 ABI、建 engine/linker/组件、
+/// 装 WASI 上下文、`init-extension`。
+fn instantiate_extension(
+    wasm_path: &Path,
+    worktree_root: &Path,
+    settings: Value,
+    timeout: Duration,
+) -> Result<(Store<HostState>, Extension, abi::AbiVersion), HostError> {
+    let wasm = std::fs::read(wasm_path).map_err(|err| HostError::Wasm {
+        message: format!("cannot read {}: {err}", wasm_path.display()),
+    })?;
+    let abi = abi::read_abi_version(&wasm).map_err(|err| HostError::Wasm {
+        message: format!("{}: {err}", wasm_path.display()),
+    })?;
+    if !abi.is_supported_world() {
+        return Err(HostError::UnsupportedAbi {
+            got: abi.to_string(),
+            supported: SUPPORTED_WORLDS.iter().map(|s| s.to_string()).collect(),
+        });
+    }
+
+    let mut config = Config::new();
+    config.epoch_interruption(true);
+    let engine = Engine::new(&config).map_err(|err| HostError::Wasm {
+        message: format!("engine: {err:#}"),
+    })?;
+
+    let mut linker = Linker::new(&engine);
+    add_to_linker_sync(&mut linker).map_err(|err| HostError::Wasm {
+        message: format!("wasi linker: {err:#}"),
+    })?;
+    Extension::add_to_linker::<HostState, HasSelf<HostState>>(&mut linker, |state| state).map_err(
+        |err| HostError::Wasm {
+            message: format!("host linker: {err:#}"),
+        },
+    )?;
+
+    let component =
+        wasmtime::component::Component::from_file(&engine, wasm_path).map_err(|err| {
+            HostError::Wasm {
+                message: format!("component: {err:#}"),
+            }
+        })?;
+
+    let mut wasi = WasiCtxBuilder::new();
+    // 扩展要读 shell 环境（`worktree.shell-env` 之外，有些扩展直接看 WASI 环境）。
+    wasi.inherit_env();
+    if let Some(ext_dir) = wasm_path.parent() {
+        // Zed 会设 PWD 指向扩展目录，有些扩展（如 zig）在 init 里读它，缺了就 panic。
+        wasi.env("PWD", ext_dir.to_string_lossy().as_ref());
+        wasi.env("RUST_BACKTRACE", "full");
+        // 扩展目录只读挂载；失败不致命（扩展很少直接读文件）。
+        let _ = wasi.preopened_dir(ext_dir, ".", wasmtime_wasi::FsPerms::ReadOnly);
+    }
+    let wasi = wasi.build();
+
+    let state = HostState::new(worktree_root.to_path_buf(), wasi, None, settings);
+    let mut store = Store::new(&engine, state);
+    store.set_epoch_deadline(1);
+    arm_timeout(&engine, timeout);
+
+    let instance =
+        Extension::instantiate(&mut store, &component, &linker).map_err(|err| HostError::Wasm {
+            message: format!("instantiate: {err:#}"),
+        })?;
+
+    instance
+        .call_init_extension(&mut store)
+        .map_err(|err| HostError::Wasm {
+            message: format!("init-extension: {err:#}"),
+        })?;
+
+    Ok((store, instance, abi))
+}
+
 fn push_worktree(
     store: &mut Store<HostState>,
 ) -> Result<wasmtime::component::Resource<crate::state::WorktreeState>, HostError> {
@@ -309,6 +468,50 @@ fn map_extension_error(message: String) -> HostError {
         return HostError::RequiresDownload { import };
     }
     HostError::Wasm { message }
+}
+
+/// DAP 路径的扩展错误：一律收成 `dap_unavailable`，并把适配器名带上，
+/// 免得 CLI 只得到一句光秃秃的 `host_failed`。
+fn dap_error_from_extension(adapter: &str, message: String) -> HostError {
+    const MARKER: &str = "unsupported host import: ";
+    let mut text = match message.find(MARKER) {
+        Some(index) => {
+            let import = message[index + MARKER.len()..]
+                .split_whitespace()
+                .next()
+                .unwrap_or("unknown");
+            format!("适配器 {adapter} 不可用：扩展要宿主提供 {import}（本版未实现）")
+        }
+        None => format!("适配器 {adapter} 不可用：{message}"),
+    };
+    // 事实陈述：PATH 里确实没有这个名字的可执行文件（不推断扩展真正要的是不是它）。
+    if which_in(adapter, None).is_none() {
+        text.push_str(&format!(
+            "；PATH 里找不到名为 {adapter} 的可执行文件，装进 PATH 或用 --adapter-path 指过去"
+        ));
+    }
+    HostError::DapUnavailable { message: text }
+}
+
+/// 调试适配器命令的可用性检查：语义与 LSP 一致，错误类型换成 `dap_unavailable`。
+fn resolve_dap_command(adapter: &str, command: &str) -> Result<String, HostError> {
+    let path = Path::new(command);
+    if path.is_absolute() {
+        if path.is_file() {
+            return Ok(command.to_string());
+        }
+        return Err(HostError::DapUnavailable {
+            message: format!("适配器 {adapter} 的命令 {command} 不存在"),
+        });
+    }
+    match which_in(command, None) {
+        Some(found) => Ok(found.to_string_lossy().into_owned()),
+        None => Err(HostError::DapUnavailable {
+            message: format!(
+                "适配器 {adapter} 的命令 {command} 不在 PATH，请先安装 {command} 再重试"
+            ),
+        }),
+    }
 }
 
 fn parse_json(field: &str, raw: &str) -> Result<Value, HostError> {
@@ -393,6 +596,100 @@ mod tests {
             }
             .to_json(),
             json!({ "error": "host_failed", "message": "boom" })
+        );
+        assert_eq!(
+            HostError::DapUnavailable {
+                message: "netcoredbg 不在 PATH".into(),
+            }
+            .to_json(),
+            json!({ "error": "dap_unavailable", "message": "netcoredbg 不在 PATH" })
+        );
+    }
+
+    #[test]
+    fn dap_binary_json_matches_documented_schema() {
+        let binary = ResolvedDapBinary {
+            command: "/usr/bin/netcoredbg".into(),
+            arguments: vec!["--interpreter=vscode".into()],
+            envs: vec![("DOTNET_ROOT".into(), "/opt/dotnet".into())],
+            cwd: Some("/tmp/proj".into()),
+            connection: None,
+            request_args: RequestArgsOut {
+                configuration: r#"{"request":"launch"}"#.into(),
+                request: "launch".into(),
+            },
+        };
+        assert_eq!(
+            binary.to_json(),
+            json!({
+                "command": "/usr/bin/netcoredbg",
+                "arguments": ["--interpreter=vscode"],
+                "envs": { "DOTNET_ROOT": "/opt/dotnet" },
+                "cwd": "/tmp/proj",
+                "connection": null,
+                "requestArgs": {
+                    "configuration": r#"{"request":"launch"}"#,
+                    "request": "launch",
+                },
+            })
+        );
+
+        let with_connection = ResolvedDapBinary {
+            connection: Some(TcpArgumentsOut {
+                port: 0,
+                host: 0x7f00_0001,
+                timeout: None,
+            }),
+            ..binary
+        };
+        assert_eq!(
+            with_connection.to_json()["connection"],
+            json!({ "port": 0, "host": 2130706433u32, "timeout": null })
+        );
+    }
+
+    #[test]
+    fn dap_command_missing_maps_to_dap_unavailable() {
+        let err = resolve_dap_command("netcoredbg", "zdext-definitely-missing-dap").unwrap_err();
+        assert!(
+            matches!(&err, HostError::DapUnavailable { message } if message.contains("zdext-definitely-missing-dap") && message.contains("PATH")),
+            "期望 dap_unavailable 并带上命令名，实际 {err:?}"
+        );
+        let err = resolve_dap_command("x", "/nonexistent/netcoredbg").unwrap_err();
+        assert!(
+            matches!(&err, HostError::DapUnavailable { message } if message.contains("/nonexistent/netcoredbg")),
+            "绝对路径不存在也要说清路径，实际 {err:?}"
+        );
+    }
+
+    #[test]
+    fn dap_extension_error_becomes_dap_unavailable() {
+        let err = dap_error_from_extension(
+            "netcoredbg",
+            "failed to start: unsupported host import: download-file".into(),
+        );
+        let HostError::DapUnavailable { message } = &err else {
+            panic!("期望 dap_unavailable，实际 {err:?}");
+        };
+        assert!(message.contains("netcoredbg"), "要带适配器名: {message}");
+        assert!(
+            message.contains("download-file"),
+            "要带缺哪个 import: {message}"
+        );
+        assert_ne!(
+            err,
+            HostError::Wasm {
+                message: "x".into()
+            }
+        );
+
+        let err = dap_error_from_extension("netcoredbg", "adapter exploded".into());
+        let HostError::DapUnavailable { message } = &err else {
+            panic!("期望 dap_unavailable，实际 {err:?}");
+        };
+        assert!(
+            message.starts_with("适配器 netcoredbg 不可用：adapter exploded"),
+            "扩展给的原文要保留: {message}"
         );
     }
 

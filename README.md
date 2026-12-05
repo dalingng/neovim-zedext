@@ -84,7 +84,7 @@ Zed 扩展 manifest 能声明的类别（`zed/crates/extension/src/extension_man
 | `languages` + `grammars` | 语言定义与 tree-sitter grammar（高亮） | 未做（Neovim 要编译好的 parser，见上节用 nvim-treesitter） |
 | `themes` / `icon_themes` | 编辑器配色 / 文件图标 | 未做（Zed 主题 JSON 可转 colorscheme，但 Neovim 主题生态已足够，暂不做） |
 | `snippets` | 代码片段 | 未做（可转 `vim.snippet` / LuaSnip，暂不做） |
-| `debug_adapters` / `debug_locators` | 调试适配器（DAP） | 未做（Neovim 侧要 nvim-dap 才有意义） |
+| `debug_adapters` / `debug_locators` | 调试适配器（DAP） | **能解析**启动命令（`zdext dap`）；Neovim 侧要 nvim-dap，待接 |
 | `context_servers` | MCP 上下文服务器 | 未做（Zed 助手侧协议，无对应物） |
 | `slash_commands` | 助手斜杠命令 | 未做（无 Neovim 对应物） |
 | `language_model_providers` | AI 模型提供方 | 未做（无对应物） |
@@ -396,6 +396,8 @@ zdext list [--json]                                   # 白名单（id/name/vers
 zdext install <id> [--data-dir P]                     # 下载 + sha256 校验 + 解包
 zdext resolve <id> --worktree <root> [--json] [--settings J]  # 真实实例化扩展，取 LSP 命令
 zdext verify <id> [--worktree P] [--data-dir P]       # 准入自检：LSP 二进制 + 宿主解析
+zdext dap <id> --worktree <root> [--adapter N] [--config J] [--adapter-path P] [--json]
+                                                      # 解析调试适配器启动命令（不启动进程）
 ```
 
 `install` 时若 `support.toml` 的 `archive_sha256` 为空，只打印实测 sha256 并以 0 退出（供回填），
@@ -414,6 +416,27 @@ zdext verify <id> [--worktree P] [--data-dir P]       # 准入自检：LSP 二�
 里取值，缺 key 回 `{}`。Lua 侧 `enable(id, { settings = … })` 走同一条路，并把用户 settings 深合并
 覆盖扩展模板。
 
+`dap` 把扩展声明的调试适配器（`[debug_adapters.<name>]`）翻译成启动命令，**只解析、不启动进程**：
+
+```json
+{
+  "command": "/tmp/bin/netcoredbg",
+  "arguments": ["--interpreter=vscode"],
+  "envs": {},
+  "cwd": null,
+  "connection": null,
+  "requestArgs": { "configuration": "{…}", "request": "launch" }
+}
+```
+
+- `--adapter` 缺省取扩展声明的第一个（`extension.toml` 的 `[debug_adapters.*]`，退化为
+  `debug_adapter_schemas/*.json` 的文件名）；推不出来就要求显式传。
+- `--config` 是调试配置 JSON，缺省 `{"request":"launch","program":"","args":[],"cwd":"<worktree>"}`。
+- 扩展只在 `user-installed-path` 里认用户装好的适配器，不给就转去 GitHub 下载（宿主不支持）。
+  所以缺省按适配器名在 `PATH` 里找一次，`--adapter-path` 可显式指定；找不到就是
+  `dap_unavailable`（退出码 7），消息里带适配器名与处理建议。
+- 非 JSON 模式打印一行命令 + 一行参数摘要。**不作调试前端**：Neovim 侧要 `nvim-dap`，还没接。
+
 ### 退出码
 
 | 码 | 含义 |
@@ -424,6 +447,7 @@ zdext verify <id> [--worktree P] [--data-dir P]       # 准入自检：LSP 二�
 | 4 | 下载失败 / sha256 不符 / 解包失败 / 安装缺失 |
 | 5 | 扩展要求宿主自动下载 LSP（第一版不支持） |
 | 6 | LSP 二进制不在 PATH |
+| 7 | 调试适配器解析不出来（扩展报错 / 适配器不存在 / 命令不在 PATH） |
 
 ### resolve 的 JSON schema
 
@@ -468,7 +492,8 @@ Lua 侧把 `command + args` 拼成 `vim.lsp.config.cmd`，`env` 列表转成 map
 - **超时**：epoch 中断，默认 5s；超时按 `host_failed`（退出码 3）返回。
 - **明确不支持**（返回 `unsupported host import: <name>`，扩展据此报错）：
   `download-file`、`make-file-executable`、`github.*`、`http-client.*`、`nodejs.*`、
-  `process.run-command`、`dap.*`。
+  `process.run-command`。`dap.resolve-tcp-template` 已实现（只做缺省填充：`port = 0`、
+  `host = 127.0.0.1`、`timeout = none`），`zdext dap` 靠它。
 
 ### 实测数据（本机 x86_64 Linux，release 构建）
 

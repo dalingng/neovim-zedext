@@ -1,10 +1,13 @@
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
+use zedext_host::state::which_in;
 use zedext_host::{
-    Host, HostError, ResolveRequest, WasmtimeHost, ensure_lsp_available, installed_wasm_path,
+    DapRequest, Host, HostError, ResolveRequest, WasmtimeHost, ensure_lsp_available,
+    installed_wasm_path,
 };
 use zedext_registry::{Extension, SupportList, download, unpack};
 
@@ -19,6 +22,8 @@ pub const EXIT_DOWNLOAD: i32 = 4;
 pub const EXIT_REQUIRES_DOWNLOAD: i32 = 5;
 /// LSP 二进制不在 PATH。
 pub const EXIT_LSP_MISSING: i32 = 6;
+/// 调试适配器解析不出来（扩展报错 / 适配器不存在 / 命令不在 PATH）。
+pub const EXIT_DAP: i32 = 7;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -69,6 +74,26 @@ pub enum Command {
         #[arg(long)]
         data_dir: Option<PathBuf>,
     },
+    /// 解析扩展声明的调试适配器（DAP）启动命令，不启动进程
+    Dap {
+        id: String,
+        #[arg(long)]
+        worktree: PathBuf,
+        /// 适配器名（`[debug_adapters.<name>]`），缺省取扩展声明的第一个
+        #[arg(long)]
+        adapter: Option<String>,
+        /// 调试配置 JSON，缺省 `{"request":"launch","program":"","args":[],"cwd":"<worktree>"}`
+        #[arg(long)]
+        config: Option<String>,
+        /// 已装好的适配器可执行文件；缺省按适配器名在 PATH 里找
+        #[arg(long)]
+        adapter_path: Option<PathBuf>,
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        /// 输出 JSON（错误也以 JSON 输出）
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub fn run(cli: Cli) -> i32 {
@@ -93,6 +118,23 @@ pub fn run(cli: Cli) -> i32 {
             worktree,
             data_dir,
         } => cmd_verify(&id, worktree.as_deref(), data_dir.as_deref()),
+        Command::Dap {
+            id,
+            worktree,
+            adapter,
+            config,
+            adapter_path,
+            data_dir,
+            json,
+        } => cmd_dap(
+            &id,
+            &worktree,
+            adapter.as_deref(),
+            config.as_deref(),
+            adapter_path.as_deref(),
+            data_dir.as_deref(),
+            json,
+        ),
     }
 }
 
@@ -346,11 +388,196 @@ fn cmd_verify(id: &str, worktree: Option<&Path>, data_dir: Option<&Path>) -> i32
     }
 }
 
+fn cmd_dap(
+    id: &str,
+    worktree: &Path,
+    adapter: Option<&str>,
+    config: Option<&str>,
+    adapter_path: Option<&Path>,
+    data_dir: Option<&Path>,
+    as_json: bool,
+) -> i32 {
+    let list = match SupportList::embedded() {
+        Ok(list) => list,
+        Err(err) => {
+            eprintln!("错误: 内嵌 support.toml 解析失败: {err}");
+            return EXIT_USAGE;
+        }
+    };
+    let Some(ext) = list.find(id) else {
+        eprintln!("错误: 扩展 {id} 不在白名单 support.toml 中");
+        return EXIT_USAGE;
+    };
+    let data_dir = data_dir
+        .map(Path::to_path_buf)
+        .unwrap_or_else(default_data_dir);
+    let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
+    if !wasm_path.is_file() {
+        eprintln!(
+            "错误: 扩展未安装（缺少 {}），先跑 `zdext install {}`",
+            wasm_path.display(),
+            ext.id
+        );
+        return EXIT_DOWNLOAD;
+    }
+    let install_dir = install_dest(&data_dir, ext);
+    let declared = discover_adapters(&install_dir);
+    let adapter = match adapter {
+        Some(name) => {
+            if declared.is_empty() {
+                // 推不出声明列表时不做拦截：以扩展自己报错为准。
+                name.to_string()
+            } else if declared.iter().any(|known| known == name) {
+                name.to_string()
+            } else {
+                return fail_dap(
+                    format!(
+                        "扩展 {} 没有适配器 {name}；已声明：{}",
+                        ext.id,
+                        declared.join(", ")
+                    ),
+                    as_json,
+                );
+            }
+        }
+        None => match declared.first() {
+            Some(first) => first.clone(),
+            None => {
+                return fail_dap(
+                    format!(
+                        "扩展 {} 没有声明 debug_adapters，也没有 debug_adapter_schemas；用 --adapter 显式指定",
+                        ext.id
+                    ),
+                    as_json,
+                );
+            }
+        },
+    };
+    let config = match parse_dap_config(config, worktree) {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("错误: {err}");
+            return EXIT_USAGE;
+        }
+    };
+    // 扩展只在 `user-installed-path` 里认用户装好的适配器；不给就会去 GitHub 下载，
+    // 而我们不支持下载。--adapter-path 优先，否则按适配器名在 PATH 里找一次。
+    let user_installed_path = match adapter_path {
+        Some(path) => Some(path.to_string_lossy().into_owned()),
+        None => which_in(&adapter, None).map(|path| path.to_string_lossy().into_owned()),
+    };
+    let request = DapRequest {
+        id: &ext.id,
+        version: &ext.version,
+        wasm_path: &wasm_path,
+        adapter: &adapter,
+        config,
+        user_installed_path,
+        worktree_root: worktree,
+    };
+    match WasmtimeHost::default().resolve_dap(&request) {
+        Ok(binary) => {
+            if as_json {
+                match serde_json::to_string_pretty(&binary.to_json()) {
+                    Ok(out) => println!("{out}"),
+                    Err(err) => {
+                        eprintln!("错误: 序列化 dap 结果失败: {err}");
+                        return EXIT_HOST;
+                    }
+                }
+            } else {
+                println!("{}", binary.command);
+                println!("参数: {}", binary.arguments.join(" "));
+            }
+            EXIT_OK
+        }
+        Err(err) => {
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&err.to_json())
+                        .expect("HostError JSON 序列化不应失败")
+                );
+            }
+            eprintln!("错误: {err}");
+            exit_code_for(&err)
+        }
+    }
+}
+
+/// `dap_unavailable` 的早退：适配器名不对、扩展没声明适配器。
+fn fail_dap(message: String, as_json: bool) -> i32 {
+    let err = HostError::DapUnavailable { message };
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&err.to_json()).expect("HostError JSON 序列化不应失败")
+        );
+    }
+    eprintln!("错误: {err}");
+    exit_code_for(&err)
+}
+
+/// 扩展声明的调试适配器名：优先 `[debug_adapters.*]`，退化到
+/// `debug_adapter_schemas/*.json` 的文件名。都推不出就返回空。
+fn discover_adapters(install_dir: &Path) -> Vec<String> {
+    let manifest = install_dir.join("extension.toml");
+    if let Ok(text) = std::fs::read_to_string(&manifest)
+        && let Ok(value) = text.parse::<toml::Value>()
+        && let Some(table) = value
+            .get("debug_adapters")
+            .and_then(|value| value.as_table())
+    {
+        let mut names: Vec<String> = table.keys().cloned().collect();
+        names.sort();
+        if !names.is_empty() {
+            return names;
+        }
+    }
+    let schema_dir = install_dir.join("debug_adapter_schemas");
+    let Ok(entries) = std::fs::read_dir(&schema_dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension() != Some(OsStr::new("json")) {
+                return None;
+            }
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// `--config`：内联 JSON；缺省给最短的合法 launch 配置，`cwd` 取 worktree。
+fn parse_dap_config(raw: Option<&str>, worktree: &Path) -> Result<String, String> {
+    let Some(raw) = raw else {
+        return Ok(json!({
+            "request": "launch",
+            "program": "",
+            "args": [],
+            "cwd": worktree.to_string_lossy(),
+        })
+        .to_string());
+    };
+    let value: Value =
+        serde_json::from_str(raw).map_err(|err| format!("--config 不是合法 JSON: {err}"))?;
+    if !value.is_object() {
+        return Err("--config 必须是 JSON 对象".to_string());
+    }
+    Ok(value.to_string())
+}
+
 pub fn exit_code_for(err: &HostError) -> i32 {
     match err {
         HostError::UnsupportedAbi { .. } | HostError::Wasm { .. } => EXIT_HOST,
         HostError::RequiresDownload { .. } => EXIT_REQUIRES_DOWNLOAD,
         HostError::LspMissing { .. } => EXIT_LSP_MISSING,
+        HostError::DapUnavailable { .. } => EXIT_DAP,
     }
 }
 
@@ -497,6 +724,105 @@ mod tests {
             }),
             EXIT_HOST
         );
+        assert_eq!(
+            exit_code_for(&HostError::DapUnavailable {
+                message: "netcoredbg 不在 PATH".into(),
+            }),
+            EXIT_DAP
+        );
+    }
+
+    #[test]
+    fn parses_dap_subcommand() {
+        let cli = Cli::try_parse_from([
+            "zdext",
+            "dap",
+            "csharp",
+            "--worktree",
+            "/tmp/proj",
+            "--adapter",
+            "netcoredbg",
+            "--config",
+            r#"{"request":"launch","program":"a.dll"}"#,
+            "--json",
+        ])
+        .unwrap();
+        let Command::Dap {
+            adapter,
+            config,
+            json,
+            adapter_path,
+            ..
+        } = cli.command
+        else {
+            panic!("应解析成 dap");
+        };
+        assert_eq!(adapter.as_deref(), Some("netcoredbg"));
+        assert_eq!(
+            config.as_deref(),
+            Some(r#"{"request":"launch","program":"a.dll"}"#)
+        );
+        assert!(adapter_path.is_none());
+        assert!(json);
+        assert!(
+            Cli::try_parse_from(["zdext", "dap", "csharp"]).is_err(),
+            "--worktree 是必填"
+        );
+    }
+
+    #[test]
+    fn discover_adapters_prefers_manifest_then_schemas() {
+        let dir = std::env::temp_dir().join(format!("zdext-dap-adapters-{}", std::process::id()));
+        let schema_dir = dir.join("debug_adapter_schemas");
+        std::fs::create_dir_all(&schema_dir).unwrap();
+
+        std::fs::write(
+            dir.join("extension.toml"),
+            "[debug_adapters.netcoredbg]\nschema_path = \"debug_adapter_schemas/netcoredbg.json\"\n",
+        )
+        .unwrap();
+        assert_eq!(discover_adapters(&dir), vec!["netcoredbg".to_string()]);
+
+        // manifest 没声明 debug_adapters：退化到 schema 文件名
+        std::fs::write(dir.join("extension.toml"), "id = \"demo\"\n").unwrap();
+        std::fs::write(schema_dir.join("lldb.json"), "{}").unwrap();
+        std::fs::write(schema_dir.join("netcoredbg.json"), "{}").unwrap();
+        std::fs::write(schema_dir.join("notes.txt"), "").unwrap();
+        assert_eq!(
+            discover_adapters(&dir),
+            vec!["lldb".to_string(), "netcoredbg".to_string()]
+        );
+
+        // 两处都没有：返回空，由调用方要求 --adapter
+        std::fs::remove_file(dir.join("extension.toml")).unwrap();
+        std::fs::remove_dir_all(&schema_dir).unwrap();
+        assert!(discover_adapters(&dir).is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn parse_dap_config_defaults_and_normalizes() {
+        let default = parse_dap_config(None, Path::new("/tmp/proj")).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&default).unwrap(),
+            json!({
+                "request": "launch",
+                "program": "",
+                "args": [],
+                "cwd": "/tmp/proj",
+            })
+        );
+        let normalized = parse_dap_config(
+            Some(r#"{"request": "attach", "processId": 42}"#),
+            Path::new("/x"),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&normalized).unwrap(),
+            json!({ "request": "attach", "processId": 42 })
+        );
+        assert!(parse_dap_config(Some("[]"), Path::new("/x")).is_err());
+        assert!(parse_dap_config(Some("{oops"), Path::new("/x")).is_err());
     }
 
     #[test]

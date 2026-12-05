@@ -1,7 +1,7 @@
 -- Lua 侧 headless 测试：不依赖 plenary，直接跑 `nvim --headless -l tests/lua/run.lua`。
 -- 覆盖：列表渲染、install 失败提示、resolved -> vim.lsp.config 映射（cmd/args/env/
--- init_options/workspace_configuration）、撞车 warn、enabled.json、三种解析失败提示、
--- refresh 清缓存。
+-- init_options/workspace_configuration）、settings 透传与深合并、撞车 warn、enabled.json、
+-- 三种解析失败提示、refresh 清缓存。
 local root = vim.fn.getcwd()
 vim.opt.runtimepath:append(root)
 
@@ -13,6 +13,20 @@ local function check(name, cond, detail)
     local line = name .. (detail and (": " .. detail) or "")
     failures[#failures + 1] = line
     print("not ok - " .. line)
+  end
+end
+
+--- 清掉 vim.lsp.config 的一条配置：0.11 存在裸表里，0.12 存在 `_configs`（rawset 清不掉，
+--- 只清裸表会让后面的 enable 误判成「已存在配置」）。两处都清，并让已解析缓存失效。
+local function reset_lsp_config(name)
+  rawset(vim.lsp.config, name, nil)
+  local configs = rawget(vim.lsp.config, "_configs")
+  if type(configs) == "table" then
+    configs[name] = nil
+  end
+  local enabled = rawget(vim.lsp, "_enabled_configs")
+  if type(enabled) == "table" and enabled[name] then
+    enabled[name].resolved_config = nil
   end
 end
 
@@ -91,7 +105,7 @@ check(
   #notified > 0 and notified[#notified].level == vim.log.levels.WARN,
   notified[#notified] and notified[#notified].msg
 )
-rawset(vim.lsp.config, "zedext-demo", nil)
+reset_lsp_config("zedext-demo")
 notified = {}
 
 -- conflict=skip 也跳过
@@ -99,7 +113,7 @@ zedext.setup({ bin = fake, data_dir = data_dir, conflict = "skip", lsp_autostart
 rawset(vim.lsp.config, "zedext-demo", { cmd = { "user_ls" } })
 ok = zedext.enable("demo")
 check("conflict=skip 跳过", ok == false)
-rawset(vim.lsp.config, "zedext-demo", nil)
+reset_lsp_config("zedext-demo")
 zedext.setup({ bin = fake, data_dir = data_dir, conflict = "warn", lsp_autostart = false })
 
 -- install 失败：非 0 退出码 -> notify 错误
@@ -117,6 +131,46 @@ notified = {}
 -- refresh 清空 resolve 缓存（enable 已解析过一次）
 local cleared = zedext.refresh()
 check("refresh 返回被清掉的条数", cleared == 1, tostring(cleared))
+
+-- settings：enable(id, {settings = ...}) 透传给 resolve 子进程；扩展模板作基底，
+-- 用户手写的 settings 深合并覆盖它，最终落进 vim.lsp.config.settings。
+local settings_log = vim.fn.tempname()
+vim.env.FAKE_SETTINGS_LOG = settings_log
+ok = zedext.enable("demo", { settings = { demo = { fromUser = true, b = 3 } } })
+cfg = vim.lsp.config["zedext-demo"]
+check("带 settings 的 enable 成功", ok == true)
+check(
+  "扩展模板进 vim.lsp.config.settings",
+  cfg ~= nil and cfg.settings.demo.fromExtension == true
+)
+check("用户 settings 覆盖扩展模板", cfg ~= nil and cfg.settings.demo.b == 3)
+check("用户 settings 的键也落进 settings", cfg ~= nil and cfg.settings.demo.fromUser == true)
+
+local logged = table.concat(vim.fn.readfile(settings_log), "\n")
+local log_ok, log_data = pcall(vim.json.decode, logged)
+check(
+  "settings 从 Lua 传到 resolve 子进程",
+  log_ok
+    and type(log_data) == "table"
+    and log_data.demo
+    and log_data.demo.fromUser == true
+    and log_data.demo.b == 3,
+  logged
+)
+vim.env.FAKE_SETTINGS_LOG = nil
+
+-- 换 settings 必须重新解析（缓存 key 含 settings）。
+zedext.refresh()
+local first = zedext.resolve("demo", nil, { demo = { v = 1 } })
+local second = zedext.resolve("demo", nil, { demo = { v = 2 } })
+check(
+  "settings 参与 resolve 缓存 key",
+  first ~= nil and second ~= nil and not rawequal(first, second)
+)
+check(
+  "同 settings 命中同一份缓存",
+  rawequal(zedext.resolve("demo", nil, { demo = { v = 2 } }), second)
+)
 
 -- 三种失败各给人话提示
 local function enable_error(kind)

@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use serde_json::{Map, Value, json};
 use wasmtime::component::{Resource, ResourceTable};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
@@ -48,11 +49,13 @@ pub struct HostState {
     pub shell_env: Vec<(String, String)>,
     /// `worktree.which` 用的 PATH。`None` 表示读进程环境；测试可注入。
     pub path_var: Option<OsString>,
+    /// 用户 LSP settings（CLI `--settings`），按扩展的 `get-settings` 查询返回。
+    pub settings: Value,
     pub logs: Vec<String>,
 }
 
 impl HostState {
-    pub fn new(root: PathBuf, wasi: WasiCtx, path_var: Option<OsString>) -> Self {
+    pub fn new(root: PathBuf, wasi: WasiCtx, path_var: Option<OsString>, settings: Value) -> Self {
         Self {
             table: ResourceTable::new(),
             wasi,
@@ -60,6 +63,7 @@ impl HostState {
             root,
             shell_env: current_env(),
             path_var,
+            settings,
             logs: Vec::new(),
         }
     }
@@ -223,15 +227,69 @@ pub fn unsupported_import(name: &str) -> String {
     format!("unsupported host import: {name}")
 }
 
+/// 按 segment 路径在 settings 里取子值：空路径返回整份，缺失 key 返回空对象。
+pub fn settings_at(settings: &Value, segments: &[&str]) -> Value {
+    let mut current = settings;
+    for segment in segments {
+        match current.get(*segment) {
+            Some(next) => current = next,
+            None => return json!({}),
+        }
+    }
+    current.clone()
+}
+
+/// 把用户 settings 里某个 LSP 的条目翻成 Zed `LspSettings` 的形状
+/// （`{binary, initialization_options, settings}`）：扩展把这个 JSON 反序列化成
+/// `LspSettings`，直接把用户整份 settings 原样回过去会被当成空配置。
+pub fn lsp_settings_for(settings: &Value, server: Option<&str>) -> Value {
+    let Some(server) = server else {
+        // 没有 section：整份返回（与 `settings_at(&[])` 一致）。
+        return settings.clone();
+    };
+    // Zed 形状：{"lsp": {"<server>": {"settings": ..., "binary": ..., "initialization_options": ...}}}
+    if let Some(entry) = settings.get("lsp").and_then(|lsp| lsp.get(server)) {
+        let mut fields = Map::new();
+        for field in ["binary", "initialization_options", "settings"] {
+            if let Some(value) = entry.get(field) {
+                fields.insert(field.to_string(), value.clone());
+            }
+        }
+        if !fields.is_empty() {
+            return Value::Object(fields);
+        }
+    }
+    // Neovim 形状：settings 本身就是 {"<server>": 该 server 的 settings}。
+    match settings.get(server) {
+        Some(value @ Value::Object(_)) => json!({ "settings": value }),
+        _ => json!({}),
+    }
+}
+
+/// `get-settings` 的纯逻辑：按扩展传来的 category/key 取对应 JSON。
+pub fn settings_for(settings: &Value, category: &str, key: Option<&str>) -> Value {
+    match category {
+        // 语言类扩展都把结果反序列化成 `LspSettings`，所以这里必须给那个形状。
+        "lsp" => lsp_settings_for(settings, key),
+        // 其它 category 走 segment 路径：category 与 key 都可以用 `.` 分段。
+        _ => {
+            let mut segments: Vec<&str> = category.split('.').filter(|s| !s.is_empty()).collect();
+            if let Some(key) = key {
+                segments.extend(key.split('.').filter(|s| !s.is_empty()));
+            }
+            settings_at(settings, &segments)
+        }
+    }
+}
+
 impl ExtensionImports for HostState {
     fn get_settings(
         &mut self,
         _path: Option<SettingsLocation>,
-        _category: String,
-        _key: Option<String>,
+        category: String,
+        key: Option<String>,
     ) -> Result<String, String> {
-        // 第一版不映射 Zed settings；返回空对象让扩展的 JSON 解析不失败。
-        Ok("{}".to_string())
+        Ok(settings_for(&self.settings, &category, key.as_deref()).to_string())
     }
 
     fn download_file(
@@ -392,6 +450,69 @@ mod tests {
         assert_eq!(which_in("fake_ls", Some(&path)), Some(exe));
         assert_eq!(which_in("missing_ls", Some(&path)), None);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn settings_at_walks_segments() {
+        let settings = json!({
+            "intelephense": { "licenceKey": "demo", "files": { "associations": { "*.php": "php" } } },
+        });
+        assert_eq!(settings_at(&settings, &[]), settings);
+        assert_eq!(
+            settings_at(&settings, &["intelephense", "files", "associations"]),
+            json!({ "*.php": "php" })
+        );
+        assert_eq!(settings_at(&settings, &["missing"]), json!({}));
+        assert_eq!(
+            settings_at(&settings, &["intelephense", "missing"]),
+            json!({})
+        );
+    }
+
+    #[test]
+    fn lsp_settings_accepts_neovim_shape() {
+        let settings = json!({ "intelephense": { "licenceKey": "demo" } });
+        assert_eq!(
+            settings_for(&settings, "lsp", Some("intelephense")),
+            json!({ "settings": { "licenceKey": "demo" } })
+        );
+        assert_eq!(settings_for(&settings, "lsp", Some("missing")), json!({}));
+        assert_eq!(settings_for(&settings, "lsp", None), settings);
+    }
+
+    #[test]
+    fn lsp_settings_accepts_zed_shape() {
+        let settings = json!({
+            "lsp": {
+                "intelephense": {
+                    "binary": { "path": "/usr/bin/intelephense" },
+                    "initialization_options": { "x": 1 },
+                    "settings": { "licenceKey": "demo" },
+                },
+            },
+        });
+        assert_eq!(
+            settings_for(&settings, "lsp", Some("intelephense")),
+            json!({
+                "binary": { "path": "/usr/bin/intelephense" },
+                "initialization_options": { "x": 1 },
+                "settings": { "licenceKey": "demo" },
+            })
+        );
+    }
+
+    #[test]
+    fn settings_for_other_categories_uses_segments() {
+        let settings = json!({ "language": { "php": { "tab_size": 4 } } });
+        assert_eq!(
+            settings_for(&settings, "language", Some("php")),
+            json!({ "tab_size": 4 })
+        );
+        assert_eq!(
+            settings_for(&settings, "language", None),
+            json!({ "php": { "tab_size": 4 } })
+        );
+        assert_eq!(settings_for(&settings, "unknown", Some("x")), json!({}));
     }
 
     #[test]

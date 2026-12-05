@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use serde_json::json;
+use serde_json::{Value, json};
 use zedext_host::{
     Host, HostError, ResolveRequest, WasmtimeHost, ensure_lsp_available, installed_wasm_path,
 };
@@ -53,6 +53,9 @@ pub enum Command {
         worktree: PathBuf,
         #[arg(long)]
         data_dir: Option<PathBuf>,
+        /// 用户 LSP settings：JSON 字符串，或 `@<文件路径>`。默认 {}
+        #[arg(long)]
+        settings: Option<String>,
         /// 输出 JSON（错误也以 JSON 输出）
         #[arg(long)]
         json: bool,
@@ -76,8 +79,15 @@ pub fn run(cli: Cli) -> i32 {
             id,
             worktree,
             data_dir,
+            settings,
             json,
-        } => cmd_resolve(&id, &worktree, data_dir.as_deref(), json),
+        } => cmd_resolve(
+            &id,
+            &worktree,
+            data_dir.as_deref(),
+            settings.as_deref(),
+            json,
+        ),
         Command::Verify {
             id,
             worktree,
@@ -187,7 +197,13 @@ fn cmd_install(id: &str, data_dir: Option<&Path>) -> i32 {
     EXIT_OK
 }
 
-fn cmd_resolve(id: &str, worktree: &Path, data_dir: Option<&Path>, as_json: bool) -> i32 {
+fn cmd_resolve(
+    id: &str,
+    worktree: &Path,
+    data_dir: Option<&Path>,
+    settings: Option<&str>,
+    as_json: bool,
+) -> i32 {
     let list = match SupportList::embedded() {
         Ok(list) => list,
         Err(err) => {
@@ -218,12 +234,20 @@ fn cmd_resolve(id: &str, worktree: &Path, data_dir: Option<&Path>, as_json: bool
         );
         return EXIT_DOWNLOAD;
     }
+    let settings = match parse_settings(settings) {
+        Ok(settings) => settings,
+        Err(err) => {
+            eprintln!("错误: {err}");
+            return EXIT_USAGE;
+        }
+    };
     let request = ResolveRequest {
         id: &ext.id,
         version: &ext.version,
         wasm_path: &wasm_path,
         worktree_root: worktree,
         language_server,
+        settings,
     };
     let host = WasmtimeHost::default();
     match host.resolve(&request) {
@@ -300,6 +324,7 @@ fn cmd_verify(id: &str, worktree: Option<&Path>, data_dir: Option<&Path>) -> i32
         wasm_path: &wasm_path,
         worktree_root: worktree,
         language_server,
+        settings: json!({}),
     };
     match WasmtimeHost::default().resolve(&request) {
         Ok(config) => {
@@ -327,6 +352,24 @@ pub fn exit_code_for(err: &HostError) -> i32 {
         HostError::RequiresDownload { .. } => EXIT_REQUIRES_DOWNLOAD,
         HostError::LspMissing { .. } => EXIT_LSP_MISSING,
     }
+}
+
+/// `--settings`：内联 JSON，或 `@<文件路径>`；默认空对象。
+fn parse_settings(raw: Option<&str>) -> Result<Value, String> {
+    let Some(raw) = raw else {
+        return Ok(json!({}));
+    };
+    let text = match raw.strip_prefix('@') {
+        Some(path) => std::fs::read_to_string(path)
+            .map_err(|err| format!("读取 settings 文件 {path} 失败: {err}"))?,
+        None => raw.to_string(),
+    };
+    let settings: Value =
+        serde_json::from_str(&text).map_err(|err| format!("settings 不是合法 JSON: {err}"))?;
+    if !settings.is_object() {
+        return Err("settings 必须是 JSON 对象".to_string());
+    }
+    Ok(settings)
 }
 
 fn install_dest(data_dir: &Path, ext: &Extension) -> PathBuf {
@@ -379,6 +422,51 @@ mod tests {
         assert!(matches!(cli.command, Command::Install { .. }));
         let cli = Cli::try_parse_from(["zdext", "verify", "zig"]).unwrap();
         assert!(matches!(cli.command, Command::Verify { .. }));
+    }
+
+    #[test]
+    fn resolve_accepts_settings_flag() {
+        let cli = Cli::try_parse_from([
+            "zdext",
+            "resolve",
+            "php",
+            "--worktree",
+            "/tmp",
+            "--settings",
+            r#"{"intelephense":{"licenceKey":"demo"}}"#,
+        ])
+        .unwrap();
+        let Command::Resolve { settings, .. } = cli.command else {
+            panic!("应解析成 resolve");
+        };
+        assert_eq!(
+            settings.as_deref(),
+            Some(r#"{"intelephense":{"licenceKey":"demo"}}"#)
+        );
+    }
+
+    #[test]
+    fn parse_settings_defaults_to_empty_object() {
+        assert_eq!(parse_settings(None).unwrap(), json!({}));
+        assert_eq!(
+            parse_settings(Some(r#"{"intelephense":{"licenceKey":"demo"}}"#)).unwrap(),
+            json!({ "intelephense": { "licenceKey": "demo" } })
+        );
+        assert!(parse_settings(Some("[]")).is_err());
+        assert!(parse_settings(Some("{oops")).is_err());
+    }
+
+    #[test]
+    fn parse_settings_reads_at_file() {
+        let path = std::env::temp_dir().join(format!("zdext-settings-{}.json", std::process::id()));
+        std::fs::write(&path, r#"{"demo":{"x":1}}"#).unwrap();
+        let settings = parse_settings(Some(&format!("@{}", path.display()))).unwrap();
+        assert_eq!(settings, json!({ "demo": { "x": 1 } }));
+        std::fs::remove_file(&path).ok();
+        assert!(
+            parse_settings(Some("@/nonexistent/settings.json")).is_err(),
+            "读不到文件要报错"
+        );
     }
 
     #[test]

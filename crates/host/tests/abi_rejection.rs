@@ -60,6 +60,7 @@ fn rejects_unsupported_abi_before_instantiation() {
             wasm_path: &wasm_path,
             worktree_root: worktree.path(),
             language_server: "lua-language-server",
+            settings: serde_json::json!({}),
         },
         Duration::from_secs(1),
     )

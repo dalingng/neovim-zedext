@@ -33,6 +33,8 @@ pub struct ResolveRequest<'a> {
     pub worktree_root: &'a Path,
     /// 扩展 `extension.toml` 里声明的 language server 名（不是扩展 id）。
     pub language_server: &'a str,
+    /// 用户 LSP settings（`{"<server>": ...}`），扩展用 `get-settings` 查询它。
+    pub settings: Value,
 }
 
 /// 宿主给 Lua 侧的结构化结果，字段即 JSON schema。
@@ -208,7 +210,12 @@ pub fn resolve_extension(
     }
     let wasi = wasi.build();
 
-    let state = HostState::new(request.worktree_root.to_path_buf(), wasi, None);
+    let state = HostState::new(
+        request.worktree_root.to_path_buf(),
+        wasi,
+        None,
+        request.settings.clone(),
+    );
     let mut store = Store::new(&engine, state);
     store.set_epoch_deadline(1);
     arm_timeout(&engine, timeout);
@@ -447,6 +454,7 @@ mod tests {
                 wasm_path: Path::new("/nonexistent/extension.wasm"),
                 worktree_root: Path::new("/tmp"),
                 language_server: "demo",
+                settings: json!({}),
             },
             Duration::from_secs(1),
         )

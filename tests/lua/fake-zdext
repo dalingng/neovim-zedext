@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # zdext 假 CLI：只用于 Lua 侧 headless 测试，协议与真实 CLI 一致（阶段 2 的 schema）。
 # 通过环境变量模拟失败：FAKE_INSTALL_EXIT、FAKE_RESOLVE_ERROR（requires_download /
-# unsupported_abi / lsp_missing / host_failed）。
+# unsupported_abi / lsp_missing / host_failed）；FAKE_SETTINGS_LOG 指向的文件会收到
+# resolve 收到的 `--settings` 原样内容（测试据此断言 Lua 把 settings 传下来了）。
 set -u
 
 case "${1:-}" in
@@ -44,6 +45,22 @@ JSON
     fi
     ;;
   resolve)
+    settings=""
+    shift
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --settings)
+          settings="${2:-}"
+          shift 2
+          ;;
+        *)
+          shift
+          ;;
+      esac
+    done
+    if [ -n "${FAKE_SETTINGS_LOG:-}" ]; then
+      printf '%s' "$settings" > "$FAKE_SETTINGS_LOG"
+    fi
     case "${FAKE_RESOLVE_ERROR:-}" in
       requires_download)
         echo '{"error": "requires_download", "import": "github.latest-github-release"}'
@@ -73,7 +90,7 @@ JSON
   "args": ["--stdio"],
   "env": [["DEMO", "1"], ["PATH", "/usr/local/bin"]],
   "init_options": { "a": 1 },
-  "workspace_configuration": { "b": 2 },
+  "workspace_configuration": { "b": 2, "demo": { "fromExtension": true } },
   "abi": "0.7.0",
   "extension": { "id": "demo", "version": "0.1.0" }
 }

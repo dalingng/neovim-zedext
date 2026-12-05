@@ -92,16 +92,27 @@ function M.refresh()
   return count
 end
 
+--- 空 settings 不发 `--settings`（保持旧命令行），非空才编码成 JSON 参数。
+local function encode_settings(settings)
+  if type(settings) ~= "table" or next(settings) == nil then
+    return nil
+  end
+  return vim.json.encode(settings)
+end
+
 --- 调 host 解析 LSP 命令。成功返回 table；失败返回 nil, err, code。
 --- err 是 CLI 的 JSON 错误 table（requires_download / unsupported_abi / lsp_missing /
 --- host_failed），无法解析时退回 stderr 文本。
-function M.resolve(id, worktree)
+--- settings 是用户 LSP settings（`{"<server>": {...}}`，可空）：透传给宿主，
+--- 扩展据此算 workspace_configuration；也会进缓存 key，换 settings 会重新解析。
+function M.resolve(id, worktree, settings)
   local root = worktree or vim.fn.getcwd()
-  local cache_key = id .. "\0" .. root
+  local settings_json = encode_settings(settings)
+  local cache_key = id .. "\0" .. root .. "\0" .. (settings_json or "")
   if resolved_cache[cache_key] then
     return resolved_cache[cache_key]
   end
-  local r = M.run_cli({
+  local args = {
     "resolve",
     id,
     "--worktree",
@@ -109,7 +120,12 @@ function M.resolve(id, worktree)
     "--data-dir",
     config.ensure().data_dir,
     "--json",
-  })
+  }
+  if settings_json then
+    args[#args + 1] = "--settings"
+    args[#args + 1] = settings_json
+  end
+  local r = M.run_cli(args)
   local ok, data = pcall(vim.json.decode, r.stdout)
   if not ok or type(data) ~= "table" then
     return nil, tail(r.stderr), r.code
@@ -245,15 +261,26 @@ local function conflicting_servers(name, filetypes)
   return out
 end
 
+--- 扩展给的 workspace_configuration 作基底，用户手写的 settings 深合并覆盖它。
+local function merge_settings(template, user)
+  local base = type(template) == "table" and normalize_json(template) or {}
+  if type(user) ~= "table" or next(user) == nil then
+    return base
+  end
+  return vim.tbl_deep_extend("force", base, normalize_json(user))
+end
+
 --- 把 resolved JSON 落成 vim.lsp.config + enable。返回 true/false。
-function M.enable(id)
+--- enable_opts.settings 是用户 LSP settings，优先级高于扩展模板。
+function M.enable(id, enable_opts)
+  enable_opts = type(enable_opts) == "table" and enable_opts or {}
   local opts = config.ensure()
   local ext = M.find_extension(id)
   if not ext then
     notify(("扩展 %s 不在白名单中"):format(id), vim.log.levels.ERROR)
     return false
   end
-  local resolved, err = M.resolve(id)
+  local resolved, err = M.resolve(id, nil, enable_opts.settings)
   if not resolved then
     notify(M.explain_error(err, ext), vim.log.levels.ERROR)
     return false
@@ -304,8 +331,9 @@ function M.enable(id)
   if resolved.init_options ~= nil then
     lsp_config.init_options = normalize_json(resolved.init_options)
   end
-  if resolved.workspace_configuration ~= nil then
-    lsp_config.settings = normalize_json(resolved.workspace_configuration)
+  local settings = merge_settings(resolved.workspace_configuration, enable_opts.settings)
+  if next(settings) ~= nil then
+    lsp_config.settings = settings
   end
 
   vim.lsp.config(name, lsp_config)

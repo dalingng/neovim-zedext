@@ -9,6 +9,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use serde_json::json;
 use zedext_host::{Host, HostError, ResolveRequest, WasmtimeHost};
 
 fn data_dir() -> Option<PathBuf> {
@@ -55,6 +56,7 @@ fn request<'a>(
         wasm_path,
         worktree_root: worktree,
         language_server,
+        settings: json!({}),
     }
 }
 

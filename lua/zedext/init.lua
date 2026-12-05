@@ -394,6 +394,7 @@ function M.enable(id, enable_opts)
     ("已启用 %s（filetypes: %s）"):format(name, table.concat(filetypes, ", ")),
     vim.log.levels.INFO
   )
+  pcall(require("zedext.diagnostics").attach, name)
   return true
 end
 

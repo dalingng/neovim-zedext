@@ -77,7 +77,22 @@ require("zedext").setup({
   auto_enable = true,   -- 打开文件时按 filetype 自动启用匹配扩展
   picker = nil,         -- nil 自动；或 telescope | fzf-lua | snacks | builtin
                         -- | ui_select
+  diagnostics = { pull = {} }, -- 客户端侧主动 pull 诊断的扩展 id（默认空）
 })
+
+pull 诊断 ~
+有些 LSP 只做 pull 诊断（csharp-ls 这类）：服务端动态注册 textDocument/diagnostic，
+客户端宣告了该能力就不再 push。Neovim 客户端宣告能力却不接受动态注册，
+server_capabilities.diagnosticProvider 为 nil、supports_method 为 false，
+结果是既不 push 也拉不到。
+插件侧补一条通道：对 diagnostics.pull 里列出的扩展，attach 后用 client:request
+（低层 API 不做能力检查）主动发 textDocument/diagnostic，把报告交给
+vim.lsp.diagnostic.on_diagnostic 写回。触发点：$/progress 收到 end 后、BufWritePost /
+TextChanged 后（500 ms 去抖）、attach 后先拉一次（冷启动空报告按 2 s 有界补拉，最多 6 次）。
+带上 previousResultId，服务端可回 kind = "unchanged"。
+默认空列表：push 型服务端（taplo / intelephense / ruby-lsp）不会被多拉。
+开启（csharp 需要）：
+  require("zedext").setup({ diagnostics = { pull = { "csharp" } } })
 
 安装 ~
 从本仓库 Releases 页下载对应平台的预编译包（zdext-<version>-<target>.tar.gz，

@@ -163,6 +163,7 @@ require("zedext").setup({
   conflict = "warn",    -- 与已有 vim.lsp.config["zedext-<id>"] 撞车：warn | skip | force
   lsp_autostart = true, -- 写入配置后是否立刻 vim.lsp.enable
   auto_enable = true,   -- 打开文件时按 filetype 自动启用匹配的 supported 扩展
+  diagnostics = { pull = {} }, -- 客户端侧主动 pull 诊断的扩展 id 列表（默认空，见下节）
   keymaps = nil,        -- 见「键位」；false 关全部
 })
 ```
@@ -233,6 +234,32 @@ GitHub 下载调用，`resolve` 会直接失败。
 
 **主流语言（Rust/Go/Python/TS…）为什么没有** — 那些是 Zed 原生语言，不走扩展，请用
 nvim-lspconfig；清单见上文「能覆盖哪些语言，覆盖不了哪些」。
+
+### pull 诊断（默认关闭）
+
+有些 LSP 只做 **pull 诊断**：服务端用动态注册声明 `textDocument/diagnostic`，客户端一旦宣告了
+这个能力就不再 push（`csharp-ls` 就是这样）。Neovim 客户端会宣告能力，却不接受服务端的动态注册，
+`client.server_capabilities.diagnosticProvider` 是 `nil`、`supports_method("textDocument/diagnostic")`
+是 `false`——既不 push 也拉不到，表现就是零诊断。
+
+插件侧补了一条通道：对配置里列出的扩展，客户端 attach 后主动用 `client:request` 发
+`textDocument/diagnostic`（低层 API 不做能力检查），把报告交给 Neovim 自己的
+`vim.lsp.diagnostic.on_diagnostic` 写回。触发点有三个：`$/progress` 收到 `end` 后拉一次、
+`BufWritePost` / `TextChanged` 后（500 ms 去抖）重拉、以及 attach 后先拉一次（冷启动拿到空报告
+时按 2 s 间隔有界补拉，最多 6 次，不会无限轮询）。`previousResultId` 会带上，服务端可以回
+`kind = "unchanged"` 省流量。
+
+默认空列表——push 型服务端（taplo / intelephense / ruby-lsp）不会被多拉一遍。要给 csharp 开：
+
+```lua
+require("zedext").setup({
+  diagnostics = { pull = { "csharp" } },
+})
+```
+
+开了之后 `csharp` 的语法/语义诊断（真 csharp-ls 给出）会正常出现在 `vim.diagnostic` 里。
+cold start 时服务端载入工程要几秒，插件会自己补拉；白名单里 csharp 仍是 `pending`，等「插件侧
+pull」这条验收通过后再复牌。
 
 ## 键位
 
@@ -614,6 +641,8 @@ latest_github_release(LuaLS/lua-language-server) called      ← 紧随其后，
 - 不下载 LSP、不跑 grammar（Zed 归档里是 tree-sitter 的 wasm，Neovim 吃不了 `.so` 以外的）、
   不用 nodejs 包装的扩展、不用 context server / DAP / slash command。
 - 与 nvim-lspconfig 撞车只提示、不自动禁用；用户已有 `vim.lsp.config["zedext-<id>"]` 时默认不覆盖。
+- **只做 pull 诊断的服务端要手动开**：默认不主动 pull，`setup({ diagnostics = { pull = { … } } })`
+  才生效（见「pull 诊断」）；不开启时这类服务端在 Neovim 里零诊断。
 - settings 只回显用户传入的 JSON（`resolve --settings` / `enable(id, {settings=…})`），
   **不读 Zed 自己的配置文件**（`settings.json`、`language_overrides`）；不传就是 `{}`，
   `init_options` 始终只包含扩展自己生成的部分。

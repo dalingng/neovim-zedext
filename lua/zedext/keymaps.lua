@@ -1,5 +1,5 @@
---- zdext 的 LSP 通用键位：只在真正 attach 了 `zedext-*` 客户端的 buffer 建 buffer-local
---- 映射，不动全局键位，也不覆盖用户自己设过的同名映射。
+--- zdext 的 LSP 通用键位：任何 LSP 客户端 attach 到 buffer 就建 buffer-local 映射
+--- （zedext-* 与原生语言预设一视同仁），不动全局键位，也不覆盖用户自己设过的同名映射。
 local config = require("zedext.config")
 
 local M = {}
@@ -7,9 +7,8 @@ local M = {}
 local GROUP = "zedext_lsp_keymaps"
 
 --- 默认映射：动作包一层函数，按键时才 require/取 vim.lsp.buf（和内置映射一致）。
---- name 是 keymaps.lsp 里覆盖键位的键；any_client 映射对任何 LSP 客户端都建，
---- 其余只建在 zdext-* 客户端 attach 的 buffer 上；default_desc 表示「这是 Neovim
---- 内置默认映射，可以覆盖」，用户自己 set 过的同名映射仍然跳过。
+--- name 是 keymaps.lsp 里覆盖键位的键；default_desc 表示「这是 Neovim 内置默认
+--- 映射，可以覆盖」，用户自己 set 过的同名映射仍然跳过。
 local MAPS = {
   {
     name = "definition",
@@ -58,8 +57,6 @@ local MAPS = {
     action = function()
       require("zedext.references").show()
     end,
-    -- 原生语言（gopls / rust-analyzer）也要能按，所以不限 zdext-* 客户端
-    any_client = true,
     -- grr 是 Neovim 内置默认映射：内置的要覆盖，用户自己 set 过的要保留
     default_desc = "vim.lsp.buf.references()",
   },
@@ -129,13 +126,12 @@ local function mapped(bufnr, lhs)
   return type(found) == "table" and next(found) ~= nil
 end
 
---- 给一个 buffer 建映射。zedext-* 客户端全建；别的 LSP 客户端只建 any_client 的那几个
---- （`grr` 引用列表对原生语言也要能用）。
+--- 给一个 buffer 建映射：任何 LSP 客户端都建全组，原生语言（gopls / rust-analyzer 等）
+--- 与 zedext-* 客户端一视同仁。
 function M.attach(bufnr, client)
   if not client or type(client.name) ~= "string" then
     return
   end
-  local zedext_client = client.name:match("^zedext%-") ~= nil
   if not vim.api.nvim_buf_is_valid(bufnr) then
     return
   end
@@ -148,7 +144,7 @@ function M.attach(bufnr, client)
   vim.api.nvim_buf_call(bufnr, function()
     for _, spec in ipairs(MAPS) do
       local lhs = lhs_for(spec, options.keymaps)
-      if lhs ~= nil and not created[lhs] and (zedext_client or spec.any_client) then
+      if lhs ~= nil and not created[lhs] then
         if mapped(bufnr, lhs) and not builtin_default(bufnr, lhs, spec) then
           created[lhs] = "skipped"
           vim.notify(("zedext: %s 已有映射，跳过"):format(lhs), vim.log.levels.DEBUG)
@@ -165,7 +161,7 @@ function M.attach(bufnr, client)
   end)
 end
 
---- 注册 LspAttach（幂等：先删组与旧映射再建）；补扫已经 attach 的 zdext 客户端。
+--- 注册 LspAttach（幂等：先删组与旧映射再建）；补扫已经 attach 的 LSP 客户端。
 function M.setup(options)
   pcall(vim.api.nvim_del_augroup_by_name, GROUP)
   cleanup()

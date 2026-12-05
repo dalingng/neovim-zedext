@@ -1033,9 +1033,13 @@ check(
 
 -- ⑥ 键位：默认建 buffer-local grr，覆盖 Neovim 内置默认，desc 是插件的
 --- 只看 buffer-local 映射（nvim_buf_get_keymap 不含全局，正好用来验键位建在哪个 buffer）。
+--- nvim_buf_get_keymap 把 <C-s> 规范化成 <C-S>，两种写法都认。
 local function buffer_map(bufnr, lhs)
+  local ctrl = lhs:gsub("<C%-(%a)>", function(c)
+    return "<C-" .. c:upper() .. ">"
+  end)
   for _, spec in ipairs(vim.api.nvim_buf_get_keymap(bufnr, "n")) do
-    if spec.lhs == lhs then
+    if spec.lhs == lhs or spec.lhs == ctrl then
       return spec
     end
   end
@@ -1047,6 +1051,9 @@ zedext.setup(base_opts())
 vim.cmd("edit " .. vim.fn.fnameescape(ref_file))
 vim.bo.filetype = "go"
 local kb_buf = vim.api.nvim_get_current_buf()
+-- headless -u NONE 没有 Neovim 真机 attach 时自挂的全局 K，这里照原样补一个，
+-- 验「已有映射就跳过」不会把它换成插件的。
+vim.keymap.set("n", "K", function() end, { desc = "vim.lsp.buf.hover()" })
 lsp_keymaps.attach(kb_buf, fake_client)
 local grr = buffer_map(kb_buf, "grr")
 check(
@@ -1058,6 +1065,34 @@ check(
   "gr 不绑（只是前缀）",
   buffer_map(kb_buf, "gr") == nil,
   vim.inspect(buffer_map(kb_buf, "gr"))
+)
+
+-- ⑥b 闸门已放开：非 zdext-* 客户端（gopls）也建全组，四条补位键都在
+for _, spec in ipairs({
+  { "gd", "跳到定义" },
+  { "gD", "跳到声明" },
+  { "gl", "诊断浮窗" },
+  { "<C-s>", "函数签名" },
+}) do
+  local found = buffer_map(kb_buf, spec[1])
+  check(
+    "非 zdext 客户端也建了 buffer-local " .. spec[1],
+    found ~= nil and found.buffer == kb_buf and (found.desc or ""):find(spec[2]) ~= nil,
+    vim.inspect(found)
+  )
+end
+
+-- K 通常已被 Neovim 自己挂上（vim.lsp.buf.hover），插件按「已有映射就跳过」不动它
+local k_info = {}
+vim.api.nvim_buf_call(kb_buf, function()
+  k_info = vim.fn.maparg("K", "n", false, true)
+end)
+check(
+  "原生 buffer 的 K 仍是 Neovim 自己的，插件跳过",
+  buffer_map(kb_buf, "K") == nil
+    and k_info.buffer == 0
+    and (k_info.desc or "") == "vim.lsp.buf.hover()",
+  vim.inspect({ buffer_local = buffer_map(kb_buf, "K"), resolved = k_info })
 )
 
 -- ⑦ 用户自己设过的 grr 不被覆盖

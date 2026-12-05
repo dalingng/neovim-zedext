@@ -41,9 +41,10 @@ LSP 通用键位（buffer-local，LSP attach 到 buffer 时建）：
   gl             诊断浮窗
   <C-s>          函数签名
   grr            引用列表（浮窗）
-前五条只建在 zdext-* 客户端 attach 的 buffer 上；grr 对任何 LSP 都建（原生语言也要
-能用）。已存在同名映射就跳过，但 grr 例外：Neovim 内置的那个默认映射会被插件覆盖，
-用户自己 set 过的 grr 则保留。关闭这一组：
+六条都对任何 attach 了 LSP 客户端的 buffer 建（zedext-* 客户端与原生语言预设一视
+同仁）。已存在同名映射就跳过（K 通常被 Neovim 自己挂上，所以显示的不是本插件的
+desc），但 grr 例外：Neovim 内置的那个默认映射会被插件覆盖，用户自己 set 过的 grr
+则保留。关闭这一组：
   setup({ keymaps = { lsp = false } })
 只动 grr：
   setup({ keymaps = { lsp = { references = false } } })   不绑

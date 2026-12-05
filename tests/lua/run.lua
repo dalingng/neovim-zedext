@@ -1377,6 +1377,170 @@ pcall(vim.api.nvim_buf_delete, user_buf, { force = true })
 pcall(vim.api.nvim_buf_delete, off_buf, { force = true })
 pcall(vim.api.nvim_buf_delete, moved_buf, { force = true })
 
+-- ⑫ 配色：Zed 主题发现 / JSONC 设置 / highlight 映射 / :ZedExt colors
+local colors = require("zedext.colors")
+local zed_fixtures = root .. "/tests/lua/fixtures/zed"
+local fixture_opts = { zed_data = zed_fixtures, config_dir = zed_fixtures .. "/config" }
+local color_notify = {}
+local before_color_notify = vim.notify
+vim.notify = function(message, level)
+  color_notify[#color_notify + 1] = { msg = message, level = level }
+end
+
+check(
+  "配色：默认关闭（config.defaults.colors == false）",
+  require("zedext.config").defaults.colors == false
+)
+
+local discovered = colors.discover(fixture_opts)
+check(
+  "配色：一个文件里的两个主题都展开（名字 + appearance）",
+  #discovered == 2
+    and discovered[1].name == "Fixture Dark"
+    and discovered[1].appearance == "dark"
+    and discovered[2].name == "Fixture Light"
+    and discovered[2].appearance == "light",
+  vim.inspect(discovered)
+)
+
+local settings, settings_err =
+  colors.decode_jsonc(table.concat(vim.fn.readfile(zed_fixtures .. "/config/settings.json"), "\n"))
+check(
+  "配色：JSONC 容忍行注释 / 块注释 / 尾逗号（字符串里的 // 与 /* 不受伤）",
+  settings ~= nil
+    and settings.buffer_font_size == 14
+    and settings.url_like_string == "https://zed.dev//path/*star*/",
+  settings_err or vim.inspect(settings)
+)
+check(
+  "配色：theme 对象按 mode 取色（dark / light），字符串形式直接用",
+  settings ~= nil
+    and colors.theme_name_from_settings(settings) == "Fixture Dark"
+    and colors.theme_name_from_settings({ theme = { mode = "light", dark = "D", light = "L" } }) == "L"
+    and colors.theme_name_from_settings({ theme = "One Dark" }) == "One Dark"
+)
+check(
+  "配色：current_theme_name 读 settings.json",
+  colors.current_theme_name(fixture_opts) == "Fixture Dark"
+)
+
+local dark_theme, load_err = colors.load(discovered[1])
+local hl = colors.highlights(dark_theme)
+check(
+  "配色：#rrggbbaa 截成 #rrggbb（#222436ff / #c3e88dcc / #3e68d780）",
+  colors.hex("#222436ff") == "#222436"
+    and hl.Normal.bg == "#222436"
+    and hl["@string"].fg == "#c3e88d"
+    and hl.Search.bg == "#3e68d7",
+  load_err
+)
+check(
+  "配色：@keyword / @function / @type 映射到对应 token 色",
+  hl["@keyword"].fg == "#c099ff" and hl["@function"].fg == "#82aaff" and hl["@type"].fg == "#ffc777",
+  vim.inspect({ keyword = hl["@keyword"], fn = hl["@function"] })
+)
+check(
+  "配色：font_style=italic 与 font_weight>=700 生效",
+  hl["@comment"].italic == true and hl["@title"].bold == true and hl["@keyword"].italic == nil
+)
+check(
+  "配色：LSP 语义组与诊断组都在",
+  hl["@lsp.type.function"].fg == "#82aaff" and hl.DiagnosticError.fg == "#c53b53"
+)
+
+local scheme_events = 0
+local scheme_au = vim.api.nvim_create_autocmd("ColorScheme", {
+  callback = function()
+    scheme_events = scheme_events + 1
+  end,
+})
+local applied, apply_err = colors.apply("Fixture Dark", fixture_opts)
+check(
+  "配色：apply 后 nvim_get_hl('@keyword').fg == 0xc099ff",
+  applied == true and vim.api.nvim_get_hl(0, { name = "@keyword" }).fg == 0xC099FF,
+  apply_err or vim.inspect(vim.api.nvim_get_hl(0, { name = "@keyword" }))
+)
+check(
+  "配色：Normal 背景 / vim.g.colors_name / ColorScheme 广播都对",
+  vim.api.nvim_get_hl(0, { name = "Normal" }).bg == 0x222436
+    and vim.g.colors_name == "fixture-dark"
+    and scheme_events >= 1,
+  vim.inspect({
+    bg = vim.api.nvim_get_hl(0, { name = "Normal" }).bg,
+    colors_name = vim.g.colors_name,
+    events = scheme_events,
+  })
+)
+
+local missing, missing_err = colors.apply("不存在的主题", fixture_opts)
+check(
+  "配色：未知主题返回原因、不静默",
+  missing == nil and type(missing_err) == "string" and missing_err:find("没找到", 1, true) ~= nil,
+  missing_err
+)
+
+zedext.setup(base_opts({ colors = false }))
+check(
+  "配色：colors = false 不覆盖现有配色",
+  vim.g.colors_name == "fixture-dark"
+    and vim.api.nvim_get_hl(0, { name = "@keyword" }).fg == 0xC099FF
+)
+
+-- :ZedExt colors（无参）→ 列主题；有参 → 直接应用
+local color_picker = {}
+local saved_color_select = picker_mod.select
+picker_mod.select = function(items, opts)
+  color_picker = { items = items, prompt = opts.prompt, label = opts.format_item(items[1]) }
+end
+zedext.setup(
+  base_opts({ colors = { zed_data = zed_fixtures, config_dir = zed_fixtures .. "/config" } })
+)
+vim.cmd("ZedExt colors")
+picker_mod.select = saved_color_select
+check(
+  "配色：:ZedExt colors 用「Zed 主题」列出全部主题",
+  #color_picker.items == 2 and color_picker.prompt == "Zed 主题",
+  vim.inspect({ prompt = color_picker.prompt, n = color_picker.items and #color_picker.items })
+)
+
+vim.cmd("ZedExt colors Fixture Light")
+check(
+  "配色：:ZedExt colors <名字> 直接应用（light → background=light）",
+  vim.g.colors_name == "fixture-light" and vim.o.background == "light",
+  vim.inspect({ name = vim.g.colors_name, background = vim.o.background })
+)
+
+zedext.setup(base_opts({
+  colors = {
+    theme = "Fixture Dark",
+    zed_data = zed_fixtures,
+    config_dir = zed_fixtures .. "/config",
+  },
+}))
+check(
+  "配色：setup({ colors = 主题名 }) 冷启动即有配色",
+  vim.g.colors_name == "fixture-dark" and vim.o.background == "dark"
+)
+zedext.setup(base_opts({
+  colors = { theme = true, zed_data = zed_fixtures, config_dir = zed_fixtures .. "/config" },
+}))
+check(
+  "配色：colors = true 跟随 settings.json 的当前主题",
+  vim.g.colors_name == "fixture-dark",
+  vim.g.colors_name
+)
+
+color_notify = {}
+zedext.setup(base_opts({ colors = function() end }))
+check(
+  "配色：非法 colors 配置校验成 false 并 warn",
+  require("zedext.config").options.colors == false and #color_notify == 1,
+  vim.inspect(color_notify)
+)
+
+pcall(vim.api.nvim_del_autocmd, scheme_au)
+vim.notify = before_color_notify
+
 -- 残留检查：测试脚本内所有 CLI 都是同步 wait，不应有存活 job。
 local procs = vim.system({ "pgrep", "-f", "fake-zdext" }, { text = true }):wait()
 check("无残留 fake-zdext 进程", procs.code == 1, procs.stdout)

@@ -1,0 +1,582 @@
+--- Zed 主题 → Neovim 配色：发现主题、读 JSONC 设置、把 style.syntax 映射成 highlight。
+--- 纯 Lua、不联网；`colors` 默认 false（不擅自改用户配色），Zed 目录不存在就安静降级。
+local M = {}
+
+local function notify(msg, level)
+  vim.notify("zedext: " .. msg, level)
+end
+
+-- ══ 路径 ═══════════════════════════════════════════════════════════════════
+-- Zed 在 Linux 上按 XDG 放数据与配置：~/.local/share/zed、~/.config/zed。
+local function xdg(kind)
+  local env = vim.env[kind == "data" and "XDG_DATA_HOME" or "XDG_CONFIG_HOME"]
+  if type(env) == "string" and env ~= "" then
+    return env
+  end
+  return vim.fs.joinpath(
+    vim.env.HOME or vim.fn.expand("~"),
+    kind == "data" and ".local/share" or ".config"
+  )
+end
+
+--- colors 配置的表项可覆盖探测到的目录：{ theme, zed_data, config_dir }。
+local function paths(opts)
+  opts = opts or {}
+  local cfg = require("zedext.config").ensure()
+  local conf = type(cfg.colors) == "table" and cfg.colors or {}
+  local zed_data = opts.zed_data or conf.zed_data
+  local config_dir = opts.config_dir or conf.config_dir
+  return {
+    zed_data = zed_data or vim.fs.joinpath(xdg("data"), "zed"),
+    config_dir = config_dir or vim.fs.joinpath(xdg("config"), "zed"),
+  }
+end
+
+-- ══ JSONC ══════════════════════════════════════════════════════════════════
+--- Zed 的 settings.json 是 JSONC：行注释、块注释、尾逗号都得容忍。
+--- 字符串里的 `//`、`/*` 和 `,}` 不能误伤，所以逐字符走一遍。
+local function strip_jsonc(text)
+  local out, pending_comma = {}, false
+  local function push(ch)
+    out[#out + 1] = ch
+  end
+  --- 删掉上一个有效字符（尾逗号）——可能隔了若干空白。
+  local function drop_comma()
+    for k = #out, 1, -1 do
+      local ch = out[k]
+      if ch == "," then
+        table.remove(out, k)
+        return
+      elseif not ch:match("^%s$") then
+        return
+      end
+    end
+  end
+  local i, n = 1, #text
+  while i <= n do
+    local ch = text:sub(i, i)
+    if ch == '"' then
+      -- 整个字符串原样拷过来（转义字符跳过两个）。
+      local j = i + 1
+      while j <= n do
+        local c = text:sub(j, j)
+        if c == "\\" then
+          j = j + 2
+        elseif c == '"' then
+          break
+        else
+          j = j + 1
+        end
+      end
+      push(text:sub(i, math.min(j, n)))
+      pending_comma = false
+      i = math.min(j, n) + 1
+    elseif ch == "/" and text:sub(i + 1, i + 1) == "/" then
+      i = text:find("\n", i, true) or (n + 1) -- 保留换行，防止两行拼一起
+    elseif ch == "/" and text:sub(i + 1, i + 1) == "*" then
+      local close = text:find("*/", i + 2, true)
+      i = close and (close + 2) or (n + 1)
+    elseif ch:match("^%s$") then
+      push(ch)
+      i = i + 1
+    elseif ch == "," then
+      push(ch)
+      pending_comma = true
+      i = i + 1
+    elseif ch == "}" or ch == "]" then
+      if pending_comma then
+        drop_comma()
+      end
+      push(ch)
+      pending_comma = false
+      i = i + 1
+    else
+      push(ch)
+      pending_comma = false
+      i = i + 1
+    end
+  end
+  return table.concat(out)
+end
+
+--- 解析 JSONC 文本；失败返回 nil, 原因（不抛错）。
+function M.decode_jsonc(text)
+  if type(text) ~= "string" or text == "" then
+    return nil, "内容为空"
+  end
+  local ok, decoded = pcall(vim.json.decode, strip_jsonc(text))
+  if not ok then
+    return nil, tostring(decoded)
+  end
+  if type(decoded) ~= "table" then
+    return nil, "顶层不是 JSON 对象"
+  end
+  return decoded
+end
+
+local function read_jsonc(path)
+  if vim.fn.filereadable(path) ~= 1 then
+    return nil, ("读不到 %s"):format(path)
+  end
+  local ok, lines = pcall(vim.fn.readfile, path)
+  if not ok then
+    return nil, ("读不到 %s"):format(path)
+  end
+  return M.decode_jsonc(table.concat(lines, "\n"))
+end
+
+-- ══ 发现主题 ═══════════════════════════════════════════════════════════════
+--- 扫 <zed-data>/extensions/installed/*/themes/*.json 与 <config>/themes/*.json。
+--- 一个文件可含多个 theme，全部展开；同名保留先出现的（用户主题目录优先）。
+--- 返回 { { name, appearance, path, index }, ... }，按名字排序。
+function M.discover(opts)
+  local dirs = paths(opts)
+  local patterns = {
+    vim.fs.joinpath(dirs.config_dir, "themes", "*.json"),
+    vim.fs.joinpath(dirs.zed_data, "extensions", "installed", "*", "themes", "*.json"),
+  }
+  local found, seen = {}, {}
+  for _, pattern in ipairs(patterns) do
+    for _, path in ipairs(vim.fn.glob(pattern, false, true)) do
+      local doc = read_jsonc(path)
+      if type(doc) == "table" and type(doc.themes) == "table" then
+        for index, theme in ipairs(doc.themes) do
+          local name = type(theme) == "table" and theme.name or nil
+          if type(name) == "string" and name ~= "" and not seen[name:lower()] then
+            seen[name:lower()] = true
+            found[#found + 1] = {
+              name = name,
+              appearance = theme.appearance or (theme.style and theme.style.appearance) or "dark",
+              path = path,
+              index = index,
+            }
+          end
+        end
+      end
+    end
+  end
+  table.sort(found, function(a, b)
+    return a.name:lower() < b.name:lower()
+  end)
+  return found
+end
+
+--- 按名字找主题（先精确、再忽略大小写），返回发现项。
+function M.find(name, opts)
+  if type(name) ~= "string" or name == "" then
+    return nil, "没有指定主题名"
+  end
+  local themes = M.discover(opts)
+  for _, theme in ipairs(themes) do
+    if theme.name == name then
+      return theme
+    end
+  end
+  for _, theme in ipairs(themes) do
+    if theme.name:lower() == name:lower() then
+      return theme
+    end
+  end
+  return nil, ("没找到 Zed 主题「%s」（扫了 %d 个主题）"):format(name, #themes)
+end
+
+--- 读发现项所在的文件，取出该 theme 的完整定义（含 style）。
+function M.load(entry)
+  local doc, err = read_jsonc(entry.path)
+  if not doc then
+    return nil, err
+  end
+  local theme = type(doc.themes) == "table" and doc.themes[entry.index] or nil
+  if type(theme) ~= "table" then
+    return nil, ("%s 里没有第 %d 个主题"):format(entry.path, entry.index)
+  end
+  return theme
+end
+
+-- ══ 跟随当前主题 ═══════════════════════════════════════════════════════════
+--- settings.theme 可能是名字，也可能是 { mode, dark, light }；返回主题名。
+function M.theme_name_from_settings(settings)
+  local theme = type(settings) == "table" and settings.theme or nil
+  if type(theme) == "string" then
+    return theme ~= "" and theme or nil
+  end
+  if type(theme) ~= "table" then
+    return nil
+  end
+  local mode = theme.mode
+  if mode == "light" then
+    return theme.light or theme.dark
+  end
+  return theme.dark or theme.light
+end
+
+--- 读 <config>/settings.json 里的当前主题名。
+function M.current_theme_name(opts)
+  local dirs = paths(opts)
+  local path = vim.fs.joinpath(dirs.config_dir, "settings.json")
+  local settings, err = read_jsonc(path)
+  if not settings then
+    return nil, err
+  end
+  local name = M.theme_name_from_settings(settings)
+  if not name then
+    return nil, ("%s 里没有 theme"):format(path)
+  end
+  return name
+end
+
+-- ══ 色值 / highlight ═══════════════════════════════════════════════════════
+--- Zed 的色值可能是 #rrggbbaa，nvim 的 hl 只认 #rrggbb：截掉 alpha，统一小写。
+function M.hex(color)
+  if type(color) ~= "string" then
+    return nil
+  end
+  local six = color:match("^#(%x%x%x%x%x%x)")
+  return six and "#" .. six:lower() or nil
+end
+
+--- Zed 的 { color, font_style, font_weight } → nvim_set_hl 的属性表。
+function M.spec(token)
+  if type(token) ~= "table" then
+    return nil
+  end
+  local hl = { fg = M.hex(token.color) }
+  local style = tostring(token.font_style or "")
+  hl.italic = style:find("italic", 1, true) ~= nil or nil
+  hl.bold = (style:find("bold", 1, true) ~= nil or (tonumber(token.font_weight) or 0) >= 700) or nil
+  hl.underline = style:find("underline", 1, true) ~= nil or nil
+  hl.strikethrough = style:find("strikethrough", 1, true) ~= nil or nil
+  if not (hl.fg or hl.italic or hl.bold or hl.underline or hl.strikethrough) then
+    return nil
+  end
+  return hl
+end
+
+--- 传统语法组 → Zed syntax token（按顺序取第一个存在的）。
+local SYNTAX_GROUPS = {
+  Comment = { "comment" },
+  Constant = { "constant" },
+  String = { "string" },
+  Character = { "string" },
+  Number = { "number" },
+  Boolean = { "boolean" },
+  Float = { "number" },
+  Identifier = { "variable" },
+  Function = { "function" },
+  Statement = { "keyword" },
+  Conditional = { "keyword" },
+  Repeat = { "keyword" },
+  Label = { "label" },
+  Operator = { "operator" },
+  Keyword = { "keyword" },
+  Exception = { "keyword" },
+  PreProc = { "preproc" },
+  Include = { "preproc" },
+  Define = { "preproc" },
+  Macro = { "preproc" },
+  PreCondit = { "preproc" },
+  Type = { "type" },
+  StorageClass = { "type" },
+  Structure = { "type" },
+  Typedef = { "type" },
+  Special = { "primary" },
+  SpecialChar = { "string.escape" },
+  Tag = { "tag" },
+  Delimiter = { "punctuation.bracket" },
+  SpecialComment = { "comment.doc" },
+  Debug = { "primary" },
+  Underlined = { "link_uri" },
+}
+
+--- treesitter capture → Zed syntax token（0.11 / 0.12 同名）。
+local TS_GROUPS = {
+  ["@comment"] = "comment",
+  ["@comment.documentation"] = "comment.doc",
+  ["@constant"] = "constant",
+  ["@constant.builtin"] = "constant",
+  ["@constant.macro"] = "constant",
+  ["@string"] = "string",
+  ["@string.regex"] = "string.regex",
+  ["@string.escape"] = "string.escape",
+  ["@string.special"] = "string.special",
+  ["@string.special.symbol"] = "string.special.symbol",
+  ["@character"] = "string",
+  ["@number"] = "number",
+  ["@boolean"] = "boolean",
+  ["@variable"] = "variable",
+  ["@variable.builtin"] = "variable.special",
+  ["@variable.parameter"] = "variable",
+  ["@variable.member"] = "property",
+  ["@field"] = "property",
+  ["@property"] = "property",
+  ["@function"] = "function",
+  ["@function.builtin"] = "function",
+  ["@function.call"] = "function",
+  ["@function.method"] = "function",
+  ["@function.macro"] = "preproc",
+  ["@method"] = "function",
+  ["@constructor"] = "constructor",
+  ["@keyword"] = "keyword",
+  ["@keyword.function"] = "keyword",
+  ["@keyword.return"] = "keyword",
+  ["@keyword.operator"] = "operator",
+  ["@keyword.import"] = "preproc",
+  ["@conditional"] = "keyword",
+  ["@repeat"] = "keyword",
+  ["@exception"] = "keyword",
+  ["@label"] = "label",
+  ["@operator"] = "operator",
+  ["@type"] = "type",
+  ["@type.builtin"] = "type",
+  ["@type.definition"] = "type",
+  ["@type.qualifier"] = "keyword",
+  ["@attribute"] = "attribute",
+  ["@namespace"] = "primary",
+  ["@module"] = "primary",
+  ["@tag"] = "tag",
+  ["@tag.attribute"] = "attribute",
+  ["@tag.delimiter"] = "punctuation.delimiter",
+  ["@punctuation"] = "punctuation",
+  ["@punctuation.bracket"] = "punctuation.bracket",
+  ["@punctuation.delimiter"] = "punctuation.delimiter",
+  ["@punctuation.special"] = "punctuation.special",
+  ["@title"] = "title",
+  ["@markup.heading"] = "title",
+  ["@markup.link"] = "link_text",
+  ["@markup.link.url"] = "link_uri",
+  ["@markup.raw"] = "text.literal",
+  ["@markup.strong"] = "emphasis.strong",
+  ["@markup.italic"] = "emphasis",
+  ["@diff.plus"] = "created",
+  ["@diff.minus"] = "deleted",
+  ["@diff.delta"] = "modified",
+}
+
+--- LSP 语义高亮（Neovim 的 @lsp.type.*）→ Zed syntax token。
+local LSP_GROUPS = {
+  ["@lsp.type.class"] = "type",
+  ["@lsp.type.enum"] = "enum",
+  ["@lsp.type.enumMember"] = "constant",
+  ["@lsp.type.function"] = "function",
+  ["@lsp.type.interface"] = "type",
+  ["@lsp.type.keyword"] = "keyword",
+  ["@lsp.type.macro"] = "preproc",
+  ["@lsp.type.method"] = "function",
+  ["@lsp.type.namespace"] = "primary",
+  ["@lsp.type.number"] = "number",
+  ["@lsp.type.parameter"] = "variable",
+  ["@lsp.type.property"] = "property",
+  ["@lsp.type.string"] = "string",
+  ["@lsp.type.struct"] = "type",
+  ["@lsp.type.type"] = "type",
+  ["@lsp.type.typeParameter"] = "type",
+  ["@lsp.type.variable"] = "variable",
+  ["@lsp.type.modifier"] = "keyword",
+  ["@lsp.type.operator"] = "operator",
+  ["@lsp.type.decorator"] = "attribute",
+  ["@lsp.type.event"] = "primary",
+}
+
+--- UI 组 → style 里的色键（点号就是键名本身）。
+local UI_GROUPS = {
+  Normal = { fg = "editor.foreground", bg = "editor.background" },
+  NormalFloat = { bg = "editor.active_line.background" },
+  NormalNC = { fg = "editor.foreground", bg = "editor.background" },
+  LineNr = { fg = "editor.line_number" },
+  CursorLine = { bg = "editor.active_line.background" },
+  CursorLineNr = { fg = "editor.active_line_number", bold = true },
+  Cursor = { fg = "editor.background", bg = "editor.foreground" },
+  Visual = { bg = "search.match_background" },
+  Search = { fg = "editor.foreground", bg = "search.match_background" },
+  IncSearch = { fg = "editor.background", bg = "text.accent" },
+  Pmenu = { fg = "editor.foreground", bg = "editor.active_line.background" },
+  PmenuSel = { fg = "editor.background", bg = "text.accent" },
+  StatusLine = { fg = "editor.foreground", bg = "editor.active_line.background" },
+  StatusLineNC = { fg = "editor.line_number", bg = "editor.background" },
+  VertSplit = { fg = "border" },
+  WinSeparator = { fg = "border" },
+  SignColumn = { bg = "editor.background" },
+  Folded = { fg = "editor.active_line_number", bg = "editor.active_line.background" },
+  NonText = { fg = "editor.line_number" },
+  SpecialKey = { fg = "editor.line_number" },
+  Whitespace = { fg = "editor.line_number" },
+  TabLine = { fg = "editor.line_number", bg = "editor.active_line.background" },
+  TabLineSel = { fg = "editor.foreground", bg = "editor.background", bold = true },
+  TabLineFill = { bg = "editor.active_line.background" },
+  Directory = { fg = "text.accent" },
+  Title = { fg = "text.accent", bold = true },
+  ErrorMsg = { fg = "error" },
+  WarningMsg = { fg = "warning" },
+  MoreMsg = { fg = "success" },
+  Question = { fg = "success" },
+  MatchParen = { bg = "editor.active_line.background", bold = true },
+  DiagnosticError = { fg = "error" },
+  DiagnosticWarn = { fg = "warning" },
+  DiagnosticInfo = { fg = "info" },
+  DiagnosticHint = { fg = "hint" },
+  DiagnosticOk = { fg = "success" },
+  DiffAdd = { fg = "created" },
+  DiffDelete = { fg = "deleted" },
+  DiffChange = { fg = "modified" },
+  DiffText = { fg = "modified", bold = true },
+}
+
+--- 主题 JSON → { group = hl 属性表 }。纯函数，测试直接断值。
+function M.highlights(theme)
+  local style = type(theme) == "table" and theme.style or nil
+  if type(style) ~= "table" then
+    return {}
+  end
+  local syntax = type(style.syntax) == "table" and style.syntax or {}
+  local groups = {}
+
+  for group, tokens in pairs(SYNTAX_GROUPS) do
+    for _, token in ipairs(tokens) do
+      local hl = M.spec(syntax[token])
+      if hl then
+        groups[group] = hl
+        break
+      end
+    end
+  end
+  for group, token in pairs(TS_GROUPS) do
+    local hl = M.spec(syntax[token])
+    if hl then
+      groups[group] = hl
+    end
+  end
+  for group, token in pairs(LSP_GROUPS) do
+    local hl = M.spec(syntax[token])
+    if hl then
+      groups[group] = hl
+    end
+  end
+  for group, refs in pairs(UI_GROUPS) do
+    local hl = { fg = M.hex(style[refs.fg]), bg = M.hex(style[refs.bg]) }
+    hl.bold = refs.bold or nil
+    hl.italic = refs.italic or nil
+    if hl.fg or hl.bg or hl.bold or hl.italic then
+      groups[group] = hl
+    end
+  end
+  return groups
+end
+
+--- 主题名 → 配色名（lazyvim-moon），给 vim.g.colors_name 用。
+function M.slug(name)
+  return (name or ""):lower():gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+end
+
+--- 写进 Neovim：背景、清旧色、逐组 nvim_set_hl、广播 ColorScheme。
+function M.apply_groups(theme, groups)
+  local appearance = theme.appearance == "light" and "light" or "dark"
+  vim.o.termguicolors = true
+  vim.o.background = appearance
+  pcall(vim.cmd, "highlight clear")
+  if vim.fn.exists("syntax_on") == 1 then
+    pcall(vim.cmd, "syntax reset")
+  end
+  for group, hl in pairs(groups) do
+    pcall(vim.api.nvim_set_hl, 0, group, hl)
+  end
+  vim.g.colors_name = M.slug(theme.name)
+  vim.api.nvim_exec_autocmds("ColorScheme", {})
+  return true
+end
+
+--- 应用一个主题：可以是发现项、也可以是主题名。返回 true 或 nil, 原因。
+function M.apply(theme, opts)
+  local entry = theme
+  if type(theme) == "string" then
+    local err
+    entry, err = M.find(theme, opts)
+    if not entry then
+      return nil, err
+    end
+  end
+  if type(entry) ~= "table" or type(entry.path) ~= "string" then
+    return nil, "主题参数不对（要么名字，要么 discover() 的返回项）"
+  end
+  -- 名字：load 后以文件里的真实定义为准。
+  local full, err
+  if type(entry.name) == "string" and type(entry.index) == "number" then
+    full, err = M.load(entry)
+  else
+    full, err = entry, nil
+  end
+  if not full then
+    return nil, err
+  end
+  local groups = M.highlights(full)
+  if next(groups) == nil then
+    return nil, ("主题「%s」没有可用的 style.syntax"):format(entry.name or "?")
+  end
+  return M.apply_groups({
+    name = entry.name or full.name or "zed",
+    appearance = entry.appearance or full.appearance,
+  }, groups)
+end
+
+--- setup({ colors = ... })：false/nil 关闭、字符串=主题名、true=跟随 Zed 当前主题、
+--- 表={ theme, zed_data, config_dir }。启动时调用一次，失败只 warn 不炸。
+function M.setup(value)
+  local wanted = value
+  if type(value) == "table" then
+    wanted = value.theme
+  end
+  if wanted == nil or wanted == false then
+    return
+  end
+  local name = wanted
+  if wanted == true then
+    local err
+    name, err = M.current_theme_name()
+    if not name then
+      notify(
+        ("跟随 Zed 主题失败：%s"):format(err or "读不到当前主题"),
+        vim.log.levels.WARN
+      )
+      return
+    end
+  end
+  local ok, err = M.apply(name, type(value) == "table" and value or nil)
+  if not ok then
+    notify(err, vim.log.levels.WARN)
+  end
+  return ok
+end
+
+--- :ZedExt colors [名字]。无参 → 浮窗列出全部已发现主题。
+function M.command(name)
+  if type(name) == "string" and name ~= "" then
+    local ok, err = M.apply(name)
+    if not ok then
+      notify(err, vim.log.levels.WARN)
+    end
+    return ok
+  end
+  local themes = M.discover()
+  if #themes == 0 then
+    notify(
+      "没发现 Zed 主题（扫了 ~/.local/share/zed 与 ~/.config/zed）",
+      vim.log.levels.WARN
+    )
+    return
+  end
+  require("zedext.picker").select(themes, {
+    prompt = "Zed 主题",
+    format_item = function(theme)
+      return ("%s（%s）"):format(theme.name, theme.appearance)
+    end,
+  }, function(theme)
+    if not theme then
+      return
+    end
+    local ok, err = M.apply(theme)
+    if not ok then
+      notify(err, vim.log.levels.WARN)
+    end
+  end)
+end
+
+return M

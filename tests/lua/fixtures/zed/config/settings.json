@@ -1,0 +1,12 @@
+// Zed 用户设置是 JSONC：行注释、块注释、尾逗号都得容忍。
+{
+  /* 主题对象形式：mode 决定用 dark 还是 light */
+  "theme": {
+    "mode": "dark",
+    "dark": "Fixture Dark",
+    "light": "Fixture Light",
+  },
+  "buffer_font_size": 14, // 行尾注释，后面还有逗号
+  "vim_mode": true,
+  "url_like_string": "https://zed.dev//path/*star*/",
+}

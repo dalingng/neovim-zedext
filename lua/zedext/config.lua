@@ -19,6 +19,9 @@ M.defaults = {
   --- true 全开（装了的），表则按语言 / 客户端名挑，见 native.lua。
   native = false,
   diagnostics = { pull = {} }, --- 客户端侧主动 pull 诊断的扩展 id（默认空，见 diagnostics.lua）
+  --- 配色：false 默认（不擅自改用户配色）| 主题名 | true 跟随 Zed 当前主题 |
+  --- 表 = { theme = <上面三种之一>, zed_data, config_dir }，见 colors.lua。
+  colors = false,
   --- 默认键位：setup() 时建立。false 关闭全部；单条设 false 关闭该条；
   --- 也可以只覆盖 rhs / desc。rhs 就是 vim.keymap.set 的第二个参数。
   keymaps = {
@@ -65,10 +68,31 @@ function M.find_bin()
   return nil
 end
 
+--- colors 只认四种形状：false（关）、true（跟随 Zed）、主题名、表（表里的 theme 同上）。
+local function valid_colors(value)
+  if value == nil or value == false or value == true or type(value) == "string" then
+    return true
+  end
+  if type(value) ~= "table" then
+    return false
+  end
+  local theme = value.theme
+  return theme == nil or theme == false or theme == true or type(theme) == "string"
+end
+
 --- 幂等：重复调用只合并传入项。
 function M.setup(opts)
   opts = opts or {}
   local merged = vim.tbl_deep_extend("force", M.defaults, opts)
+  if not valid_colors(merged.colors) then
+    vim.notify(
+      ("zedext: colors 配置不认识（%s），按 false 处理"):format(
+        vim.inspect(merged.colors)
+      ),
+      vim.log.levels.WARN
+    )
+    merged.colors = false
+  end
   if merged.data_dir == nil then
     merged.data_dir = vim.fs.joinpath(vim.fn.stdpath("data"), "zedext")
   end

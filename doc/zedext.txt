@@ -26,6 +26,8 @@ pending（见 README「未准入：lua 0.1.11」）。
 :ZedExt refresh  清空已解析结果缓存（装好 LSP 或更新扩展后重解析）。
 :ZedExt info     当前 buffer 的语言状态：filetype、命中的白名单扩展、已 attach
                  的客户端、原生预设状态（一行）。
+:ZedExt colors [主题名]
+                 用 Zed 主题配 Neovim 配色；无参弹主题浮窗，带名字直接应用。
 :checkhealth zedext
                  检查 CLI、data_dir、已启用扩展与依赖的 LSP。
 
@@ -131,6 +133,7 @@ require("zedext").setup({
                         -- code_action = false | "ga" } 只动 grr / gra
   native = false,       -- 原生语言 LSP 预设：false | true | 表（见「原生语言」）
   diagnostics = { pull = {} }, -- 客户端侧主动 pull 诊断的扩展 id（默认空）
+  colors = false,       -- 配色：false 默认不动 | "主题名" | true 跟随 Zed 当前主题
 })
 
 pull 诊断 ~
@@ -146,6 +149,25 @@ TextChanged 后（500 ms 去抖）、attach 后先拉一次（冷启动空报告
 默认空列表：push 型服务端（taplo / intelephense / ruby-lsp）不会被多拉。
 开启（csharp 需要）：
   require("zedext").setup({ diagnostics = { pull = { "csharp" } } })
+
+配色 ~
+Zed 主题 JSON 里的 style.syntax（39 个 token）与 editor.* UI 色映射成 Neovim 的
+highlight：传统语法组、treesitter captures（@keyword / @function / @type …）、
+LSP 语义组（@lsp.type.*）、基础 UI（Normal / LineNr / Pmenu / Diagnostic* …）。
+#rrggbbaa 的 alpha 截掉（hl 不认 alpha）；font_style 的 italic / bold 跟着翻。
+主题来源：<zed-data>/extensions/installed/*/themes/*.json（默认 ~/.local/share/zed）
+与 ~/.config/zed/themes/*.json，一个文件里的多个主题都展开。
+  setup({ colors = false })                     默认：不动现有配色
+  setup({ colors = "LazyVim Moon" })            启动就换成这个主题
+  setup({ colors = true })                      跟随 Zed 当前主题
+                                                （读 ~/.config/zed/settings.json，
+                                                 支持 JSONC 与 theme = { mode, dark, light }）
+  setup({ colors = { theme = true, zed_data = "/mnt/data/zed" } })
+                                                表形式：覆盖 Zed 数据 / 配置目录
+  :ZedExt colors                                浮窗列全部主题，选中即应用
+  :ZedExt colors LazyVim Moon                   直接应用
+应用后 vim.g.colors_name = 主题名小写连字符（lazyvim-moon），并广播 ColorScheme。
+不接管 treesitter：0.12 默认关 treesitter 高亮，需要自己在配置层开。
 
 安装 ~
 从本仓库 Releases 页下载对应平台的预编译包（zdext-<version>-<target>.tar.gz，

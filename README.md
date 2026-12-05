@@ -139,7 +139,7 @@ Zed 扩展 manifest 能声明的类别（`zed/crates/extension/src/extension_man
 |---|---|---|
 | `language_servers` | LSP 命令、初始化参数、settings | **支持**——本插件只做这一项 |
 | `languages` + `grammars` | 语言定义与 tree-sitter grammar（高亮） | 未做（Neovim 要编译好的 parser，见上节用 nvim-treesitter） |
-| `themes` / `icon_themes` | 编辑器配色 / 文件图标 | 未做（Zed 主题 JSON 可转 colorscheme，但 Neovim 主题生态已足够，暂不做） |
+| `themes` / `icon_themes` | 编辑器配色 / 文件图标 | 配色**做了**（Zed 主题 JSON → highlight，见「配色」）；图标未做 |
 | `snippets` | 代码片段 | 未做（可转 `vim.snippet` / LuaSnip，暂不做） |
 | `debug_adapters` / `debug_locators` | 调试适配器（DAP） | **能解析**启动命令（`zdext dap`）；Neovim 侧要 nvim-dap，待接 |
 | `context_servers` | MCP 上下文服务器 | 未做（Zed 助手侧协议，无对应物） |
@@ -224,6 +224,7 @@ require("zedext").setup({
   auto_enable = true,   -- 打开文件时按 filetype 自动启用匹配的 supported 扩展
   native = false,       -- 原生语言（Go/Rust/TS…）的 LSP 预设：false | true | 表，见下节
   diagnostics = { pull = {} }, -- 客户端侧主动 pull 诊断的扩展 id 列表（默认空，见下节）
+  colors = false,       -- 配色：false 默认不动 | "主题名" | true 跟随 Zed 当前主题（见下节）
   keymaps = nil,        -- 见「键位」；false 关全部；lsp = { references = false | "gr", code_action = false | "ga" }
 })
 ```
@@ -254,6 +255,8 @@ LSP 不在 PATH 时 `enable` 会报 `lsp_missing`（退出码 6）并给出缺�
 ### 命令与 API
 
 - `:ZedExt` — 白名单列表，选扩展后「安装 / 更新」或「启用 / 停用」。
+- `:ZedExt colors [主题名]` — 用 Zed 主题配 Neovim 配色：无参弹主题浮窗（选中立即生效），
+  带名字直接应用；见「配色」。
 - `:ZedExt refresh` — 清空已解析结果缓存（装好 LSP 或更新扩展后重解析用）。
 - `:ZedExt info` — 当前 buffer 的语言状态（谁在管这个文件），一行看完：
   `ft=go · 扩展: - · LSP: gopls · 原生预设: gopls 已启用`。排查「打开文件没反应」先跑它；
@@ -338,6 +341,33 @@ require("zedext").setup({
 cold start 时服务端载入工程要几秒，插件会自己补拉；冷启动实测 **4.3–11.4 s** 拿到 4 条诊断，
 不开 pull 时 20 s 零诊断（对照见 `tests/lua/e2e-csharp-pull.lua`）。白名单里 csharp 因此已复牌为
 `supported`（见「已准入：csharp 1.3.0」）。
+
+### 配色（Zed 主题，默认关闭）
+
+Zed 主题是一份 JSON（`themes[].style.syntax` 的 39 个 token + `editor.foreground` /
+`editor.background` 这些 UI 色），插件直接读它、映射成 Neovim 的 highlight 组：传统语法组
+（`Comment`/`Keyword`/`Type`…）、treesitter captures（`@keyword`/`@function`/`@type`…）、
+LSP 语义高亮（`@lsp.type.*`）和基础 UI（`Normal`/`LineNr`/`Pmenu`/`Diagnostic*`…）。
+`#rrggbbaa` 的 alpha 会被截掉（Neovim 的 hl 不认 alpha），`font_style = italic` /
+`font_weight >= 700` 会翻成 `italic` / `bold`。
+
+```lua
+require("zedext").setup({
+  colors = false,            -- 默认：不动你现在的配色
+  -- colors = "LazyVim Moon",   -- 启动就用这个 Zed 主题
+  -- colors = true,             -- 跟随 Zed 的当前主题（读 ~/.config/zed/settings.json）
+  -- colors = { theme = true, zed_data = "/mnt/data/zed" }, -- 表形式：可覆盖 Zed 数据/配置目录
+})
+```
+
+- 主题从哪来：`<zed-data>/extensions/installed/*/themes/*.json`（装的 Zed 主题扩展，默认
+  `~/.local/share/zed`）与 `~/.config/zed/themes/*.json`（自己放的主题），一个文件里的多个主题
+  全部展开；Zed 目录不存在时安静降级（默认 false 本来也不动配色）。
+- `:ZedExt colors` 无参 → 浮窗列全部主题（名字 + dark/light），选中立即生效；`:ZedExt colors
+  LazyVim Moon` 直接应用。应用后 `vim.g.colors_name` 是主题名的小写连字符形式
+  （`lazyvim-moon`），并广播 `ColorScheme`（lualine 这类会自动换色）。
+- 只管配色，不接管 treesitter：Neovim 0.12 默认关掉 treesitter 高亮，需要你自己在配置层
+  开（`vim.treesitter.start()` 或 nvim-treesitter 的 `highlight.enable`）。
 
 ### 常见问题
 

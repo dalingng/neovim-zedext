@@ -516,6 +516,7 @@ function M.setup(opts)
   require("zedext.keymaps").setup(options)
   require("zedext.float_close").setup(options)
   require("zedext.native").setup(options.native)
+  require("zedext.colors").setup(options.colors)
   return M
 end
 

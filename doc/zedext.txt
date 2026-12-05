@@ -30,6 +30,22 @@ require("zedext").setup({
   lsp_autostart = true, -- 启用后是否 vim.lsp.enable
 })
 
+安装 ~
+从本仓库 Releases 页下载对应平台的预编译包（zdext-<version>-<target>.tar.gz，
+Windows 为 .zip），解出 zdext / zdext.exe 放到 <插件目录>/bin/；同一 release 还
+附 sha256sums.txt，可校验后再用（sha256sum -c sha256sums.txt，macOS 用
+shasum -a 256 -c sha256sums.txt）。
+支持的产物：x86_64-unknown-linux-gnu、aarch64-unknown-linux-gnu、
+x86_64-apple-darwin、aarch64-apple-darwin、x86_64-pc-windows-msvc。
+Linux 预编译包要求 glibc >= 2.35（ubuntu-22.04 runner 构建；本机同目标产物实测
+最高符号版本 GLIBC_2.34，CI 构建后以实际产物为准）。需要更老的发行版下界请走
+源码构建，本版不提供 musl 静态二进制。
+没有对应平台的预编译包时从源码构建（备选）：
+  cargo build --release -p zedext-cli
+  mkdir -p bin && cp target/release/zdext bin/
+插件默认探测 <插件>/bin/zdext 与 <插件>/target/release/zdext，装在别处用
+setup({ bin = "/path/to/zdext" }) 指定。Neovim 最低版本 0.11。
+
 Lua API ~
 require("zedext").install(id)       安装/更新扩展
 require("zedext").enable(id)        解析并写入 vim.lsp.config("zedext-<id>")

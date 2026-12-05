@@ -273,17 +273,17 @@ ruby-lsp 建索引，后续毫秒级）。
   再断言「无残留」。测试的 worktree 根固定到 Neovim 缓存目录（`stdpath("cache")/zedext-e2e-ruby`），
   既复用 bundle 缓存又不往仓库里写东西。
 
-### 已准入：csharp 1.3.0
+### 未准入：csharp 1.3.0（补全可用，诊断拿不到）
 
 `wasm_api_version` 0.7.0。扩展声明 3 个 language server（csharp-ls / omnisharp / roslyn），全绑语言
 `CSharp`，白名单只选 `csharp-ls`：取 LSP 的顺序是 `lsp.csharp-ls.binary.path` → `worktree.which("csharp-ls")`
 → 从 NuGet 下载，本机装了 `csharp-ls` 就不会碰下载那条路。
 
-| 项 | 证据 |
+| 项 | 结果 |
 |---|---|
 | `zdext resolve csharp --json` | `{"command":"/home/dng/.local/bin/csharp-ls","args":[],"abi":"0.7.0"}` |
-| 补全（真实候选） | `string s` 上打 `s.ToU`：`ToUpper`、`Clone`、`CompareTo`… |
-| 诊断（真实送达 Neovim） | `[lsp] 应输入 )` @ 3:13（`void M( }` 语法错） |
+| 补全（真实候选） | **可用**：`string s` 上打 `s.ToU` 得到 `ToUpper`（样本 `Clone, CompareTo, Contains`） |
+| 诊断（真实送达 Neovim） | **不可用**：详见下面第一条边界 |
 | 退出 | `stop_client` 后无残留 `csharp-ls` 进程 |
 
 复现（先 `dotnet tool install -g csharp-ls`，本机 0.28.0 + .NET SDK 10）：
@@ -302,11 +302,21 @@ ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
 | `zdext resolve` | 0.43–0.46 s，峰值 RSS ~25 MB |
 | Neovim 内 `enable` | 0.44–1.1 s |
 | attach | 1.2–3.0 s |
-| attach → 首条诊断 | 3.2–9.4 s（工程目录刚建好时偏 8–9 s，同机后续跑落到 3–4 s） |
 | 补全往返 | 0.37–1.2 s |
 
-三个真实边界：
+三条真实边界：
 
+- **诊断走 pull，Neovim 侧收不到 → 这就是它只能 pending 的原因**：csharp-ls 在 `initialize` 里声明
+  `diagnosticProvider`（`workspaceDiagnostics = true`），客户端一旦宣告 `textDocument.diagnostic`
+  （Neovim 0.11 默认就宣告），它就**不再发 `publishDiagnostics`**，诊断只从 `textDocument/diagnostic`
+  的响应回来。而 Neovim 对这条动态注册的处理不稳：验收环境里 attach 后
+  `client.server_capabilities.diagnosticProvider = nil`、`supports_method("textDocument/diagnostic") = false`，
+  `vim.lsp.buf_request*` 直接被拦（日志：`method "textDocument/diagnostic" is not supported by any
+  server activated for this buffer`），30 s 内零诊断。裸 stdio 探针（不宣告该能力）**5.7 s** 就能收到
+  `publishDiagnostics`，走客户端零诊断——**差异在客户端能力宣告，不在等待时间**。
+  本机另有一半概率能收到（`supports_method=true` 时 pull 会落到 `vim.diagnostic`），但同一提交在验收环境
+  复现不出来，**不可复现的证据不作为准入依据**，所以 `status = "pending"`，`tests/lua/e2e-admission-csharp.lua`
+  只把「诊断 N 条 / pull 通道可用性 / server diagnosticProvider」打印出来、不断言。
 - **必须有工程文件**：csharp-ls 按 workspace 根找 `.csproj` / `.fsproj` / `.sln`，找不到直接崩
   （`Unhandled exception: no or .csproj/.fsproj or sln files found on <dir>`，进程 signal 6）。
   单个 `.cs` 文件用不了，项目里得有一个最小 csproj。测试用 `dotnet new console` 等价的最小
@@ -314,21 +324,6 @@ ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
 - **它会往工程目录写 `obj/` 与 `bin/`**：加载工程时跑隐式还原与构建，产物落在工程根下（不写用户
   目录）。`tests/lua/e2e-admission-csharp.lua` 的工程固定建在 `stdpath("cache")/zedext-e2e-csharp`，
   不往仓库里写东西。
-- **诊断走 pull，不靠 push**：csharp-ls 声明的是 `diagnosticProvider`（`workspaceDiagnostics = true`），
-  只要客户端宣告了 `textDocument.diagnostic`（Neovim 0.11 默认就宣告），它就不再发
-  `publishDiagnostics`——实测 LSP 日志里一条 push 都没有，诊断只从 `textDocument/diagnostic` 的响应
-  回来（`kind = "full"`，带 `resultId`）。Neovim 会在 `didOpen` / `didChange` 后自动拉一次，冷启动时
-  这次可能落在工程还没载入完成的时候（拿到空表，之后不会自动重试）。
-  `tests/lua/e2e-admission-csharp.lua` 因此不干等：先等 20 s 自动拉；没结果就摸 buffer（同内容重设
-  让版本号 +1 触发 `didChange`、跟着 `:write` 触发 `didSave`）逼 Neovim 重拉；再不行自己发一次
-  `textDocument/diagnostic`，用 Neovim 自己的 `vim.lsp.diagnostic.on_diagnostic` 把结果写回诊断缓冲区
-  （就是它自动拉取时走的同一条路径）。最多 4 轮、每轮等 8 s，有上限。
-  **用户侧同样适用**：诊断没出来时敲一下文件或 `:w`，Neovim 会重新拉一次。
-
-另外两点小噪音：诊断文案跟 .NET 的 UI 语言走（本机 `LANG=zh_CN` 输出中文，别把措辞写死进断言）；
-`workspace_configuration` 是 `null`，csharp-ls 启动时会 warn
-`could not retrieve 'csharp' workspace configuration section`（它内部 `NullReferenceException`），
-不影响补全与诊断。
 
 ### 未准入：lua 0.1.11（扩展取 LSP 的写法绕不过 GitHub）
 
@@ -367,7 +362,7 @@ latest_github_release(LuaLS/lua-language-server) called      ← 紧随其后，
   组件模型的世界是静态类型化的，没有宽容降级。
 - **只支持「PATH 里已有 LSP」，且扩展取 LSP 的路径不能硬依赖 GitHub**：第一版不实现
   `github.*` 与 `download-file`。长尾扩展实测分两派——一派先 `worktree.which("…")`、命中就用
-  （toml / php / ruby / csharp），另一派在取 LSP 的路径上自己
+  （toml / php / ruby / csharp——csharp 能 resolve 到 LSP，但诊断走 pull、Neovim 侧收不到，见准入记录），另一派在取 LSP 的路径上自己
   去 GitHub 下二进制，这就一律
   `requires_download`（lua / kotlin / java；`api.github.com` 本身可达，是我们主动不做下载）。
   **急切求值也算硬依赖**：`lua 0.1.11` 把后备路径写成

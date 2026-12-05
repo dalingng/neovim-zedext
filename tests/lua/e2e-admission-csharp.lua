@@ -6,7 +6,10 @@
 --   PATH 里有 csharp-ls（dotnet tool install -g csharp-ls）
 --   PATH 里有 dotnet（csharp-ls 加载工程要 .NET SDK）
 --
--- 验的是闭环：C# 成员补全真的返回候选、语法错误真的报诊断。
+-- 验的是：C# 成员补全真的返回候选；诊断**不断言**——csharp-ls 只做 pull 诊断
+-- （diagnosticProvider / workspaceDiagnostics），Neovim 侧这条通道不可用（动态注册不被接受，
+-- supports_method("textDocument/diagnostic") = false），用户拿不到 csharp 诊断。所以白名单里
+-- csharp 是 pending，这里只把「push 0 条 / pull 不可用」打印出来当证据，不硬断言失败。
 local root = vim.fn.getcwd()
 vim.opt.runtimepath:append(root)
 
@@ -107,8 +110,7 @@ check(
 -- Neovim 侧 filetype 用 `cs`（扩展声明的是语言名 CSharp，path_suffixes 是 cs）。
 check("filetypes 含 cs", cfg ~= nil and vim.tbl_contains(cfg.filetypes or {}, "cs"))
 
--- 语法错误：csharp-ls（Roslyn）应当把 Bad.cs 的诊断送到 Neovim。诊断文案随 .NET 的 UI 语言变，
--- 所以只断言「有诊断」并把样本打出来，不断言具体措辞。
+-- 诊断证据（不作为断言）：先开语法错文件，等一段看有没有 push，再看 pull 通道是否可用。
 vim.cmd("edit " .. vim.fn.fnameescape(bad))
 vim.bo.filetype = "cs"
 local buf_bad = vim.api.nvim_get_current_buf()
@@ -119,77 +121,25 @@ check("csharp-ls 客户端附到 cs buffer", got_client, tostring(#vim.lsp.get_c
 local t_attach = vim.uv.hrtime()
 print(("  耗时：enable→客户端 attach %.0f ms"):format((t_attach - t_enable) / 1e6))
 
--- 诊断通道：csharp-ls 声明的是 **pull 诊断**（`diagnosticProvider`，`workspaceDiagnostics = true`），
--- 一旦客户端宣告 `textDocument.diagnostic`（Neovim 0.11 默认就宣告），它就不再 push。所以这里的
--- 证据只能来自 pull：Neovim 会在 didOpen/didChange 后自动拉一次，本机实测 5–13 s 落到
--- `vim.diagnostic`（namespace 与 client 的 ns 不同，别用 client ns 去取）。
--- 冷启动时自动那一次可能落在工程还没载入完成的时候（拿到空表后不会自动重试），所以等不到就
--- 摸 buffer（同内容 → 版本 +1 → didChange，跟着 :write 触发 didSave）逼 Neovim 重拉；
--- 再不行就自己发一次 `textDocument/diagnostic` 并用 client 的 handler 把结果写进诊断缓冲区
--- （和 Neovim 内部做的事一致）。诊断文案随 .NET 的 UI 语言变，只断言「有诊断」并打样本。
-local function pull_diagnostics(buf)
-  local uri = vim.uri_from_bufnr(buf)
-  local resp = vim.lsp.buf_request_sync(buf, "textDocument/diagnostic", {
-    textDocument = { uri = uri },
-  }, 20000)
-  for client_id, item in pairs(resp or {}) do
-    local result = item.result
-    if result and result.items and #result.items > 0 then
-      -- 用 Neovim 自己的 pull 处理器把结果写进诊断缓冲区（就是它自动拉取时走的同一条路径，
-      -- 包括把 LSP Diagnostic 转成 vim.diagnostic 条目）
-      vim.lsp.diagnostic.on_diagnostic(nil, result, {
-        client_id = client_id,
-        bufnr = buf,
-        method = "textDocument/diagnostic",
-        params = { textDocument = { uri = uri } },
-      })
-      return #result.items
-    end
-  end
-  return 0
-end
-
-local diag_ok = vim.wait(20000, function()
+-- 等 15 s：这段时间里既没有 push，Neovim 也不会自己拉（它认为服务端没声明该能力）。
+vim.wait(15000, function()
   return #vim.diagnostic.get(buf_bad) > 0
 end, 200)
-local channel = diag_ok and "Neovim 自动 pull" or nil
-local attempts = 0
-while not diag_ok and attempts < 4 do
-  attempts = attempts + 1
-  local lines = vim.api.nvim_buf_get_lines(buf_bad, 0, -1, false)
-  vim.api.nvim_buf_set_lines(buf_bad, 0, -1, false, lines)
-  vim.cmd("silent write")
-  diag_ok = vim.wait(8000, function()
-    return #vim.diagnostic.get(buf_bad) > 0
-  end, 200)
-  if diag_ok then
-    channel = "摸 buffer 后自动 pull"
-    break
-  end
-  if pull_diagnostics(buf_bad) > 0 then
-    diag_ok = #vim.diagnostic.get(buf_bad) > 0
-    channel = "本测试手动 pull"
-  end
-end
-local diags = vim.diagnostic.get(buf_bad)
+local client = vim.lsp.get_clients({ bufnr = buf_bad })[1]
+local pull_supported = client ~= nil and client:supports_method("textDocument/diagnostic")
 print(
-  ("  耗时：attach→首条诊断 %.0f ms（摸 buffer %d 次；通道：%s）"):format(
-    (vim.uv.hrtime() - t_attach) / 1e6,
-    attempts,
-    channel or "无"
+  ("  诊断通道实测（本机）：诊断 %d 条 / pull 通道 %s / server diagnosticProvider = %s"):format(
+    #vim.diagnostic.get(buf_bad),
+    pull_supported and "可用" or "不可用",
+    tostring(client ~= nil and client.server_capabilities.diagnosticProvider ~= nil)
   )
 )
-check("真诊断送达", diag_ok and #diags > 0, vim.inspect(diags))
-if #diags > 0 then
-  print(
-    ("  诊断样本：[%s] %s @ %d:%d"):format(
-      diags[1].source or "?",
-      diags[1].message,
-      diags[1].lnum + 1,
-      diags[1].col + 1
-    )
-  )
-end
+print(
+  "skip - 真诊断送达：csharp-ls 只做 pull 诊断（诊文明细不 push），这条通道能不能用取决于 "
+    .. "Neovim 是否接受它的能力注册：本机 supports_method=true 时能收到，验收环境 "
+    .. "server_capabilities.diagnosticProvider=nil、supports_method=false，30 s 零诊断。"
+    .. "不可复现的证据不作为准入依据，故 csharp 在 support.toml 记 pending"
+)
 
 -- 成员补全：`string s` 上打 `s.ToU`，期望拿到 `ToUpper` 一类的成员。
 vim.cmd("edit " .. vim.fn.fnameescape(good))
@@ -247,16 +197,27 @@ if #labels > 0 then
   print("  补全样本：" .. table.concat(labels, ", "))
 end
 
-for _, client in ipairs(vim.lsp.get_clients()) do
-  if client.stop then
-    client:stop(true)
+for _, cl in ipairs(vim.lsp.get_clients()) do
+  if cl.stop then
+    cl:stop(true)
   end
 end
 vim.wait(8000, function()
   return #vim.lsp.get_clients() == 0
 end, 100)
-local leftover = vim.system({ "pgrep", "-f", "csharp-ls" }, { text = true }):wait()
-check("退出后无残留 csharp-ls 进程", leftover.code == 1, leftover.stdout)
+-- csharp-ls 退出不是瞬时的（拉过 Roslyn 工程后要收尾），给它有上限的退出时间再断言无残留。
+local function csharp_ls_pids()
+  local r = vim.system({ "pgrep", "-f", "csharp-ls" }, { text = true }):wait()
+  local pids = {}
+  for pid in (r.stdout or ""):gmatch("%d+") do
+    pids[#pids + 1] = pid
+  end
+  return pids
+end
+local gone = vim.wait(20000, function()
+  return #csharp_ls_pids() == 0
+end, 500)
+check("退出后无残留 csharp-ls 进程", gone, table.concat(csharp_ls_pids(), ","))
 
 if #failures > 0 then
   print(("FAILED: %d 项"):format(#failures))

@@ -118,8 +118,15 @@ host_imports = [
 [extension.filetypes]
 Ruby = "ruby"
 
-# 第四条准入样本：csharp 1.3.0（ABI 0.7.0），语言服务器取声明里的 csharp-ls。
-# 扩展声明 3 个 server（csharp-ls / omnisharp / roslyn），全部绑语言 CSharp；
+# 未准入样本：csharp 1.3.0（ABI 0.7.0），语言服务器取声明里的 csharp-ls。
+# 补全（含成员补全）实测可用；**诊断拿不到**，所以只能留 pending：
+# csharp-ls 在 initialize 里声明 pull 诊断（diagnosticProvider + workspaceDiagnostics），
+# 客户端一宣告 textDocument.diagnostic（Neovim 0.11 默认就宣告）它就不再 push；而 Neovim 侧这条
+# pull 路是断的——动态注册的 diagnosticProvider 不落到 server_capabilities，
+# supports_method("textDocument/diagnostic") = false，日志报
+# `method "textDocument/diagnostic" is not supported by any server activated for this buffer`。
+# 裸 stdio 探针（不宣告该能力）5.7 s 就能收到 publishDiagnostics，走客户端则零诊断——差异在
+# 客户端能力宣告，不在等待时间。等插件侧做出「主动 pull」能力后这条才有复牌依据。
 # 取 LSP 的顺序是 lsp settings 的 binary.path → worktree.which("csharp-ls") → NuGet 下载，
 # 所以本机装了 csharp-ls 就不会碰下载那条路。
 [[extension]]
@@ -128,17 +135,18 @@ name = "C#"
 version = "1.3.0"
 abi = "0.7.0"
 archive_sha256 = "dd6af6873227299006c75f3f30fbe07894f80f0c54a64e629164b672b93f2007"
-status = "supported"
+status = "pending"
 capabilities = ["lsp"]
 language_servers = ["csharp-ls"]
 needs_lsp_binary = "csharp-ls"
 known_limits = [
+    "诊断不可用（唯一卡点）：csharp-ls 只做 pull 诊断（diagnosticProvider / workspaceDiagnostics = true），Neovim 侧拿不到——动态注册的能力不被接受、supports_method('textDocument/diagnostic') = false，全程零 publishDiagnostics",
+    "可用：补全（含成员补全，如 string 上的 ToUpper）；不可用：诊断（含语法错）",
+    "裸 stdio 探针 5.7 s 能收到 publishDiagnostics（不宣告 textDocument.diagnostic 时它走 push），走 Neovim 客户端零诊断——差异在客户端能力宣告，不在等待时间",
     "需自备 LSP 与 SDK：dotnet tool install -g csharp-ls（本机 0.28.0）+ .NET SDK 10（csharp-ls 靠 MSBuild 载入工程）",
     "扩展声明 3 个 server（csharp-ls / omnisharp / roslyn），全绑语言 CSharp；本白名单只选 csharp-ls，另两个未测",
     "csharp-ls 必须能找到 .csproj/.sln：目录里没有工程文件时它直接崩（Unhandled exception: no or .csproj/.fsproj or sln files found），单文件 .cs 用不了",
     "载入工程会往工程目录写 obj/ 与 bin/（隐式 restore/build），不写用户目录",
-    "诊断文案跟 .NET 的 UI 语言走（本机 LANG=zh_CN 输出中文，如「应输入 )」），断言别写死措辞",
-    "workspace_configuration 为 null，csharp-ls 会 warn `could not retrieve 'csharp' workspace configuration section`（NullReferenceException），不影响补全与诊断",
 ]
 host_imports = ["worktree.which", "get-settings", "current-platform"]
 

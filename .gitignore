@@ -8,3 +8,6 @@
 # 本地日志与临时文件
 /.agent/
 *.log
+
+# 各任务的 git worktree（一个任务 = 一个分支 = 一个 worktree）
+/.worktrees/

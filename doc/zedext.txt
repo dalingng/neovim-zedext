@@ -32,6 +32,14 @@ setup() 建三条默认键位（都带 desc）：
   <leader>zx     扩展列表（安装 / 启用 / 停用）
   <leader>zr     清空解析缓存
   <leader>zh     :checkhealth zedext
+LSP 通用键位（buffer-local，只建在 zdext 客户端 attach 的 buffer 上）：
+  gd             跳到定义
+  gD             跳到声明
+  K              悬浮文档
+  gl             诊断浮窗
+  <C-s>          函数签名
+只对 zdext-* 客户端生效，不覆盖用户已设过的同名映射；关闭这一组：
+  setup({ keymaps = { lsp = false } })
 关闭全部：setup({ keymaps = false })；只改一条：
   keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } }
 单条设 false 只关那一条。键位只在 setup() 里建（重复 setup 幂等），

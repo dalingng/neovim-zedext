@@ -226,6 +226,21 @@ nvim-lspconfig；清单见上文「能覆盖哪些语言，覆盖不了哪些」
 | `<leader>zr` | 清空解析缓存（`:ZedExt refresh`） |
 | `<leader>zh` | `:checkhealth zedext` |
 
+### LSP 通用键位
+
+只在本插件启用的 LSP 客户端 attach 的 buffer 里生效（buffer-local，不动全局，用户已有同名
+映射会跳过）：
+
+| 键位 | 动作 |
+|---|---|
+| `gd` | 跳到定义 |
+| `gD` | 跳到声明 |
+| `K` | 悬浮文档 |
+| `gl` | 诊断浮窗 |
+| `<C-s>` | 函数签名 |
+
+关闭这一组：`setup({ keymaps = { lsp = false } })`。
+
 关闭全部：`require("zedext").setup({ keymaps = false })`；只关一条或改一条：
 
 ```lua

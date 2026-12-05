@@ -511,6 +511,7 @@ function M.setup(opts)
   local options = config.setup(opts)
   apply_keymaps(options.keymaps)
   setup_auto_enable(options.auto_enable)
+  require("zedext.keymaps").setup(options)
   return M
 end
 

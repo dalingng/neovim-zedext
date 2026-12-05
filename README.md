@@ -132,12 +132,19 @@ require("zedext").setup({
 ```text
 zdext list [--json]                                   # 白名单（id/name/version/status）
 zdext install <id> [--data-dir P]                     # 下载 + sha256 校验 + 解包
-zdext resolve <id> --worktree <root> [--json]         # 真实实例化扩展，取 LSP 命令
+zdext resolve <id> --worktree <root> [--json] [--settings J]  # 真实实例化扩展，取 LSP 命令
 zdext verify <id> [--worktree P] [--data-dir P]       # 准入自检：LSP 二进制 + 宿主解析
 ```
 
 `install` 时若 `support.toml` 的 `archive_sha256` 为空，只打印实测 sha256 并以 0 退出（供回填），
 回填后重跑才会解包到 `<data_dir>/extensions/<id>/<version>/`。
+
+`resolve --settings` 传用户 LSP settings（内联 JSON 或 `@<文件>`，默认 `{}`），宿主把它当成扩展
+`get-settings` 的答案，扩展再拼进自己的 `workspace_configuration`：`category = "lsp"` 时回 Zed
+`LspSettings` 形状（取 `lsp.<server>.{binary, initialization_options, settings}`；没有 `lsp.<server>`
+就按 Neovim 形状把 `"<server>": {…}` 包成 `{"settings": {…}}`），其它 category 按 `.` 分段在 JSON
+里取值，缺 key 回 `{}`。Lua 侧 `enable(id, { settings = … })` 走同一条路，并把用户 settings 深合并
+覆盖扩展模板。
 
 ### 退出码
 
@@ -285,17 +292,30 @@ ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
 **0.10 s**；补全往返 **42 ms**。`intelephense` 冷启动比 `taplo` 快一个数量级——它不拉远程
 catalog，所以 attach 只要 0.7 s 而不是 5–11 s。
 
-#### `get-settings` 的边界（php 实测）
+#### `get-settings` 的行为（php 实测）
 
-扩展会把 `get-settings` 的结果拼进 `workspace_configuration`；我们只回 `{}`，所以解析结果是：
+扩展会把 `get-settings` 的答案拼进 `workspace_configuration`。不传 settings（默认 `{}`）时解析结果是：
 
 ```json
 "workspace_configuration": { "intelephense": null }
 ```
 
-也就是说 **扩展无法把 Zed 里的用户设置透传给 LSP**，`intelephense` 只能吃默认配置（补全/诊断
-不受影响，但 `intelephense.environment.includePaths` 这类配置得用户在 Neovim 侧自己写进
-`vim.lsp.config` 的 `settings`）。这是第一版的真实边界，不是 bug——要修得实现 Zed settings 映射。
+此时 `intelephense` 吃默认配置（补全/诊断不受影响）。要覆盖它，两种形状都实测可用：
+
+```sh
+# Zed 形状：lsp.<server>.settings 直接成为扩展的 workspace_configuration
+zdext resolve php --worktree . --data-dir ~/.local/share/nvim/zedext \
+  --settings '{"lsp":{"intelephense":{"settings":{"intelephense.environment.includePaths":["/tmp/vendor"]}}}}'
+# → "workspace_configuration": {"intelephense": {"intelephense.environment.includePaths": ["/tmp/vendor"]}}
+
+# Neovim 形状：包的 "intelephense" 键被包成 {"settings": …}
+zdext resolve php --worktree . --data-dir ~/.local/share/nvim/zedext \
+  --settings '{"intelephense":{"files":{"associations":["*.php"]}}}'
+# → "workspace_configuration": {"intelephense": {"files": {"associations": ["*.php"]}}}
+```
+
+Neovim 侧写 `require("zedext").enable("php", { settings = … })` 走同一条路，用户 settings 会深合并
+覆盖扩展模板；`init_options` 仍只包含扩展自己生成的部分。
 
 ### 已准入：ruby 0.16.22
 
@@ -382,8 +402,9 @@ latest_github_release(LuaLS/lua-language-server) called      ← 紧随其后，
 - 不下载 LSP、不跑 grammar（Zed 归档里是 tree-sitter 的 wasm，Neovim 吃不了 `.so` 以外的）、
   不用 nodejs 包装的扩展、不用 context server / DAP / slash command。
 - 与 nvim-lspconfig 撞车只提示、不自动禁用；用户已有 `vim.lsp.config["zedext-<id>"]` 时默认不覆盖。
-- 不映射 Zed settings：`get-settings` 返回 `{}`，所以 `init_options`/`settings` 只包含扩展
-  自己生成的部分。
+- settings 只回显用户传入的 JSON（`resolve --settings` / `enable(id, {settings=…})`），
+  **不读 Zed 自己的配置文件**（`settings.json`、`language_overrides`）；不传就是 `{}`，
+  `init_options` 始终只包含扩展自己生成的部分。
 
 ## 发布
 

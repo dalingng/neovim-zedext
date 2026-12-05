@@ -76,7 +76,7 @@ needs_lsp_binary = "intelephense"
 known_limits = [
     "需自备 LSP：npm i -g intelephense",
     "intelephense 免费版对部分高级特性（如部分重构/格式化）有限制，本次准入未触到",
-    "扩展会用 get-settings 拼 workspace_configuration，我们只回 {}，所以它是 {\"intelephense\": null}——用户在 Neovim 侧自配 settings，扩展不代传",
+    "扩展会用 get-settings 拼 workspace_configuration；不传 settings 时是 {\"intelephense\": null}，用 enable(\"php\", { settings = ... }) 或 resolve --settings 可透传（实测两种形状都生效）",
 ]
 host_imports = ["get-settings", "current-platform", "worktree.which"]
 

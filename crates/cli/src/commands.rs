@@ -65,6 +65,18 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// 起一个 stdio MCP server，把语言服务器的语义能力交给 agent
+    Mcp {
+        /// 扩展安装根目录，默认 XDG data 目录下的 zedext
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        /// 手动指定 LSP 命令（跳过 Zed 扩展解析），如 --lsp "csharp-ls"
+        #[arg(long)]
+        lsp: Option<String>,
+        /// LSP settings / initializationOptions：JSON 字符串，或 `@<文件路径>`
+        #[arg(long)]
+        settings: Option<String>,
+    },
     /// 准入自检：LSP 二进制 + 宿主解析
     Verify {
         id: String,
@@ -135,6 +147,15 @@ pub fn run(cli: Cli) -> i32 {
             data_dir.as_deref(),
             json,
         ),
+        Command::Mcp {
+            data_dir,
+            lsp,
+            settings,
+        } => crate::mcp::run(crate::mcp::Options {
+            data_dir,
+            lsp,
+            settings,
+        }),
     }
 }
 
@@ -603,7 +624,7 @@ fn install_dest(data_dir: &Path, ext: &Extension) -> PathBuf {
     data_dir.join("extensions").join(&ext.id).join(&ext.version)
 }
 
-fn default_data_dir() -> PathBuf {
+pub(crate) fn default_data_dir() -> PathBuf {
     if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
         return PathBuf::from(xdg).join("zedext");
     }

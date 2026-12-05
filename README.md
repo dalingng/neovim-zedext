@@ -1,8 +1,8 @@
 # zedext.nvim
 
 用 Neovim 当 UI、把 [Zed](https://zed.dev) 的**语言类扩展**翻译成 Neovim 原生 LSP 配置的插件。
-配套一个一次性 CLI `zdext`：下载扩展、校验、解包、用自研 wasmtime 宿主解析出 LSP 启动命令；
-**不跑常驻服务**。
+配套一个 CLI `zdext`：下载扩展、校验、解包、用自研 wasmtime 宿主解析出 LSP 启动命令；
+除 `zdext mcp`（给 agent 的 stdio MCP server，按需手动起）外**不跑常驻服务**。
 
 **本插件不默认启用任何语言**：`support.toml` 白名单只是「可安装目录」，你在 `:ZedExt` 里挑着装、
 挑着启用，装哪门只有哪门生效（和 Zed 里装扩展是同一个动作）。
@@ -53,6 +53,63 @@ nvim --headless "+lua print(vim.inspect(require('zedext.config').find_bin()))" +
 弹出可筛选的列表（装了 telescope.nvim / fzf-lua / snacks.nvim 就用它们，都没有则用内置浮窗；
 输入 `php` 之类关键字过滤）→ `<CR>` 选扩展 → 选「安装 / 更新」→ 装完再呼出一次选「启用」。
 之后打开 `.php` 文件就有补全与诊断（LSP 二进制要自己先装好，见「使用」里的说明）。
+
+## 给 agent 用：MCP（`zdext mcp`）
+
+`zdext mcp` 起一个 stdio MCP server，把语言服务器的语义能力（定义 / 引用 / 悬浮 / 诊断）
+交给 agent。**agent 不需要 Neovim**：它和插件共用同一个 `zdext` 与同一份扩展安装目录。
+
+### 1. 装 `zdext`
+
+```sh
+cargo install --path crates/cli    # 需要 Rust 1.85+；或下 release 预编译包解压进 PATH
+zdext mcp --help                   # 装好的自检
+```
+
+### 2. 装语言扩展（扩展是 LSP 命令的来源）
+
+```sh
+zdext install csharp --data-dir ~/.local/share/zedext
+```
+
+`zdext mcp` 默认读 `~/.local/share/zedext`，而插件默认读 `stdpath("data")/zedext`
+（Linux 上是 `~/.local/share/nvim/zedext`）：两边不是同一个目录，想共用一份就显式传
+`--data-dir`（见下面「CLI」一节）。
+
+### 3. 配 MCP 客户端
+
+```json
+{
+  "mcpServers": {
+    "zedext": {
+      "command": "zdext",
+      "args": ["mcp", "--data-dir", "/home/me/.local/share/zedext"]
+    }
+  }
+}
+```
+
+四个工具，参数统一 `{ file, line, column }`（1-based，`column` 按字节；`diagnostics` 只要 `file`）：
+
+| 工具 | 调用的 LSP 请求 |
+|---|---|
+| `definition` | `textDocument/definition` |
+| `references` | `textDocument/references`（含声明本身） |
+| `hover` | `textDocument/hover` |
+| `diagnostics` | `textDocument/diagnostic`（主动 pull；push 型服务端读已送达的缓存） |
+
+语言不在白名单、或者没装扩展时，用 `--lsp` 直接给命令：
+
+```sh
+zdext mcp --lsp "csharp-ls"
+```
+
+**帧格式**：MCP 的 stdio transport 是**每行一个 JSON**（JSON-lines），不是 LSP 的
+`Content-Length` 头——写入只按 JSON-lines，读取两种都接受（见「MCP 实测记录」）。
+
+语言服务器按「客户端 + 项目根」懒启动并复用：同一个项目里连问十个文件只起一个进程；
+项目根按 `*.csproj` / `composer.json` / `Cargo.toml` / `package.json` / `go.mod` /
+`pyproject.toml` / `Gemfile` / `.git` 向上找。stdin EOF 时关掉所有子进程再退出。
 
 ## 能覆盖哪些语言，覆盖不了哪些
 
@@ -398,7 +455,12 @@ zdext resolve <id> --worktree <root> [--json] [--settings J]  # 真实实例化�
 zdext verify <id> [--worktree P] [--data-dir P]       # 准入自检：LSP 二进制 + 宿主解析
 zdext dap <id> --worktree <root> [--adapter N] [--config J] [--adapter-path P] [--json]
                                                       # 解析调试适配器启动命令（不启动进程）
+zdext mcp [--data-dir P] [--lsp CMD] [--settings J]   # stdio MCP server（见「给 agent 用」）
 ```
+
+`mcp` 是唯一常驻的子命令：起后一直跑，直到 stdin EOF。`--lsp` 跳过扩展解析直接给命令
+（`--lsp "csharp-ls"`），`--settings` 同时当扩展的 LSP settings 与 `--lsp` 的
+`initializationOptions`。`find_bin()` 之外它不读 Neovim 的任何状态，所以 agent 侧不需要 nvim。
 
 `install` 时若 `support.toml` 的 `archive_sha256` 为空，只打印实测 sha256 并以 0 退出（供回填），
 回填后重跑才会解包到 `<data_dir>/extensions/<id>/<version>/`。
@@ -503,6 +565,33 @@ Lua 侧把 `command + args` 拼成 `vim.lsp.config.cmd`，`env` 列表转成 map
 | 单次 `resolve`（含 wasm 编译，一次性进程无缓存） | 0.33–0.40 s（5 次） |
 | 单次 `resolve` 峰值 RSS | 22.2–22.4 MB |
 | 扩展 wasm 大小（emmylua 0.20.2 / zig 0.4.2） | 387 KB / 366 KB |
+
+## MCP 实测记录
+
+本机 x86_64 Linux、release 构建（`cargo install --path crates/cli` 装进独立目录，`env -i`
+只给 `PATH`，确认不依赖仓库），夹具在 `.agent/probes/mcp/fixtures/`：
+
+| 场景 | 首包（含 LSP 冷启动） | 同进程后续请求 | server RSS | LSP 子进程 RSS | idle CPU |
+|---|---|---|---|---|---|
+| csharp（csharp-ls 0.28.0 + .NET SDK 10） | 5.2 s（definition） | 0.1–0.5 s | 23 MB | 197 MB | 0.0% |
+| php（intelephense） | 1.7 s（definition） | 0.02–0.5 s | 23 MB | 159 MB | 0.0% |
+
+- `initialize` 响应 < 10 ms。首包大头是语言服务器自己的工程载入：`--lsp` 直连 csharp-ls
+  时首包 4.2 s，扩展解析只占 0.44 s。
+- 进程复用：一个 server 进程内按「扩展 + 项目根」懒启动，同一项目连问十个文件只起一个 LSP；
+  csharp 与 php 混问时各起一个（第二个首包多 1.4 s，之后各自 0.02 s 级）。
+- 诊断两条通道都验过：csharp-ls 只做 pull（显式 `textDocument/diagnostic`，回来 CS0103 +
+  CS8019），intelephense 走 push（读 `publishDiagnostics` 缓存，回来 P1008）。
+- 语言服务器启动失败（例如 `intelephense` 的 `#!/usr/bin/env node` 找不到 node）会立刻报
+  「语言服务器 X 已退出」；设 `ZEDEXT_MCP_DEBUG=1` 让它继承 stderr 看真实原因。
+
+**帧格式**：MCP 的 stdio transport 是每行一个 JSON，没有 `Content-Length` 头——那是 LSP 的。
+官方 Rust SDK `rmcp` 的 `AsyncRwTransport` 按 `\n` 切分、单行上限 16 MiB，按 `Content-Length`
+写会连不上真实客户端。这里写入只按 JSON-lines，读取两种都接受（手工用 LSP 帧调试时不至于卡住）。
+
+**已知限制**：`--settings` 只转发给扩展的 `get-settings` 与 `--lsp` 的 `initializationOptions`，
+不做 Neovim 侧那份深合并；项目根按固定标记表找，多根 workspace 只取文件所在的那个；诊断只在
+push 缓存为空时才 pull，push 型服务端偶发延迟送达时会先拿到空结果。
 
 ## 白名单
 

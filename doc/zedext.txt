@@ -189,6 +189,13 @@ zdext list [--json]
 zdext install <id> [--data-dir P]
 zdext resolve <id> --worktree <root> [--json]
 zdext verify <id> [--worktree P] [--data-dir P]
+zdext mcp [--data-dir P] [--lsp CMD] [--settings J]
+
+`zdext mcp` 起一个 stdio MCP server（给 agent 用，不需要 Neovim）：
+工具 definition / references / hover / diagnostics，参数
+{ file, line, column }（1-based）；diagnostics 只要 file。语言服务器按
+「扩展 + 项目根」懒启动并复用，stdin EOF 时全部关掉再退出；--lsp 跳过
+扩展解析直接给命令。详见 README 的「给 agent 用：MCP」。
 
 退出码 ~
 0 成功

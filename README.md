@@ -327,6 +327,12 @@ zdext verify <id> [--worktree P] [--data-dir P]       # 准入自检：LSP 二�
 `install` 时若 `support.toml` 的 `archive_sha256` 为空，只打印实测 sha256 并以 0 退出（供回填），
 回填后重跑才会解包到 `<data_dir>/extensions/<id>/<version>/`。
 
+> `--data-dir` 不给时 CLI 用自己的默认（`~/.local/share/zedext`，见 `dirs::data_dir()`），
+> **插件调 CLI 时一律显式传 `--data-dir`**（默认 `stdpath("data")/zedext`，即
+> `~/.local/share/nvim/zedext`）。两边不是同一个目录：手动 `zdext install` 想装进插件能看见的地方，
+> 要带 `--data-dir ~/.local/share/nvim/zedext`（Linux；macOS 是 `~/Library/Application Support/nvim/zedext`），
+> 或者干脆在 `:ZedExt` 里装。
+
 `resolve --settings` 传用户 LSP settings（内联 JSON 或 `@<文件>`，默认 `{}`），宿主把它当成扩展
 `get-settings` 的答案，扩展再拼进自己的 `workspace_configuration`：`category = "lsp"` 时回 Zed
 `LspSettings` 形状（取 `lsp.<server>.{binary, initialization_options, settings}`；没有 `lsp.<server>`

@@ -10,6 +10,23 @@ M.defaults = {
   conflict = "warn",
   --- 启用后是否 vim.lsp.enable 自动起 LSP。
   lsp_autostart = true,
+  --- 默认键位：setup() 时建立。false 关闭全部；单条设 false 关闭该条；
+  --- 也可以只覆盖 rhs / desc。rhs 就是 vim.keymap.set 的第二个参数。
+  keymaps = {
+    ["<leader>zx"] = {
+      rhs = function()
+        require("zedext.list").pick()
+      end,
+      desc = "zedext: 扩展列表（安装 / 启用 / 停用）",
+    },
+    ["<leader>zr"] = {
+      rhs = function()
+        require("zedext").refresh()
+      end,
+      desc = "zedext: 清解析缓存",
+    },
+    ["<leader>zh"] = { rhs = "<cmd>checkhealth zedext<cr>", desc = "zedext: 健康检查" },
+  },
 }
 
 M.options = nil

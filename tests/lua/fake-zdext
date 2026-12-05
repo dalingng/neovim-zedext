@@ -2,7 +2,8 @@
 # zdext 假 CLI：只用于 Lua 侧 headless 测试，协议与真实 CLI 一致（阶段 2 的 schema）。
 # 通过环境变量模拟失败：FAKE_INSTALL_EXIT、FAKE_RESOLVE_ERROR（requires_download /
 # unsupported_abi / lsp_missing / host_failed）；FAKE_SETTINGS_LOG 指向的文件会收到
-# resolve 收到的 `--settings` 原样内容（测试据此断言 Lua 把 settings 传下来了）。
+# resolve 收到的 `--settings` 原样内容（测试据此断言 Lua 把 settings 传下来了）；
+# FAKE_RESOLVE_COMMAND 覆盖解析出的 LSP 命令（测试用真进程验证 buffer attach）。
 set -u
 
 case "${1:-}" in
@@ -83,7 +84,7 @@ JSON
         exit 3
         ;;
     esac
-    cat <<'JSON'
+    resolved=$(cat <<'JSON'
 {
   "id": "demo",
   "command": "/usr/local/bin/demo_ls",
@@ -95,6 +96,11 @@ JSON
   "extension": { "id": "demo", "version": "0.1.0" }
 }
 JSON
+)
+    if [ -n "${FAKE_RESOLVE_COMMAND:-}" ]; then
+      resolved=$(printf '%s' "$resolved" | sed "s|/usr/local/bin/demo_ls|${FAKE_RESOLVE_COMMAND}|")
+    fi
+    printf '%s\n' "$resolved"
     ;;
   install)
     echo "sha256 deadbeef"

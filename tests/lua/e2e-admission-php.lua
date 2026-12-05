@@ -144,6 +144,46 @@ if items and #items > 0 then
   print("  补全样本：" .. table.concat(labels, ", "))
 end
 
+-- root_dir：cd 到带 .git 的 A 目录，打开 B 目录（无项目标记）的 php 文件。
+-- 旧实现 root_dir 写死 getcwd，会把 B 的文件判成 excluded、拿不到真诊断；
+-- 现在按 buffer 找根（B 没有标记 → 退到文件所在目录），应当 attach 并拿到真诊断。
+local dir_a = vim.fn.tempname()
+local dir_b = vim.fn.tempname()
+vim.fn.mkdir(vim.fs.joinpath(dir_a, ".git"), "p")
+vim.fn.mkdir(dir_b, "p")
+local cross = vim.fs.joinpath(dir_b, "cross.php")
+vim.fn.writefile({ "<?php", "unknown_function_zz();", "" }, cross)
+vim.cmd("cd " .. vim.fn.fnameescape(dir_a))
+vim.cmd("edit " .. vim.fn.fnameescape(cross))
+vim.bo.filetype = "php"
+local buf_cross = vim.api.nvim_get_current_buf()
+local cross_attach = vim.wait(20000, function()
+  return #vim.lsp.get_clients({ bufnr = buf_cross }) == 1
+end, 100)
+check("跨目录打开的 php buffer 也 attach（不必重新 :e）", cross_attach)
+local cross_client = vim.lsp.get_clients({ bufnr = buf_cross })[1]
+check(
+  "客户端 root_dir 是文件所在目录，不是 cwd",
+  cross_client ~= nil and cross_client.root_dir == dir_b,
+  cross_client and tostring(cross_client.root_dir)
+)
+local cross_diag = vim.wait(20000, function()
+  return #vim.diagnostic.get(buf_cross) > 0
+end, 200)
+local cross_msgs = {}
+for _, diag in ipairs(vim.diagnostic.get(buf_cross)) do
+  cross_msgs[#cross_msgs + 1] = diag.message
+end
+local cross_text = table.concat(cross_msgs, " ")
+check(
+  "跨目录 buffer 拿到真诊断（不是 excluded）",
+  cross_diag and #cross_msgs > 0 and not cross_text:find("excluded"),
+  cross_text
+)
+if #cross_msgs > 0 then
+  print("  跨目录诊断样本：" .. cross_msgs[1])
+end
+
 for _, client in ipairs(vim.lsp.get_clients()) do
   if client.stop then
     client:stop(true)
@@ -156,6 +196,8 @@ local leftover = vim.system({ "pgrep", "-f", "intelephense" }, { text = true }):
 check("退出后无残留 intelephense 进程", leftover.code == 1, leftover.stdout)
 
 vim.fn.delete(tmp, "rf")
+vim.fn.delete(dir_a, "rf")
+vim.fn.delete(dir_b, "rf")
 
 if #failures > 0 then
   print(("FAILED: %d 项"):format(#failures))

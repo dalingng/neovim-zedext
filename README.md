@@ -63,8 +63,36 @@ Neovim 最低版本 **0.11**（`vim.lsp.config` / `vim.lsp.enable` 起点）。
 - `:ZedExt` — 打开白名单列表，选择扩展后可以「安装 / 更新」或「启用 / 停用」。
 - `:ZedExt refresh` — 清空已解析结果缓存（装好 LSP 或更新扩展后重解析用）。
 - `:checkhealth zedext` — CLI 是否可执行、data_dir、已启用列表、依赖的 LSP 是否在 PATH。
-- Lua API：`require("zedext").install(id)`、`.enable(id)`、`.disable(id)`、
+- Lua API：`require("zedext").install(id)`、`.enable(id, { settings = ... })`、`.disable(id)`、
   `.list_extensions()`、`.resolve(id, worktree)`、`.refresh()`、`.explain_error(err, ext)`。
+- `enable(id)` 会对**已经打开**的匹配缓冲区立即 attach：启动时启用或开 nvim 后手动启用，
+  都不需要再 `:e` 一次。
+- `root_dir` 按 buffer 找根：从文件所在目录向上找 `.git` / `Cargo.toml` / `composer.json` /
+  `Gemfile` / `package.json`，找不到就退到文件所在目录，最后才是 cwd；`enable` 时的 resolve
+  用同一个找根函数（当前 buffer）。跨目录打开的文件不会被 LSP 判成 excluded。
+
+## 键位
+
+`setup()` 会建三条默认键位（都带 `desc`，`maparg` 可查）：
+
+| 键位 | 动作 |
+|---|---|
+| `<leader>zx` | 扩展列表：安装 / 启用 / 停用（`:ZedExt`） |
+| `<leader>zr` | 清空解析缓存（`:ZedExt refresh`） |
+| `<leader>zh` | `:checkhealth zedext` |
+
+关闭全部：`require("zedext").setup({ keymaps = false })`；只关一条或改一条：
+
+```lua
+require("zedext").setup({
+  keymaps = {
+    ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "zedext: 扩展列表" },
+    ["<leader>zr"] = false, -- 这条不要
+  },
+})
+```
+
+键位只在 `setup()` 里建（重复 `setup` 幂等），`plugin/` 加载时不会覆盖用户自己的映射。
 
 ## CLI
 

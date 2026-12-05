@@ -22,6 +22,22 @@ pending（见 README「未准入：lua 0.1.11」）。
 :checkhealth zedext
                  检查 CLI、data_dir、已启用扩展与依赖的 LSP。
 
+键位 ~
+setup() 建三条默认键位（都带 desc）：
+  <leader>zx     扩展列表（安装 / 启用 / 停用）
+  <leader>zr     清空解析缓存
+  <leader>zh     :checkhealth zedext
+关闭全部：setup({ keymaps = false })；只改一条：
+  keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } }
+单条设 false 只关那一条。键位只在 setup() 里建（重复 setup 幂等），
+plugin/ 加载时不会覆盖用户映射。
+
+enable 行为 ~
+enable(id) 会对已经打开的匹配缓冲区立即 attach（启动阶段或手动启用都不用
+重新 :e）。root_dir 按 buffer 找根：向上找 .git / Cargo.toml / composer.json /
+Gemfile / package.json，找不到退到文件所在目录，最后才是 cwd；enable 时的
+resolve 用同一个找根函数（当前 buffer）。跨目录打开的文件不会被判 excluded。
+
 配置 ~
 require("zedext").setup({
   bin = nil,            -- 默认探测 <插件>/bin/zdext、target/release/zdext

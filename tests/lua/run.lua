@@ -1,7 +1,7 @@
 -- Lua 侧 headless 测试：不依赖 plenary，直接跑 `nvim --headless -l tests/lua/run.lua`。
 -- 覆盖：列表渲染、install 失败提示、resolved -> vim.lsp.config 映射（cmd/args/env/
--- init_options/workspace_configuration）、settings 透传与深合并、撞车 warn、enabled.json、
--- 三种解析失败提示、refresh 清缓存。
+-- init_options/workspace_configuration）、settings 透传与深合并、默认键位、enable 对已开
+-- buffer 生效、撞车 warn、enabled.json、三种解析失败提示、refresh 清缓存。
 local root = vim.fn.getcwd()
 vim.opt.runtimepath:append(root)
 
@@ -44,6 +44,22 @@ zedext.setup({
   conflict = "warn",
   lsp_autostart = false,
 })
+
+-- 默认键位：setup 里建立；keymaps=false 关闭（并清掉先前建的），再次 setup 恢复。
+local zx = vim.fn.maparg("<leader>zx", "n", false, true)
+check(
+  "setup 建出 <leader>zx 且带 desc",
+  type(zx) == "table" and (zx.desc or ""):find("zedext") ~= nil,
+  vim.inspect(zx)
+)
+check(
+  "<leader>zr / <leader>zh 也建了",
+  vim.fn.maparg("<leader>zr", "n") ~= "" and vim.fn.maparg("<leader>zh", "n") ~= ""
+)
+zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false, keymaps = false })
+check("keymaps=false 时不建（旧键位也清掉）", vim.fn.maparg("<leader>zx", "n") == "")
+zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false })
+check("再次 setup 恢复默认键位", vim.fn.maparg("<leader>zx", "n") ~= "")
 
 local exts = zedext.list_extensions()
 check(
@@ -171,6 +187,49 @@ check(
   "同 settings 命中同一份缓存",
   rawequal(zedext.resolve("demo", nil, { demo = { v = 2 } }), second)
 )
+
+-- enable 对「已打开」的 buffer 生效：先用真文件开 buffer、不要重新 :e，再 enable，
+-- 断言客户端已经 attach。LSP 用 fake-lsp.js 起真进程，不依赖系统 LSP。
+local lsp_dir = vim.fn.tempname()
+vim.fn.mkdir(lsp_dir, "p")
+local fake_lsp = vim.fs.joinpath(lsp_dir, "fake_lsp")
+vim.fn.writefile({
+  "#!/bin/sh",
+  ("exec %s %s"):format(
+    vim.fn.exepath("node"),
+    vim.fs.joinpath(root, "tests", "lua", "fake-lsp.js")
+  ),
+}, fake_lsp)
+vim.fn.setfperm(fake_lsp, "rwxr-xr-x")
+local demo_dir = vim.fn.tempname()
+vim.fn.mkdir(demo_dir, "p")
+local demo_file = vim.fs.joinpath(demo_dir, "open.demo")
+vim.fn.writefile({ "hello" }, demo_file)
+vim.cmd("edit " .. vim.fn.fnameescape(demo_file))
+vim.bo.filetype = "demo"
+local open_buf = vim.api.nvim_get_current_buf()
+
+reset_lsp_config("zedext-demo")
+vim.lsp.enable = orig_lsp_enable
+vim.env.FAKE_RESOLVE_COMMAND = fake_lsp
+vim.env.FAKE_LSP_LOG = vim.fs.joinpath(lsp_dir, "fake-lsp.log")
+zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = true, conflict = "warn" })
+ok = zedext.enable("demo")
+local attached = vim.wait(5000, function()
+  return #vim.lsp.get_clients({ bufnr = open_buf, name = "zedext-demo" }) > 0
+end, 50)
+check("enable 对已打开的 buffer 生效（不必重新 :e）", ok == true and attached)
+
+for _, client in ipairs(vim.lsp.get_clients({ name = "zedext-demo" })) do
+  client:stop()
+end
+vim.lsp.enable("zedext-demo", false)
+reset_lsp_config("zedext-demo")
+vim.cmd("bwipeout! " .. open_buf)
+vim.env.FAKE_RESOLVE_COMMAND = nil
+vim.env.FAKE_LSP_LOG = nil
+vim.lsp.enable = function() end
+zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false, conflict = "warn" })
 
 -- 三种失败各给人话提示
 local function enable_error(kind)

@@ -261,6 +261,42 @@ local function conflicting_servers(name, filetypes)
   return out
 end
 
+--- 项目根标记：从 buffer 向上找，找不到就退到文件所在目录，最后才是 cwd。
+local ROOT_MARKERS = { ".git", "Cargo.toml", "composer.json", "Gemfile", "package.json" }
+
+--- 按 buffer 找项目根；bufnr 传 0/nil 时取当前 buffer。
+local function root_for_buffer(bufnr)
+  if bufnr == nil or bufnr == 0 then
+    bufnr = vim.api.nvim_get_current_buf()
+  end
+  local name = vim.api.nvim_buf_get_name(bufnr)
+  if name ~= "" then
+    local root = vim.fs.root(bufnr, ROOT_MARKERS)
+    if root then
+      return root
+    end
+    local dir = vim.fs.dirname(name)
+    if dir and dir ~= "" then
+      return dir
+    end
+  end
+  return vim.fn.getcwd()
+end
+
+--- 对已加载且 filetype 匹配的 buffer 触发 FileType：vim.lsp.enable 只在 VimEnter
+--- 之后才补接管已有 buffer，启动阶段 / 手动 enable 时得自己触发，否则用户要重新 :e。
+local function attach_open_buffers(name, filetypes)
+  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+    if
+      vim.api.nvim_buf_is_loaded(bufnr)
+      and vim.tbl_contains(filetypes, vim.bo[bufnr].filetype)
+      and #vim.lsp.get_clients({ bufnr = bufnr, name = name }) == 0
+    then
+      pcall(vim.api.nvim_exec_autocmds, "FileType", { buffer = bufnr })
+    end
+  end
+end
+
 --- 扩展给的 workspace_configuration 作基底，用户手写的 settings 深合并覆盖它。
 local function merge_settings(template, user)
   local base = type(template) == "table" and normalize_json(template) or {}
@@ -280,7 +316,8 @@ function M.enable(id, enable_opts)
     notify(("扩展 %s 不在白名单中"):format(id), vim.log.levels.ERROR)
     return false
   end
-  local resolved, err = M.resolve(id, nil, enable_opts.settings)
+  local root = root_for_buffer(0)
+  local resolved, err = M.resolve(id, root, enable_opts.settings)
   if not resolved then
     notify(M.explain_error(err, ext), vim.log.levels.ERROR)
     return false
@@ -318,8 +355,11 @@ function M.enable(id, enable_opts)
     filetypes = filetypes,
     -- 必须给 root_dir：Neovim 只会把「有根的客户端」作为 workspaceFolders 发过去，
     -- 而 taplo 这类 LSP 拿不到 workspace 就把文档判成 excluded（不校验、不给补全）。
-    -- 与 resolve 用同一个 worktree 根，保证扩展看到的项目边界和 LSP 一致。
-    root_dir = vim.fn.getcwd(),
+    -- 按 buffer 找根（项目标记 → 文件所在目录 → cwd），跨目录打开的文件才有自己的根；
+    -- resolve 用同一个找根函数（启用时那个 buffer），扩展看到的项目边界与之一致。
+    root_dir = function(bufnr, on_dir)
+      on_dir(root_for_buffer(bufnr))
+    end,
   }
   if resolved.env and #resolved.env > 0 then
     local env = {}
@@ -339,6 +379,7 @@ function M.enable(id, enable_opts)
   vim.lsp.config(name, lsp_config)
   if opts.lsp_autostart then
     vim.lsp.enable(name)
+    attach_open_buffers(name, filetypes)
   end
   M.set_enabled(id, true)
   notify(
@@ -356,8 +397,29 @@ function M.disable(id)
   return true
 end
 
+--- setup() 装过的键位（lhs → true）；改成 keymaps=false 时据此清掉，保证幂等。
+local installed_keymaps = {}
+
+--- 按配置建/清默认键位：只在 setup() 调用，不在 plugin/ 里无条件覆盖用户键位。
+local function apply_keymaps(keymaps)
+  local wanted = type(keymaps) == "table" and keymaps or {}
+  for lhs in pairs(installed_keymaps) do
+    if wanted[lhs] == nil or wanted[lhs] == false then
+      pcall(vim.keymap.del, "n", lhs)
+      installed_keymaps[lhs] = nil
+    end
+  end
+  for lhs, spec in pairs(wanted) do
+    if type(spec) == "table" and spec.rhs ~= nil then
+      vim.keymap.set("n", lhs, spec.rhs, { desc = spec.desc, remap = false })
+      installed_keymaps[lhs] = true
+    end
+  end
+end
+
 function M.setup(opts)
-  config.setup(opts)
+  local options = config.setup(opts)
+  apply_keymaps(options.keymaps)
   return M
 end
 

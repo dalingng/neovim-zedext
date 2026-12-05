@@ -35,10 +35,10 @@ M.defaults = {
       desc = "zedext: 清解析缓存",
     },
     ["<leader>zh"] = { rhs = "<cmd>checkhealth zedext<cr>", desc = "zedext: 健康检查" },
-    --- LSP 通用键位（gd / gD / K / gl / <C-s> / grr）：buffer-local 映射。
+    --- LSP 通用键位（gd / gD / K / gl / <C-s> / gra / grr）：buffer-local 映射。
     --- true = 全部用默认；false = 整组关；表 = 按名字覆盖，false 表示不绑这一条、
     --- 字符串表示改键（references 还支持 "gr"）。
-    lsp = { references = "grr" },
+    lsp = { references = "grr", code_action = "gra" },
   },
 }
 

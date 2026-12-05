@@ -51,6 +51,16 @@ local MAPS = {
     end,
   },
   {
+    name = "code_action",
+    lhs = "gra",
+    desc = "zedext: 代码动作（中文浮窗）",
+    action = function()
+      vim.lsp.buf.code_action()
+    end,
+    -- gra 也是 Neovim 内置默认映射：内置的要覆盖，用户自己 set 过的要保留
+    default_desc = "vim.lsp.buf.code_action()",
+  },
+  {
     name = "references",
     lhs = "grr",
     desc = "zedext: 引用列表（浮窗）",

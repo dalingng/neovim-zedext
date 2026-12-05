@@ -167,7 +167,7 @@ require("zedext").setup({
   auto_enable = true,   -- 打开文件时按 filetype 自动启用匹配的 supported 扩展
   native = false,       -- 原生语言（Go/Rust/TS…）的 LSP 预设：false | true | 表，见下节
   diagnostics = { pull = {} }, -- 客户端侧主动 pull 诊断的扩展 id 列表（默认空，见下节）
-  keymaps = nil,        -- 见「键位」；false 关全部；lsp = { references = false | "gr" }
+  keymaps = nil,        -- 见「键位」；false 关全部；lsp = { references = false | "gr", code_action = false | "ga" }
 })
 ```
 
@@ -322,12 +322,12 @@ nvim-lspconfig；清单见上文「能覆盖哪些语言，覆盖不了哪些」
 |---|---|---|
 | `[d` / `]d` | 上一条 / 下一条诊断 | Neovim 内置 |
 | `grn` | 重命名 | Neovim 内置 |
-| `gra` | 代码动作 | Neovim 内置 |
 | `gri` | 找实现 | Neovim 内置 |
 | `grt` | 找类型定义 | Neovim 内置 |
 | `gO` | 文档符号 | Neovim 内置 |
 | `grx` | 运行 codelens | Neovim 内置 |
 | `grr` | 找引用 —— **插件换成浮窗列表**（内置是塞 quickfix） | 插件补（覆盖内置默认） |
+| `gra` | 代码动作 —— **插件换成中文浮窗**（动作名中英对照） | 插件补（覆盖内置默认） |
 | `gd` | 跳到定义 | 插件补 |
 | `gD` | 跳到声明 | 插件补 |
 | `K` | 悬浮文档 | 插件补 |
@@ -344,11 +344,18 @@ nvim-lspconfig；清单见上文「能覆盖哪些语言，覆盖不了哪些」
 `gr` 单独按什么都不发生（它只是前缀，等 `timeoutlen` 后不完整就什么也不做），`grn` 是重命名、
 `grr` 才是引用——这三个最容易记混。
 
+`gra` 现在弹插件浮窗，标题「代码动作」，每条是 `中文注解（服务端英文原名）`，例如
+`整理导入（Organize Imports）`、`为 target 添加测试（Add test for target）`。中文注解只覆盖
+常见动作（词典在 `lua/zedext/code_action.lua`），没覆盖的动作只显示英文原文——语言服务器
+返回什么就是什么，客户端翻不了动态标题。动作**执行**仍完全走 Neovim 原逻辑（apply /
+resolve / disabled 提示都不变），插件只换了选择界面。`gra` 也是内置默认映射，覆盖与保留规则
+同 `grr`；想改绑用 `keymaps.lsp.code_action`。
+
 `K` 在 Neovim 0.12 里 attach 时会被 Neovim 自己挂上 `vim.lsp.buf.hover()`，效果相同，插件按
 「不覆盖已有映射」跳过，所以 `:verbose map K` 显示的 desc 可能不是本插件的。
 
 `keymaps = false` 连 `:ZedExt` 三条一起关；只要关插件补的那组用
-`setup({ keymaps = { lsp = false } })`。只想动引用列表这一条：
+`setup({ keymaps = { lsp = false } })`。只想动引用列表或代码动作这两条：
 
 ```lua
 require("zedext").setup({
@@ -356,6 +363,8 @@ require("zedext").setup({
     lsp = {
       references = false, -- 不绑（继续用 Neovim 内置的 quickfix 版 grr）
       -- references = "gr", -- 改绑；⚠️ gr 是前缀，按了要等 timeoutlen 才触发
+      code_action = false, -- 不绑（gra 回到 Neovim 内置英文界面）
+      -- code_action = "ga", -- 改绑
     },
   },
 })

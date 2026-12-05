@@ -1073,6 +1073,7 @@ for _, spec in ipairs({
   { "gD", "跳到声明" },
   { "gl", "诊断浮窗" },
   { "<C-s>", "函数签名" },
+  { "gra", "代码动作" },
 }) do
   local found = buffer_map(kb_buf, spec[1])
   check(
@@ -1123,6 +1124,111 @@ check(
   buffer_map(moved_buf, "gr") ~= nil,
   vim.inspect(buffer_map(moved_buf, "gr"))
 )
+
+-- ⑨ code_action：只拦 kind=codeaction，条目中英对照，选择结果原样回传
+local saved_ui_select = vim.ui.select
+local passthrough = {}
+vim.ui.select = function(items, opts, on_choice)
+  passthrough[#passthrough + 1] = { items = items, opts = opts, on_choice = on_choice }
+end
+zedext.setup(base_opts())
+local code_action = require("zedext.code_action")
+local installed_ui = vim.ui.select
+code_action.install()
+check(
+  "重复 install 不叠（只包一层）",
+  vim.ui.select == installed_ui,
+  vim.inspect({ same = vim.ui.select == installed_ui })
+)
+
+local ca_items = {
+  { action = { title = "Organize Imports" }, ctx = { bufnr = 0 } },
+  { action = { title = "Add test for target" }, ctx = {} },
+  { action = { title = "Server Only Action" }, ctx = {} },
+  { action = { title = "Suppress this warning" }, ctx = {}, disabled = true },
+}
+local picked_cn, picker_calls = {}, 0
+local saved_picker_select = picker_mod.select
+picker_mod.select = function(items, opts, on_choice)
+  picker_calls = picker_calls + 1
+  picked_cn.items = items
+  picked_cn.opts = opts
+  picked_cn.on_choice = on_choice
+  return "builtin", nil
+end
+
+local ca_chosen = {}
+vim.ui.select(ca_items, { kind = "codeaction" }, function(item, index)
+  ca_chosen.item = item
+  ca_chosen.index = index
+end)
+check(
+  "codeaction 走 picker 且标题中文",
+  picker_calls == 1 and picked_cn.opts.prompt == "代码动作",
+  vim.inspect({ calls = picker_calls, prompt = picked_cn.opts and picked_cn.opts.prompt })
+)
+check(
+  "条目命中词典：整理导入（Organize Imports）",
+  picked_cn.opts.format_item(ca_items[1]) == "整理导入（Organize Imports）",
+  picked_cn.opts.format_item(ca_items[1])
+)
+check(
+  "词典捕获组替换：为 target 添加测试",
+  picked_cn.opts.format_item(ca_items[2]) == "为 target 添加测试（Add test for target）",
+  picked_cn.opts.format_item(ca_items[2])
+)
+check(
+  "词典没覆盖时保留英文原文",
+  picked_cn.opts.format_item(ca_items[3]) == "Server Only Action",
+  picked_cn.opts.format_item(ca_items[3])
+)
+check(
+  "disabled 动作标（不可用）",
+  picked_cn.opts.format_item(ca_items[4])
+    == "忽略警告 this warning（Suppress this warning）（不可用）",
+  picked_cn.opts.format_item(ca_items[4])
+)
+
+local first_on_choice = picked_cn.on_choice
+first_on_choice(ca_items[4])
+check(
+  "选中回传原始 item（disabled 语义保留）与 index",
+  ca_chosen.item == ca_items[4] and ca_chosen.index == 4 and ca_chosen.item.disabled == true,
+  vim.inspect({ index = ca_chosen.index, disabled = ca_chosen.item and ca_chosen.item.disabled })
+)
+
+ca_chosen = {}
+vim.ui.select(ca_items, { kind = "codeaction" }, function(item, index)
+  ca_chosen.item = item
+  ca_chosen.index = index
+end)
+picked_cn.on_choice(nil)
+check(
+  "取消回传 nil（不触发动作）",
+  ca_chosen.item == nil and ca_chosen.index == nil and picker_calls == 2,
+  vim.inspect({ item = ca_chosen.item, index = ca_chosen.index, calls = picker_calls })
+)
+
+vim.ui.select(ca_items, { prompt = "别的选择" }, function() end)
+check(
+  "非 codeaction 的 vim.ui.select 原样透传",
+  #passthrough == 1 and passthrough[1].opts.prompt == "别的选择" and picker_calls == 2,
+  vim.inspect({ passthrough = #passthrough, calls = picker_calls })
+)
+
+-- ⑩ code_action = false 时不建 gra
+zedext.setup(base_opts({ keymaps = { lsp = { code_action = false } } }))
+local ca_off_buf = vim.api.nvim_create_buf(true, false)
+lsp_keymaps.attach(ca_off_buf, fake_client)
+check(
+  "code_action = false 时不建 gra",
+  buffer_map(ca_off_buf, "gra") == nil,
+  vim.inspect(buffer_map(ca_off_buf, "gra"))
+)
+
+picker_mod.select = saved_picker_select
+vim.ui.select = saved_ui_select
+pcall(vim.api.nvim_buf_delete, ca_off_buf, { force = true })
 
 vim.notify = saved_notify
 zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false })

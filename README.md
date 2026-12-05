@@ -9,6 +9,48 @@
 > 其它版本明确返回 `unsupported_abi`（退出码 3）。只有 `status = "supported"` 的条目算验证过，
 > 其余 `pending` 不构成"已支持"承诺。
 
+## 快速开始（三步）
+
+**1. 用插件管理器装本插件**（以 [lazy.nvim](https://github.com/folke/lazy.nvim) 为例，新建
+`~/.config/nvim/lua/plugins/zedext.lua`）：
+
+```lua
+return {
+  "you/zedext.nvim",          -- 换成实际仓库地址
+  -- lazy.nvim 默认延迟加载；本插件要在 FileType 上生效，别用 event = "VeryLazy" 之外的花活
+  config = function()
+    require("zedext").setup({})
+  end,
+}
+```
+
+重启 nvim，`:Lazy` 里能看到 `zedext.nvim` 就装好了（`:Lazy sync` 手动同步）。
+
+**2. 装 `zdext` CLI**（插件本身不带二进制，得单独放一个）：
+
+```sh
+# lazy.nvim 的插件目录（vim.pack / packer 等换成各自路径）
+PLUGIN=~/.local/share/nvim/lazy/zedext.nvim
+mkdir -p "$PLUGIN/bin"
+
+# <version> 是 tag 去掉 v，<target> 见下面的对照表
+curl -fsSLO https://github.com/<owner>/<repo>/releases/download/v<version>/zdext-<version>-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf zdext-<version>-x86_64-unknown-linux-gnu.tar.gz -C "$PLUGIN/bin/"
+chmod +x "$PLUGIN/bin/zdext"
+
+nvim --headless "+lua print(vim.inspect(require('zedext.config').find_bin()))" +qa   # 应打印上面的路径
+```
+
+**3. 呼出选择器装语言扩展**：
+
+```
+:ZedExt          " 或默认键位 <leader>zx
+```
+
+弹出可筛选的列表（装了 telescope.nvim / fzf-lua / snacks.nvim 就用它们，都没有则用内置浮窗；
+输入 `php` 之类关键字过滤）→ `<CR>` 选扩展 → 选「安装 / 更新」→ 装完再呼出一次选「启用」。
+之后打开 `.php` 文件就有补全与诊断（LSP 二进制要自己先装好，见「使用」里的说明）。
+
 ## 能覆盖哪些语言，覆盖不了哪些
 
 Zed 把语言支持分成两类，这个切面决定了本插件的能力边界：
@@ -40,62 +82,97 @@ Zed 把语言支持分成两类，这个切面决定了本插件的能力边界�
 
 需要两样东西：**Lua 插件** + **`zdext` CLI 二进制**。
 
-1. **下载 CLI**：从本仓库的 Releases 页取对应平台的预编译包（`zdext-<version>-<target>.tar.gz`，
-   Windows 是 `.zip`），解出 `zdext`/`zdext.exe`，放到插件目录的 `bin/` 下：
+### 1. 插件（用管理器装，不手动拷目录）
 
-   ```sh
-   # 以 x86_64 Linux 为例（<version> 是 tag 去掉开头的 v）
-   curl -fsSLO https://github.com/<owner>/<repo>/releases/download/v<version>/zdext-<version>-x86_64-unknown-linux-gnu.tar.gz
-   tar -xzf zdext-<version>-x86_64-unknown-linux-gnu.tar.gz -C <插件目录>/bin/
-   ```
+lazy.nvim（上面「快速开始」里的完整片段）、[vim.pack](https://neovim.io/doc/user/pack.html)、
+mini.deps、packer 都行——本插件只依赖 Neovim 自带的 `vim.lsp.config`，**没有 Lua 依赖**。
+插件目录必须在 `runtimepath` 里，CLI 探测按 `<插件目录>/bin/zdext` → `<插件目录>/target/release/zdext`
+顺序找，都没命中就报「找不到 zdext CLI」。
 
-   同一 release 会附 `sha256sums.txt`，可校验后再用：
+用 `vim.pack`（Neovim 0.12+）的话：
 
-   ```sh
-   sha256sum -c sha256sums.txt        # macOS：shasum -a 256 -c sha256sums.txt
-   ```
+```lua
+vim.pack.add({ { src = "https://github.com/you/zedext.nvim" } })
+require("zedext").setup({})
+```
 
-   支持的产物：`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`x86_64-apple-darwin`、
-   `aarch64-apple-darwin`、`x86_64-pc-windows-msvc`。
+### 2. CLI（预编译二进制）
 
-   Linux 预编译包要求 **glibc ≥ 2.35**（在 `ubuntu-22.04` runner 上构建；本机对
-   `x86_64-unknown-linux-gnu` 目标的产物实测最高符号版本为 `GLIBC_2.34`，CI 构建后以实际产物为准）。
-   需要更老的发行版下界（例如 glibc 2.17）请走下面的源码构建——本版**不提供 musl 静态二进制**。
+从 Releases 页取对应平台的包（`zdext-<version>-<target>.tar.gz`，Windows 是 `.zip`）：
 
-2. **配置插件**：
+| 平台 | `<target>` |
+|---|---|
+| Linux x86_64 | `x86_64-unknown-linux-gnu` |
+| Linux arm64 | `aarch64-unknown-linux-gnu` |
+| macOS Apple Silicon | `aarch64-apple-darwin` |
+| macOS Intel | `x86_64-apple-darwin` |
+| Windows x86_64 | `x86_64-pc-windows-msvc` |
 
-   ```lua
-   {
-     "you/zedext.nvim",
-     config = function()
-       require("zedext").setup({
-         -- bin 默认按顺序探测 <插件>/bin/zdext、<插件>/target/release/zdext
-         bin = nil,
-         -- 默认 stdpath("data")/zedext
-         data_dir = nil,
-         -- 与已有配置撞车时：warn | skip | force
-         conflict = "warn",
-         lsp_autostart = true,
-       })
-     end,
-   }
-   ```
+```sh
+# 以 x86_64 Linux + lazy.nvim 为例（<version> 是 tag 去掉 v）
+PLUGIN=~/.local/share/nvim/lazy/zedext.nvim
+cd /tmp
+curl -fsSLO https://github.com/<owner>/<repo>/releases/download/v<version>/zdext-<version>-x86_64-unknown-linux-gnu.tar.gz
+curl -fsSLO https://github.com/<owner>/<repo>/releases/download/v<version>/sha256sums.txt
+sha256sum -c sha256sums.txt        # macOS：shasum -a 256 -c sha256sums.txt
+mkdir -p "$PLUGIN/bin" && tar -xzf zdext-<version>-x86_64-unknown-linux-gnu.tar.gz -C "$PLUGIN/bin/"
+```
 
-   CLI 放在 `<插件>/bin/zdext` 即可被自动探测；装在别处就 `setup({ bin = "/path/to/zdext" })`。
-   Neovim 最低版本 **0.11**（`vim.lsp.config` / `vim.lsp.enable` 起点）。
+Linux 预编译包要求 **glibc ≥ 2.35**（`ubuntu-22.04` runner 构建；本机同目标产物实测最高符号版本
+`GLIBC_2.34`，CI 以实际产物为准）。需要更老的发行版下界（例如 glibc 2.17）请走源码构建——本版
+**不提供 musl 静态二进制**。`zdext --version` 能打印版本号就说明二进制可用。
 
-3. **从源码构建（备选）**：没有对应平台的预编译包时：
+CLI 装在别处时用 `setup({ bin = "/path/to/zdext" })` 指定；Windows 上 `bin/zdext.exe` 同样会被探测。
 
-   ```sh
-   cargo build --release -p zedext-cli
-   mkdir -p bin && cp target/release/zdext bin/
-   ```
+### 3. 从源码构建（没有对应平台包时的备选）
+
+```sh
+cargo build --release -p zedext-cli
+mkdir -p bin && cp target/release/zdext bin/
+```
+
+需要 Rust 1.85+（`edition 2024`）。插件侧 Neovim 最低版本 **0.11**（`vim.lsp.config` / `vim.lsp.enable` 起点）。
+
+### 配置项全表
+
+```lua
+require("zedext").setup({
+  bin = nil,            -- CLI 路径；nil = 自动探测 <插件>/bin/zdext、<插件>/target/release/zdext
+  data_dir = nil,       -- 扩展与缓存放哪；nil = stdpath("data")/zedext
+  conflict = "warn",    -- 与已有 vim.lsp.config["zedext-<id>"] 撞车：warn | skip | force
+  lsp_autostart = true, -- 写入配置后是否立刻 vim.lsp.enable
+  keymaps = nil,        -- 见「键位」；false 关全部
+})
+```
 
 ## 使用
 
-- `:ZedExt` — 打开白名单列表，选择扩展后可以「安装 / 更新」或「启用 / 停用」。
+### 装一个语言扩展（完整流程）
+
+```
+1) :ZedExt（或 <leader>zx）      → 弹出可筛选列表，输入关键字过滤，<CR> 选中
+2) 选「安装 / 更新」              → 下载扩展 wasm、校验 sha256、解包到 data_dir
+3) 再 :ZedExt → 选「启用」        → 解析出 LSP 命令，写 vim.lsp.config("zedext-<id>") 并 enable
+4) 打开对应文件                  → 客户端 attach，补全/诊断来自扩展声明的那个 LSP
+```
+
+有的扩展依赖的 LSP 需要你自己先装（白名单里会标 `needs_lsp_binary`）：
+
+| 扩展 | 需要装好的 LSP |
+|---|---|
+| `toml` | `taplo`（`cargo install taplo-cli` / npm / 发行版包） |
+| `php` | `intelephense`（`npm i -g intelephense`） |
+| `ruby` | `ruby-lsp`（`gem install ruby-lsp`） |
+
+LSP 不在 PATH 时 `enable` 会报 `lsp_missing`（退出码 6）并给出缺哪个二进制。装好后
+`:ZedExt refresh` 清一次解析缓存，或重启 nvim。
+
+### 命令与 API
+
+- `:ZedExt` — 白名单列表，选扩展后「安装 / 更新」或「启用 / 停用」。
 - `:ZedExt refresh` — 清空已解析结果缓存（装好 LSP 或更新扩展后重解析用）。
-- `:checkhealth zedext` — CLI 是否可执行、data_dir、已启用列表、依赖的 LSP 是否在 PATH。
+- `:checkhealth zedext` — CLI 是否可执行、data_dir、已启用列表、依赖的 LSP 是否在 PATH；
+  排查问题时先跑这个。
 - Lua API：`require("zedext").install(id)`、`.enable(id, { settings = ... })`、`.disable(id)`、
   `.list_extensions()`、`.resolve(id, worktree)`、`.refresh()`、`.explain_error(err, ext)`。
 - `enable(id)` 会对**已经打开**的匹配缓冲区立即 attach：启动时启用或开 nvim 后手动启用，
@@ -103,6 +180,25 @@ Zed 把语言支持分成两类，这个切面决定了本插件的能力边界�
 - `root_dir` 按 buffer 找根：从文件所在目录向上找 `.git` / `Cargo.toml` / `composer.json` /
   `Gemfile` / `package.json`，找不到就退到文件所在目录，最后才是 cwd；`enable` 时的 resolve
   用同一个找根函数（当前 buffer）。跨目录打开的文件不会被 LSP 判成 excluded。
+
+### 常见问题
+
+**`:ZedExt` 说「找不到 zdext CLI」** — 二进制没放在插件目录 `bin/` 下，或路径不对：
+`nvim --headless "+lua print(vim.inspect(require('zedext.config').find_bin()))" +qa` 看它找的是什么，
+用 `setup({ bin = ... })` 直接指定。
+
+**装扩展时报 `下载失败`** — 网络抖动（TLS 提前断开）现在会自动重试 3 次并打印每次原因；
+`sha256 不符` 是下载被截断或代理改写，删掉 data_dir 里该扩展目录重装一次。
+
+**装好了但补全/诊断不来** — 按顺序查：`:checkhealth zedext`（LSP 在不在 PATH）→ `:LspInfo`
+（客户端有没有 attach、`root_dir` 对不对）→ `:ZedExt refresh` 后重开文件。
+
+**扩展报 `requires_download`（退出码 5）** — 这个扩展要求宿主替它自动下载 LSP，本版不提供
+（`java` / `kotlin` / `lua` 这类）。自己把 LSP 装进 PATH 也没用：扩展取 LSP 的代码路径上就带着
+GitHub 下载调用，`resolve` 会直接失败。
+
+**主流语言（Rust/Go/Python/TS…）为什么没有** — 那些是 Zed 原生语言，不走扩展，请用
+nvim-lspconfig；详见下一节。
 
 ## 键位
 

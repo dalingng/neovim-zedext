@@ -1,0 +1,39 @@
+*zedext.txt*  Zed 扩展白名单 + Neovim LSP 映射
+
+阶段 1 说明：真实 wasmtime 宿主尚未实现，`zdext resolve` 恒返回
+`host_not_implemented`；support.toml 中条目均为 pending（未准入）。
+
+命令 ~
+:ZedExt          打开白名单列表，选择后安装/启用/停用。
+:checkhealth zedext
+                 检查 CLI、data_dir、已启用扩展与依赖的 LSP。
+
+配置 ~
+require("zedext").setup({
+  bin = nil,            -- 默认探测 <插件>/bin/zdext、target/release/zdext
+  data_dir = nil,       -- 默认 stdpath("data")/zedext
+  conflict = "warn",    -- warn | skip | force
+  lsp_autostart = true, -- 启用后是否 vim.lsp.enable
+})
+
+Lua API ~
+require("zedext").install(id)      安装/更新扩展
+require("zedext").enable(id)       解析并写入 vim.lsp.config("zedext-<id>")
+require("zedext").disable(id)      停用
+require("zedext").list_extensions() 返回白名单数组
+
+CLI ~
+zdext list [--json]
+zdext install <id> [--data-dir P]
+zdext resolve <id> --worktree <root> [--json]
+zdext verify <id> [--worktree P] [--data-dir P]
+
+退出码 ~
+0 成功
+2 用法错误 / 不在白名单
+3 ABI 不支持 / 宿主未实现 / wasm 失败
+4 下载、校验、解包失败
+5 需要宿主自动下载 LSP（第一版不支持）
+6 LSP 二进制不在 PATH
+
+vim:tw=78:ts=8:noet:ft=help:norl:

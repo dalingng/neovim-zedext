@@ -1,0 +1,38 @@
+# zdext 白名单：只收我们逐个测过、满足准入判据的语言类扩展。
+# 准入门槛见 design thread（LSP 能起、补全/诊断有响应、filetype 映射正确、退出无残留）。
+# status = "pending" 表示尚未跑完准入，不得对外称"已支持"；archive_sha256 留空时
+# `zdext install <id>` 只打印实测 sha256 并以 0 退出，回填后重跑才会解包。
+
+[[extension]]
+id = "emmylua"
+name = "EmmyLua"
+version = "0.20.2"
+abi = "0.7.0"
+archive_sha256 = "4367d7bd09bc7cd010afc6d46e9c21b28ac21031aba2a75303462da326987f34"
+status = "pending"
+capabilities = ["lsp"]
+language_servers = ["emmylua"]
+needs_lsp_binary = "emmylua_ls"
+known_limits = ["扩展支持在 PATH 缺失时自动下载 LSP，第一版不支持，需自备 emmylua_ls"]
+host_imports = ["worktree.which", "worktree.root-path", "worktree.shell-env", "get-settings", "current-platform"]
+
+[extension.filetypes]
+Lua = "lua"
+EmmyLua = "emmylua"
+EmmyLuadoc = "emmyluadoc"
+
+[[extension]]
+id = "zig"
+name = "Zig"
+version = "0.4.2"
+abi = "0.7.0"
+archive_sha256 = "96d69e7ab498ab1054765c6c258824b3d4e0f8459ba9bc6eea3ec0dbc0e4a7b7"
+status = "pending"
+capabilities = ["lsp"]
+language_servers = ["zig"]
+needs_lsp_binary = "zls"
+known_limits = ["扩展支持在 PATH 缺失时自动下载 LSP，第一版不支持，需自备 zls"]
+host_imports = ["worktree.which", "worktree.root-path", "worktree.shell-env", "get-settings", "current-platform"]
+
+[extension.filetypes]
+Zig = "zig"

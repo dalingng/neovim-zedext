@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# zdext 假 CLI：只用于 Lua 侧 headless 测试，协议与真实 CLI 一致。
+# 通过环境变量模拟失败：FAKE_INSTALL_EXIT、FAKE_RESOLVE_ERROR。
+set -u
+
+case "${1:-}" in
+  list)
+    if [ "${2:-}" = "--json" ]; then
+      cat <<'JSON'
+[
+  {
+    "id": "demo",
+    "name": "Demo",
+    "version": "0.1.0",
+    "abi": "0.8.0",
+    "archive_sha256": "",
+    "status": "pending",
+    "capabilities": ["lsp"],
+    "language_servers": ["demo-ls"],
+    "needs_lsp_binary": "demo_ls",
+    "known_limits": [],
+    "host_imports": [],
+    "filetypes": { "Demo": "demo" }
+  }
+]
+JSON
+    else
+      printf 'id             name             version    status\ndemo           Demo             0.1.0      pending\n'
+    fi
+    ;;
+  resolve)
+    if [ "${FAKE_RESOLVE_ERROR:-0}" = "1" ]; then
+      echo '{"error": "host_not_implemented"}'
+      echo "错误: host_not_implemented" >&2
+      exit 3
+    fi
+    cat <<'JSON'
+{
+  "id": "demo",
+  "command": ["demo_ls", "--stdio"],
+  "env": { "DEMO": "1" },
+  "init_options": { "a": 1 },
+  "settings": { "b": 2 }
+}
+JSON
+    ;;
+  install)
+    echo "sha256 deadbeef"
+    exit "${FAKE_INSTALL_EXIT:-0}"
+    ;;
+  --version)
+    echo "zdext 0.1.0-fake"
+    ;;
+  *)
+    echo "fake-zdext: unknown command: $*" >&2
+    exit 2
+    ;;
+esac

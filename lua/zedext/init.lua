@@ -80,6 +80,11 @@ end
 
 --- 已解析结果的缓存：key 是 `id + worktree`。`:ZedExt refresh` 清空。
 local resolved_cache = {}
+--- 自动启用的内存状态：id -> "enabled" | "failed"。每个扩展每会话最多 resolve 一次
+--- （失败的也记下来，避免每打开一个文件就 spawn 一次解析）。
+local auto_state = {}
+--- filetype -> 扩展 id 索引；nil 表示还没构建，false 表示构建失败（不再重试）。
+local auto_index = nil
 
 --- 清空 resolve 缓存（扩展 / LSP 装好后重新解析用）。
 function M.refresh()
@@ -88,6 +93,9 @@ function M.refresh()
     count = count + 1
   end
   resolved_cache = {}
+  -- 顺带重置自动启用状态：装好 LSP / 更新扩展后 refresh 能重试之前失败的扩展。
+  auto_index = nil
+  auto_state = {}
   notify(("已清空 %d 条已解析结果"):format(count), vim.log.levels.INFO)
   return count
 end
@@ -397,6 +405,88 @@ function M.disable(id)
   return true
 end
 
+--- 自动启用：setup() 装 FileType autocmd，按白名单扩展声明的 filetypes 懒启用。
+--- 只处理 status = supported 的扩展（pending / rejected 不自动碰）。
+local AUTO_GROUP = "zedext_auto_enable"
+
+--- 构建 filetype -> 扩展 id 索引；失败返回 nil, err。
+local function build_auto_index()
+  local extensions, err = M.list_extensions()
+  if not extensions then
+    return nil, err
+  end
+  local index = {}
+  for _, ext in ipairs(extensions) do
+    if ext.status == "supported" then
+      for _, ft in ipairs(filetypes_of(ext)) do
+        index[ft] = index[ft] or ext.id
+      end
+    end
+  end
+  return index
+end
+
+--- 看 buffer 的 filetype 决定启用谁；每个扩展每会话最多走一次 resolve。
+local function auto_enable_buffer(bufnr)
+  if not vim.api.nvim_buf_is_loaded(bufnr) then
+    return
+  end
+  local ft = vim.bo[bufnr].filetype
+  if ft == "" then
+    return
+  end
+  if auto_index == nil then
+    local index, err = build_auto_index()
+    if not index then
+      auto_index = false
+      notify(
+        ("自动启用不可用：%s"):format(err or "读取白名单失败"),
+        vim.log.levels.WARN
+      )
+      return
+    end
+    auto_index = index
+  end
+  if auto_index == false then
+    return
+  end
+  local id = auto_index[ft]
+  if not id or auto_state[id] ~= nil then
+    return
+  end
+  -- 手动 enable 过的（配置已存在）只记账，不再 resolve。
+  if vim.lsp.config["zedext-" .. id] ~= nil then
+    auto_state[id] = "enabled"
+    return
+  end
+  auto_state[id] = "pending"
+  local ok = false
+  pcall(vim.api.nvim_buf_call, bufnr, function()
+    ok = M.enable(id)
+  end)
+  auto_state[id] = ok and "enabled" or "failed"
+end
+
+--- 装/清 FileType autocmd；重复 setup 幂等（先删组再建）。
+local function setup_auto_enable(enabled)
+  pcall(vim.api.nvim_del_augroup_by_name, AUTO_GROUP)
+  if not enabled then
+    return
+  end
+  local group = vim.api.nvim_create_augroup(AUTO_GROUP, { clear = true })
+  vim.api.nvim_create_autocmd("FileType", {
+    group = group,
+    desc = "zedext: 按 filetype 懒启用扩展",
+    callback = function(args)
+      auto_enable_buffer(args.buf)
+    end,
+  })
+  -- setup 可能晚于文件打开（lazy.nvim 的 config 时机），补扫已加载 buffer。
+  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+    auto_enable_buffer(bufnr)
+  end
+end
+
 --- setup() 装过的键位（lhs → true）；改成 keymaps=false 时据此清掉，保证幂等。
 local installed_keymaps = {}
 
@@ -420,6 +510,7 @@ end
 function M.setup(opts)
   local options = config.setup(opts)
   apply_keymaps(options.keymaps)
+  setup_auto_enable(options.auto_enable)
   return M
 end
 

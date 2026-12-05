@@ -144,6 +144,7 @@ require("zedext").setup({
   data_dir = nil,       -- 扩展与缓存放哪；nil = stdpath("data")/zedext
   conflict = "warn",    -- 与已有 vim.lsp.config["zedext-<id>"] 撞车：warn | skip | force
   lsp_autostart = true, -- 写入配置后是否立刻 vim.lsp.enable
+  auto_enable = true,   -- 打开文件时按 filetype 自动启用匹配的 supported 扩展
   keymaps = nil,        -- 见「键位」；false 关全部
 })
 ```
@@ -184,6 +185,18 @@ LSP 不在 PATH 时 `enable` 会报 `lsp_missing`（退出码 6）并给出缺�
   `Gemfile` / `package.json`，找不到就退到文件所在目录，最后才是 cwd；`enable` 时的 resolve
   用同一个找根函数（当前 buffer）。跨目录打开的文件不会被 LSP 判成 excluded。
 
+### 自动启用（按文件类型）
+
+装好并用 `:ZedExt` 启用扩展后，不需要每次手动开：`setup()` 会装一个 `FileType` autocmd，
+**打开文件时**才按白名单里 `supported` 扩展声明的 `filetypes` 解析并启用对应语言，启动阶段
+不再全量 spawn 子进程。
+
+- 每个扩展每会话**最多解析一次**（成功或失败都记账，不会每开一个文件都 spawn）；
+  失败只提示一次，装好 LSP 后 `:ZedExt refresh`（或 `<leader>zr`）可重试。
+- 没有扩展认领的 filetype（`text` / `markdown` 等）**一个子进程都不起**；`pending` /
+  `rejected` 的扩展不会被自动启用。
+- 完全关闭：`setup({ auto_enable = false })`；手动在 `:ZedExt` 里启用/停用的路径不受影响。
+
 ### 常见问题
 
 **`:ZedExt` 说「找不到 zdext CLI」** — 二进制没放在插件目录 `bin/` 下，或路径不对：
@@ -201,7 +214,7 @@ LSP 不在 PATH 时 `enable` 会报 `lsp_missing`（退出码 6）并给出缺�
 GitHub 下载调用，`resolve` 会直接失败。
 
 **主流语言（Rust/Go/Python/TS…）为什么没有** — 那些是 Zed 原生语言，不走扩展，请用
-nvim-lspconfig；详见下一节。
+nvim-lspconfig；清单见上文「能覆盖哪些语言，覆盖不了哪些」。
 
 ## 键位
 

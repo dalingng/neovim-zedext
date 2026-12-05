@@ -283,6 +283,129 @@ check(
 zedext.disable("demo")
 check("disable 清除 enabled 状态", zedext.is_enabled("demo") == false)
 
+-- 自动启用：setup 装 FileType autocmd，按白名单 supported 扩展的 filetypes 懒加载。
+-- FAKE_LIST_JSON 提供 supported 扩展（默认夹具只有 pending/rejected）；
+-- FAKE_CALL_LOG 数 resolve 次数，断言每个扩展每会话最多解析一次、无关 filetype 不解析。
+local auto_dir = vim.fn.tempname()
+local auto_log = vim.fn.tempname()
+vim.fn.writefile({}, auto_log)
+vim.env.FAKE_CALL_LOG = auto_log
+vim.env.FAKE_LIST_JSON = vim.json.encode({
+  {
+    id = "php",
+    name = "PHP",
+    version = "0.5.4",
+    abi = "0.7.0",
+    archive_sha256 = "",
+    status = "supported",
+    capabilities = { "lsp" },
+    language_servers = { "intelephense" },
+    needs_lsp_binary = "intelephense",
+    known_limits = {},
+    host_imports = {},
+    filetypes = { PHP = "php" },
+  },
+  {
+    id = "toml",
+    name = "TOML",
+    version = "1.1.0",
+    abi = "0.7.0",
+    archive_sha256 = "",
+    status = "supported",
+    capabilities = { "lsp" },
+    language_servers = { "taplo" },
+    needs_lsp_binary = "taplo",
+    known_limits = {},
+    host_imports = {},
+    filetypes = { TOML = "toml" },
+  },
+  {
+    id = "lua",
+    name = "Lua",
+    version = "0.1.11",
+    abi = "0.7.0",
+    archive_sha256 = "",
+    status = "pending",
+    capabilities = { "lsp" },
+    language_servers = { "lua-language-server" },
+    needs_lsp_binary = "lua-language-server",
+    known_limits = {},
+    host_imports = {},
+    filetypes = { Lua = "lua" },
+  },
+})
+
+local function resolve_ids()
+  local ids = {}
+  for _, line in ipairs(vim.fn.readfile(auto_log)) do
+    local id = line:match("^resolve (%S+)")
+    if id then
+      ids[#ids + 1] = id
+    end
+  end
+  return ids
+end
+
+zedext.setup({ bin = fake, data_dir = auto_dir, lsp_autostart = false, conflict = "warn" })
+zedext.refresh() -- 重建索引（此前已按默认夹具构建过空索引）
+
+local auto_files = vim.fn.tempname()
+vim.fn.mkdir(auto_files, "p")
+
+local function open_with_ft(name, ft)
+  local path = vim.fs.joinpath(auto_files, name)
+  vim.fn.writefile({ "x" }, path)
+  vim.cmd("edit " .. vim.fn.fnameescape(path))
+  vim.bo.filetype = ft
+end
+
+open_with_ft("a.php", "php")
+check(
+  "打开 a.php 只解析一次 php",
+  vim.deep_equal(resolve_ids(), { "php" }),
+  vim.inspect(resolve_ids())
+)
+
+open_with_ft("b.toml", "toml")
+check(
+  "再打开 b.toml 多解析一次 toml",
+  vim.deep_equal(resolve_ids(), { "php", "toml" }),
+  vim.inspect(resolve_ids())
+)
+
+open_with_ft("c.txt", "text")
+check("没有扩展认领的 c.txt 不解析", #resolve_ids() == 2, vim.inspect(resolve_ids()))
+
+open_with_ft("d.php", "php")
+check("同扩展的第二个文件不重复解析", #resolve_ids() == 2, vim.inspect(resolve_ids()))
+
+open_with_ft("f.lua", "lua")
+check(
+  "pending 的 lua 不会被自动启用",
+  #resolve_ids() == 2 and vim.lsp.config["zedext-lua"] == nil,
+  vim.inspect(resolve_ids())
+)
+
+zedext.setup({
+  bin = fake,
+  data_dir = auto_dir,
+  lsp_autostart = false,
+  auto_enable = false,
+  conflict = "warn",
+})
+open_with_ft("e.php", "php")
+check(
+  "auto_enable=false 时打开 e.php 不解析、无客户端",
+  #resolve_ids() == 2 and #vim.lsp.get_clients({ name = "zedext-php" }) == 0
+)
+
+vim.cmd("bwipeout!")
+vim.env.FAKE_CALL_LOG = nil
+vim.env.FAKE_LIST_JSON = nil
+reset_lsp_config("zedext-php")
+reset_lsp_config("zedext-toml")
+zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false, conflict = "warn" })
+
 vim.lsp.enable = orig_lsp_enable
 vim.notify = orig_notify
 

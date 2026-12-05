@@ -3,13 +3,23 @@
 # 通过环境变量模拟失败：FAKE_INSTALL_EXIT、FAKE_RESOLVE_ERROR（requires_download /
 # unsupported_abi / lsp_missing / host_failed）；FAKE_SETTINGS_LOG 指向的文件会收到
 # resolve 收到的 `--settings` 原样内容（测试据此断言 Lua 把 settings 传下来了）；
-# FAKE_RESOLVE_COMMAND 覆盖解析出的 LSP 命令（测试用真进程验证 buffer attach）。
+# FAKE_RESOLVE_COMMAND 覆盖解析出的 LSP 命令（测试用真进程验证 buffer attach）；
+# FAKE_CALL_LOG 指向的文件会追加每次调用（`<command> <args...>`，每行一次），测试据此
+# 断言自动启用只 resolve 了该解析的扩展；FAKE_LIST_JSON 覆盖 `list --json` 的输出
+# （模拟更多 supported 扩展，不影响默认的两条夹具）。
 set -u
+
+if [ -n "${FAKE_CALL_LOG:-}" ]; then
+  printf '%s\n' "$*" >> "$FAKE_CALL_LOG"
+fi
 
 case "${1:-}" in
   list)
     if [ "${2:-}" = "--json" ]; then
-      cat <<'JSON'
+      if [ -n "${FAKE_LIST_JSON:-}" ]; then
+        printf '%s\n' "$FAKE_LIST_JSON"
+      else
+        cat <<'JSON'
 [
   {
     "id": "demo",
@@ -41,6 +51,7 @@ case "${1:-}" in
   }
 ]
 JSON
+      fi
     else
       printf 'id             name             version    status\ndemo           Demo             0.1.0      pending\nolddemo        Old Demo         0.0.1      rejected\n'
     fi

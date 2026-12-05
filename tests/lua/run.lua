@@ -1,7 +1,8 @@
 -- Lua 侧 headless 测试：不依赖 plenary，直接跑 `nvim --headless -l tests/lua/run.lua`。
 -- 覆盖：列表渲染、install 失败提示、resolved -> vim.lsp.config 映射（cmd/args/env/
 -- init_options/workspace_configuration）、settings 透传与深合并、默认键位、enable 对已开
--- buffer 生效、撞车 warn、enabled.json、三种解析失败提示、refresh 清缓存。
+-- buffer 生效、撞车 warn、enabled.json、三种解析失败提示、refresh 清缓存、选择器后端与
+-- 内置浮窗（过滤 / 导航 / 选中 / 取消 / 缺插件回退）。
 local root = vim.fn.getcwd()
 vim.opt.runtimepath:append(root)
 
@@ -67,12 +68,13 @@ check(
   exts ~= nil and #exts == 2 and exts[1].id == "demo" and exts[2].status == "rejected"
 )
 
--- :ZedExt 列表可见（stub vim.ui.select）
+-- :ZedExt 列表可见（stub vim.ui.select；默认走内置浮窗，这里显式指定 ui_select 后端）
 local captured
 local orig_select = vim.ui.select
 vim.ui.select = function(items, opts)
   captured = { items = items, prompt = opts.prompt }
 end
+zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false, picker = "ui_select" })
 vim.cmd("ZedExt")
 check(
   ":ZedExt 列表可见且带 pending / rejected 标记",
@@ -83,6 +85,7 @@ check(
   captured and captured.items[2] and captured.items[2].text
 )
 vim.ui.select = orig_select
+zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false })
 
 -- enable：resolved -> vim.lsp.config 映射
 local orig_lsp_enable = vim.lsp.enable
@@ -408,6 +411,214 @@ zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false, conflict 
 
 vim.lsp.enable = orig_lsp_enable
 vim.notify = orig_notify
+
+-- 选择器：后端解析、内置浮窗（过滤 / 导航 / 选中 / 取消）、缺插件回退
+local picker = require("zedext.picker")
+local auto_backend = picker.resolve(nil)
+check(
+  "自动模式选到内置浮窗（本机没装 telescope/fzf-lua/snacks）",
+  auto_backend == "builtin",
+  auto_backend
+)
+check("可强制 ui_select 后端", picker.resolve("ui_select") == "ui_select")
+
+local saved_notify = vim.notify
+local warns = {}
+vim.notify = function(message, level)
+  warns[#warns + 1] = { msg = message, level = level }
+end
+local bogus = picker.resolve("telescope_typo")
+check(
+  "未知 picker 配置 warn 一次并回落到自动选择",
+  bogus == "builtin" and #warns == 1 and warns[1].level == vim.log.levels.WARN,
+  vim.inspect(warns)
+)
+
+local demo_items = {
+  { id = "toml", label = "toml (TOML) 1.1.0 · supported（已验证）" },
+  { id = "php", label = "php (PHP) 0.5.4 · supported（已验证）" },
+  { id = "ruby", label = "ruby (Ruby) 0.16.22 · supported（已验证）" },
+}
+local function format_item(item)
+  return item.label
+end
+
+local chosen = "unset"
+local handle = picker.builtin(demo_items, {
+  prompt = "Zed 扩展（白名单）",
+  format_item = format_item,
+}, function(choice)
+  chosen = choice
+end)
+local win_config = vim.api.nvim_win_get_config(handle.win)
+check(
+  "内置浮窗是编辑器相对的浮窗",
+  win_config.relative == "editor" and vim.api.nvim_win_is_valid(handle.win),
+  vim.inspect(win_config)
+)
+check("一开始列出全部条目", handle.count() == 3, vim.inspect(handle.labels()))
+handle.set_query("php")
+check(
+  "输入过滤后只剩命中的一条",
+  handle.count() == 1 and handle.current().id == "php",
+  vim.inspect(handle.labels())
+)
+handle.set_query("")
+check("清空输入恢复全部", handle.count() == 3)
+handle.move(1)
+check("↓ 下移一位", handle.current().id == "php")
+handle.move(-1)
+handle.move(-1)
+check("↑ 到顶后回绕到最后一条", handle.current().id == "ruby", handle.current().id)
+handle.set_query("ruby")
+handle.confirm()
+check(
+  "<CR> 选中当前条目",
+  type(chosen) == "table" and chosen.id == "ruby",
+  vim.inspect(chosen)
+)
+check("确认后浮窗关闭", vim.api.nvim_win_is_valid(handle.win) == false)
+
+local cancelled = "unset"
+local handle2 = picker.builtin(
+  demo_items,
+  { prompt = "取消", format_item = format_item },
+  function(choice)
+    cancelled = choice
+  end
+)
+handle2.set_query("zzz")
+check(
+  "无匹配时条目数为 0 且没有当前项",
+  handle2.count() == 0 and handle2.current() == nil
+)
+handle2.cancel()
+check(
+  "取消回调 nil 并关窗",
+  cancelled == nil and vim.api.nvim_win_is_valid(handle2.win) == false
+)
+
+-- 按键路径：headless 进不了插入模式，但普通模式下的映射同样能驱动浮窗
+local esc_cancelled = "unset"
+local handle4 = picker.builtin(
+  demo_items,
+  { prompt = "按键", format_item = format_item },
+  function(choice)
+    esc_cancelled = choice
+  end
+)
+vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "x", false)
+check(
+  "<Esc> 关闭浮窗且回调收到 nil",
+  esc_cancelled == nil and vim.api.nvim_win_is_valid(handle4.win) == false
+)
+
+-- 模拟「在输入行打字」：直接改缓冲区首行再触发读回
+local typed
+local handle5 = picker.builtin(
+  demo_items,
+  { prompt = "打字", format_item = format_item },
+  function(choice)
+    typed = choice
+  end
+)
+vim.api.nvim_buf_set_lines(handle5.buf, 0, 1, false, { "php" })
+handle5.read_query()
+check(
+  "从输入行读回查询后同样过滤",
+  handle5.count() == 1 and handle5.current().id == "php",
+  vim.inspect(handle5.labels())
+)
+handle5.cancel()
+check("打字用例取消后回调收到 nil", typed == nil)
+
+-- 条目多于窗口高度：只渲染可见行，滚到最后一条也不掉出窗口
+local many = {}
+for i = 1, 20 do
+  many[i] = { id = ("e%02d"):format(i), label = ("扩展 %02d"):format(i) }
+end
+local handle3 = picker.builtin(
+  many,
+  { prompt = "多条", format_item = format_item },
+  function() end
+)
+local rendered = vim.api.nvim_buf_get_lines(handle3.buf, 1, -1, false)
+check(
+  "条目多于窗口高度时只渲染可见行",
+  #rendered == 11 and handle3.count() == 20,
+  ("渲染 %d 行 / 共 %d 条"):format(#rendered, handle3.count())
+)
+handle3.move(-1) -- 从第 1 条回绕到最后一条
+local tail = vim.api.nvim_buf_get_lines(handle3.buf, 1, -1, false)
+--- 0.12 会把浮窗 title 归一成 { {文本, hl}, ... }，两种形状都要能读
+local function title_text(title)
+  if type(title) == "string" then
+    return title
+  end
+  local parts = {}
+  for _, part in ipairs(type(title) == "table" and title or {}) do
+    parts[#parts + 1] = type(part) == "table" and part[1] or part
+  end
+  return table.concat(parts)
+end
+local title = title_text(vim.api.nvim_win_get_config(handle3.win).title)
+check(
+  "滚到最后一条仍在可见范围内且标题标出进度",
+  tail[#tail]:find("扩展 20") ~= nil
+    and handle3.current().id == "e20"
+    and title:find("20/20") ~= nil,
+  ("末行=%s 标题=%s"):format(tail[#tail], title)
+)
+handle3.cancel()
+
+-- 强制一个没装的后端：报错要吞掉并回退内置浮窗
+zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false, picker = "telescope" })
+warns = {}
+local fell_back = "unset"
+local used, fallback_handle = picker.select(demo_items, {
+  prompt = "回退测试",
+  format_item = format_item,
+}, function(choice)
+  fell_back = choice
+end)
+check(
+  "强制未安装的 telescope 回退内置浮窗并 warn",
+  used == "builtin"
+    and #warns == 1
+    and warns[1].level == vim.log.levels.WARN
+    and vim.api.nvim_win_is_valid(fallback_handle.win),
+  vim.inspect(warns)
+)
+fallback_handle.cancel()
+check("回退得到的内置浮窗可正常取消", fell_back == nil)
+
+-- 显式 ui_select 后端要真的调 vim.ui.select
+zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false, picker = "ui_select" })
+local ui_picked = "unset"
+vim.ui.select = function(items, _opts, on_choice)
+  on_choice(items[2])
+end
+local ui_backend = picker.select(
+  demo_items,
+  { prompt = "ui", format_item = format_item },
+  function(item)
+    ui_picked = item
+  end
+)
+check(
+  "picker = ui_select 时走 vim.ui.select",
+  ui_backend == "ui_select" and type(ui_picked) == "table" and ui_picked.id == "php",
+  vim.inspect(ui_picked)
+)
+vim.ui.select = orig_select
+vim.notify = saved_notify
+
+-- 不带 picker 的 setup 要回到自动选择（不粘住上一次的强制值）
+zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false })
+check(
+  "重新 setup 后 picker 回到自动（nil）",
+  require("zedext.config").options.picker == nil
+)
 
 -- 残留检查：测试脚本内所有 CLI 都是同步 wait，不应有存活 job。
 local procs = vim.system({ "pgrep", "-f", "fake-zdext" }, { text = true }):wait()

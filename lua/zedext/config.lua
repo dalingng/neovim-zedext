@@ -12,6 +12,9 @@ M.defaults = {
   lsp_autostart = true,
   --- 打开文件时按 filetype 自动启用匹配的白名单扩展（每个扩展最多解析一次）。
   auto_enable = true,
+  --- 选择器后端：nil 自动（telescope → fzf-lua → snacks → 内置浮窗），
+  --- 也可写死 "telescope" | "fzf-lua" | "snacks" | "builtin" | "ui_select"。
+  picker = nil,
   --- 默认键位：setup() 时建立。false 关闭全部；单条设 false 关闭该条；
   --- 也可以只覆盖 rhs / desc。rhs 就是 vim.keymap.set 的第二个参数。
   keymaps = {

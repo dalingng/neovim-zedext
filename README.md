@@ -436,8 +436,9 @@ ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
 ```
 
 实测耗时（同机 release）：`resolve` **1.17–1.25 s**（峰值 RSS 63.6 MB，比 toml 的 26 MB 高——
-扩展每次都要跑一遍 `worktree.shell-env`）；Neovim 内 `enable` **1.2 s**；attach **1.8 s**；首条诊断
-**1 ms**；补全往返 **3.0 s**（首次要等 ruby-lsp 建索引，后续毫秒级）。
+扩展每次都要跑一遍 `worktree.shell-env`，整份 env（本机 83 条）透传进 `resolve` 的 `env` 字段）；
+Neovim 内 `enable` **1.2 s**；attach **1.8 s**；首条诊断 **1 ms**；补全往返 **3.0 s**（首次要等
+ruby-lsp 建索引，后续毫秒级）。
 
 两个真实边界：
 
@@ -448,6 +449,58 @@ ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
   `client:stop` 管不到它派生的 bundle 子进程——`tests/lua/e2e-admission-ruby.lua` 按 PID 清理后
   再断言「无残留」。测试的 worktree 根固定到 Neovim 缓存目录（`stdpath("cache")/zedext-e2e-ruby`），
   既复用 bundle 缓存又不往仓库里写东西。
+
+### 未准入：csharp 1.3.0（补全可用，诊断拿不到）
+
+`wasm_api_version` 0.7.0。扩展声明 3 个 language server（csharp-ls / omnisharp / roslyn），全绑语言
+`CSharp`，白名单只选 `csharp-ls`：取 LSP 的顺序是 `lsp.csharp-ls.binary.path` → `worktree.which("csharp-ls")`
+→ 从 NuGet 下载，本机装了 `csharp-ls` 就不会碰下载那条路。
+
+| 项 | 结果 |
+|---|---|
+| `zdext resolve csharp --json` | `{"command":"/home/dng/.local/bin/csharp-ls","args":[],"abi":"0.7.0"}` |
+| 补全（真实候选） | **可用**：`string s` 上打 `s.ToU` 得到 `ToUpper`（样本 `Clone, CompareTo, Contains`） |
+| 诊断（真实送达 Neovim） | **不可用**：详见下面第一条边界 |
+| 退出 | `stop_client` 后无残留 `csharp-ls` 进程 |
+
+复现（先 `dotnet tool install -g csharp-ls`，本机 0.28.0 + .NET SDK 10）：
+
+```sh
+target/release/zdext install csharp --data-dir "$XDG_DATA_HOME/zedext"
+target/release/zdext resolve csharp --worktree . --data-dir "$XDG_DATA_HOME/zedext"
+ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
+  nvim --headless -u NONE -l tests/lua/e2e-admission-csharp.lua
+```
+
+实测耗时（同机 release；工程目录全新时明显更慢，因为 csharp-ls 要隐式还原并载入工程）：
+
+| 阶段 | 实测区间 |
+|---|---|
+| `zdext resolve` | 0.43–0.46 s，峰值 RSS ~25 MB |
+| Neovim 内 `enable` | 0.44–1.1 s |
+| attach | 1.2–3.0 s |
+| 补全往返 | 0.37–1.2 s |
+
+三条真实边界：
+
+- **诊断走 pull，Neovim 侧收不到 → 这就是它只能 pending 的原因**：csharp-ls 在 `initialize` 里声明
+  `diagnosticProvider`（`workspaceDiagnostics = true`），客户端一旦宣告 `textDocument.diagnostic`
+  （Neovim 0.11 默认就宣告），它就**不再发 `publishDiagnostics`**，诊断只从 `textDocument/diagnostic`
+  的响应回来。而 Neovim 对这条动态注册的处理不稳：验收环境里 attach 后
+  `client.server_capabilities.diagnosticProvider = nil`、`supports_method("textDocument/diagnostic") = false`，
+  `vim.lsp.buf_request*` 直接被拦（日志：`method "textDocument/diagnostic" is not supported by any
+  server activated for this buffer`），30 s 内零诊断。裸 stdio 探针（不宣告该能力）**5.7 s** 就能收到
+  `publishDiagnostics`，走客户端零诊断——**差异在客户端能力宣告，不在等待时间**。
+  本机另有一半概率能收到（`supports_method=true` 时 pull 会落到 `vim.diagnostic`），但同一提交在验收环境
+  复现不出来，**不可复现的证据不作为准入依据**，所以 `status = "pending"`，`tests/lua/e2e-admission-csharp.lua`
+  只把「诊断 N 条 / pull 通道可用性 / server diagnosticProvider」打印出来、不断言。
+- **必须有工程文件**：csharp-ls 按 workspace 根找 `.csproj` / `.fsproj` / `.sln`，找不到直接崩
+  （`Unhandled exception: no or .csproj/.fsproj or sln files found on <dir>`，进程 signal 6）。
+  单个 `.cs` 文件用不了，项目里得有一个最小 csproj。测试用 `dotnet new console` 等价的最小
+  `<Project Sdk="Microsoft.NET.Sdk">`（不需要联网 restore，csharp-ls 自己会隐式 restore/build）。
+- **它会往工程目录写 `obj/` 与 `bin/`**：加载工程时跑隐式还原与构建，产物落在工程根下（不写用户
+  目录）。`tests/lua/e2e-admission-csharp.lua` 的工程固定建在 `stdpath("cache")/zedext-e2e-csharp`，
+  不往仓库里写东西。
 
 ### 未准入：lua 0.1.11（扩展取 LSP 的写法绕不过 GitHub）
 
@@ -486,7 +539,7 @@ latest_github_release(LuaLS/lua-language-server) called      ← 紧随其后，
   组件模型的世界是静态类型化的，没有宽容降级。
 - **只支持「PATH 里已有 LSP」，且扩展取 LSP 的路径不能硬依赖 GitHub**：第一版不实现
   `github.*` 与 `download-file`。长尾扩展实测分两派——一派先 `worktree.which("…")`、命中就用
-  （ruby / toml / php；csharp 探针实测也能走通，白名单尚未收），另一派在取 LSP 的路径上自己
+  （toml / php / ruby / csharp——csharp 能 resolve 到 LSP，但诊断走 pull、Neovim 侧收不到，见准入记录），另一派在取 LSP 的路径上自己
   去 GitHub 下二进制，这就一律
   `requires_download`（lua / kotlin / java；`api.github.com` 本身可达，是我们主动不做下载）。
   **急切求值也算硬依赖**：`lua 0.1.11` 把后备路径写成
@@ -538,7 +591,7 @@ ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
 ```
 
 准入闭环（真 CLI + 真 wasm + **真 LSP**；toml 要 PATH 里有 `taplo`，php 要 `intelephense`，
-ruby 要 `ruby-lsp`）：
+ruby 要 `ruby-lsp`，csharp 要 `csharp-ls` 与 `dotnet`）：
 
 ```sh
 ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
@@ -547,4 +600,6 @@ ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-admission-php.lua
 ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-admission-ruby.lua
+ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
+  nvim --headless -u NONE -l tests/lua/e2e-admission-csharp.lua
 ```

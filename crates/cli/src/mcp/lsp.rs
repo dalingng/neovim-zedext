@@ -42,6 +42,9 @@ pub struct Server {
     diagnostics: Arc<Mutex<HashMap<String, Vec<Value>>>>,
     opened: HashSet<String>,
     next_id: i64,
+    /// 本会话还没发过查询类请求（definition / references / hover）。索引没建完时服务端
+    /// 静默回空，所以第一次查询要允许重试，之后不再等。
+    cold_query_pending: bool,
     /// initialize 回来的能力表（记录用，暂不参与决策）。
     pub capabilities: Value,
 }
@@ -97,10 +100,16 @@ impl Server {
             diagnostics,
             opened: HashSet::new(),
             next_id: 0,
+            cold_query_pending: true,
             capabilities: Value::Null,
         };
         server.initialize(command.init_options.clone())?;
         Ok(server)
+    }
+
+    /// 取走「冷启动首查」标记：只有本会话第一个查询类请求拿到 true。
+    pub fn take_cold_query(&mut self) -> bool {
+        std::mem::take(&mut self.cold_query_pending)
     }
 
     fn initialize(&mut self, init_options: Option<Value>) -> Result<(), String> {

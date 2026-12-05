@@ -74,7 +74,8 @@ zdext install csharp --data-dir ~/.local/share/zedext
 
 `zdext mcp` 默认读 `~/.local/share/zedext`，而插件默认读 `stdpath("data")/zedext`
 （Linux 上是 `~/.local/share/nvim/zedext`）：两边不是同一个目录，想共用一份就显式传
-`--data-dir`（见下面「CLI」一节）。
+`--data-dir`（见下面「CLI」一节）。扩展没装时工具调用会把这两条路直接写在报错里——
+装到当前数据目录的命令，以及已经装在 Neovim 侧时该传的 `--data-dir`（都是算好的绝对路径）。
 
 ### 3. 配 MCP 客户端
 
@@ -620,8 +621,13 @@ Lua 侧把 `command + args` 拼成 `vim.lsp.config.cmd`，`env` 列表转成 map
 写会连不上真实客户端。这里写入只按 JSON-lines，读取两种都接受（手工用 LSP 帧调试时不至于卡住）。
 
 **已知限制**：`--settings` 只转发给扩展的 `get-settings` 与 `--lsp` 的 `initializationOptions`，
-不做 Neovim 侧那份深合并；项目根按固定标记表找，多根 workspace 只取文件所在的那个；诊断只在
-push 缓存为空时才 pull，push 型服务端偶发延迟送达时会先拿到空结果。
+不做 Neovim 侧那份深合并；项目根按固定标记表找，多根 workspace 只取文件所在的那个。
+
+**冷启动**：语言服务器索引没建完时不报错，而是静默回空（实测 intelephense 首查 0.7 s 就回
+`found:false`，同一文件第二次才对）。所以 `definition` / `references` / `hover` 在**会话第一次
+查询**且结果为空时会补发，间隔 1.5 s、最多 2 次（合计 ≤ 3 s，命中非空立刻返回）；同会话之后
+再空就是真的没有。诊断另有 30 s 预算：先读 `publishDiagnostics` 缓存，空才主动 pull（push 型
+服务端偶发延迟送达时还是会先拿到空结果，等下一轮再问即可）。
 
 ## 白名单
 

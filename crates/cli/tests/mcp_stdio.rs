@@ -16,8 +16,13 @@ struct Mcp {
 
 impl Mcp {
     fn start() -> Self {
+        Self::start_with(&[])
+    }
+
+    fn start_with(args: &[&str]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_zdext"))
             .arg("mcp")
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -72,6 +77,34 @@ fn handshake_lists_tools_and_exits_cleanly_on_eof() {
     assert_eq!(names, ["definition", "references", "hover", "diagnostics"]);
 
     assert_eq!(mcp.close(), 0, "stdin EOF 应当干净退出");
+}
+
+#[test]
+fn missing_extension_error_names_both_ways_out() {
+    // 空 data-dir 保证扩展一定是「没装」，不受本机环境影响。
+    let dir = std::env::temp_dir().join(format!("zedext-mcp-empty-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("建临时目录");
+    let file = dir.join("Main.cs");
+    std::fs::write(&file, "class Main {}\n").expect("写临时文件");
+
+    let mut mcp = Mcp::start_with(&["--data-dir", dir.to_str().expect("路径")]);
+    let reply = mcp.call(
+        1,
+        "tools/call",
+        json!({
+            "name": "definition",
+            "arguments": { "file": file.to_str().expect("路径"), "line": 1, "column": 7 },
+        }),
+    );
+    assert_eq!(reply["result"]["isError"], true);
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .expect("text");
+    // 两条出路都要能被直接复制：装到这里的命令、指到 Neovim 侧的 --data-dir。
+    assert!(text.contains("zdext install csharp --data-dir"), "{text}");
+    assert!(text.contains("zdext mcp --data-dir"), "{text}");
+    assert_eq!(mcp.close(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -36,6 +36,11 @@ pub struct Options {
 const DIAGNOSTICS_TIMEOUT: Duration = Duration::from_secs(30);
 const DIAGNOSTICS_INTERVAL: Duration = Duration::from_millis(500);
 
+/// 三个查询工具的冷启动重试：语言服务器索引没建完时会**静默回空**（不是报错），
+/// 只在会话第一次查询、且结果为空时重试，最多 2 次、间隔 1.5 s（合计 ≤ 3 s）。
+const COLD_RETRY_ATTEMPTS: usize = 2;
+const COLD_RETRY_INTERVAL: Duration = Duration::from_millis(1500);
+
 /// 一条工具的完整执行结果，由 `tools/call` 包成 MCP 的 content。
 type ToolResult = Result<Value, String>;
 
@@ -214,54 +219,103 @@ fn tools_call(params: &Value, sessions: &mut Sessions) -> Value {
 // 工具实现
 // -----------------------------------------------------------------------------
 
+/// 冷启动首包为空时的有界重试：`cold` 为真且第一次结果为空才补发请求，
+/// 命中非空立刻返回。`interval` 由调用方给（单测传 0，避免真睡）。
+fn first_query_retry<T>(
+    cold: bool,
+    interval: Duration,
+    mut query: impl FnMut() -> Result<T, String>,
+    is_empty: impl Fn(&T) -> bool,
+) -> Result<T, String> {
+    let mut value = query()?;
+    if !cold || !is_empty(&value) {
+        return Ok(value);
+    }
+    for _ in 0..COLD_RETRY_ATTEMPTS {
+        std::thread::sleep(interval);
+        value = query()?;
+        if !is_empty(&value) {
+            break;
+        }
+    }
+    Ok(value)
+}
+
 fn tool_definition(args: &Value, sessions: &mut Sessions) -> ToolResult {
     let (file, line, column) = position_args(args)?;
     let (server, uri) = sessions.server_for(&file)?;
-    let params = json!({
-        "textDocument": { "uri": uri },
-        "position": to_position(&file, line, column)?,
-    });
-    let result = server.request("textDocument/definition", params, Duration::from_secs(30))?;
-    let items = to_locations(&result);
+    let position = to_position(&file, line, column)?;
+    let cold = server.take_cold_query();
+    let client = server.name.clone();
+    let items = first_query_retry(
+        cold,
+        COLD_RETRY_INTERVAL,
+        || {
+            let params = json!({ "textDocument": { "uri": uri }, "position": position });
+            server
+                .request("textDocument/definition", params, Duration::from_secs(30))
+                .map(|result| to_locations(&result))
+        },
+        |items: &Vec<Value>| items.is_empty(),
+    )?;
     Ok(json!({
         "found": !items.is_empty(),
         "count": items.len(),
         "items": items,
-        "client": server.name,
+        "client": client,
     }))
 }
 
 fn tool_references(args: &Value, sessions: &mut Sessions) -> ToolResult {
     let (file, line, column) = position_args(args)?;
     let (server, uri) = sessions.server_for(&file)?;
-    let params = json!({
-        "textDocument": { "uri": uri },
-        "position": to_position(&file, line, column)?,
-        "context": { "includeDeclaration": true },
-    });
-    let result = server.request("textDocument/references", params, Duration::from_secs(30))?;
-    let items = to_locations(&result);
+    let position = to_position(&file, line, column)?;
+    let cold = server.take_cold_query();
+    let client = server.name.clone();
+    let items = first_query_retry(
+        cold,
+        COLD_RETRY_INTERVAL,
+        || {
+            let params = json!({
+                "textDocument": { "uri": uri },
+                "position": position,
+                "context": { "includeDeclaration": true },
+            });
+            server
+                .request("textDocument/references", params, Duration::from_secs(30))
+                .map(|result| to_locations(&result))
+        },
+        |items: &Vec<Value>| items.is_empty(),
+    )?;
     Ok(json!({
         "found": !items.is_empty(),
         "count": items.len(),
         "items": items,
-        "client": server.name,
+        "client": client,
     }))
 }
 
 fn tool_hover(args: &Value, sessions: &mut Sessions) -> ToolResult {
     let (file, line, column) = position_args(args)?;
     let (server, uri) = sessions.server_for(&file)?;
-    let params = json!({
-        "textDocument": { "uri": uri },
-        "position": to_position(&file, line, column)?,
-    });
-    let result = server.request("textDocument/hover", params, Duration::from_secs(30))?;
-    let text = hover_text(&result);
+    let position = to_position(&file, line, column)?;
+    let cold = server.take_cold_query();
+    let client = server.name.clone();
+    let text = first_query_retry(
+        cold,
+        COLD_RETRY_INTERVAL,
+        || {
+            let params = json!({ "textDocument": { "uri": uri }, "position": position });
+            server
+                .request("textDocument/hover", params, Duration::from_secs(30))
+                .map(|result| hover_text(&result))
+        },
+        |text: &String| text.is_empty(),
+    )?;
     Ok(json!({
         "found": !text.is_empty(),
         "text": text,
-        "client": server.name,
+        "client": client,
     }))
 }
 
@@ -645,11 +699,11 @@ impl Sessions {
             .unwrap_or_else(crate::commands::default_data_dir);
         let wasm_path = installed_wasm_path(&data_dir, &extension.id, &extension.version);
         if !wasm_path.is_file() {
-            return Err(format!(
-                "扩展 {} 未安装（缺少 {}）：先跑 `zdext install {}`",
-                extension.id,
-                wasm_path.display(),
-                extension.id
+            return Err(missing_extension_message(
+                &extension.id,
+                &extension.version,
+                &wasm_path,
+                &data_dir,
             ));
         }
         let config = self.resolve_extension(extension, &wasm_path, root, language_server)?;
@@ -690,6 +744,56 @@ impl Sessions {
             server.shutdown();
         }
     }
+}
+
+/// 扩展没装时的提示：给出两条能直接复制的出路，而不是只让人「再装一份」。
+fn missing_extension_message(id: &str, version: &str, wasm_path: &Path, data_dir: &Path) -> String {
+    let found = nvim_data_dirs()
+        .into_iter()
+        .find(|dir| installed_wasm_path(dir, id, version).is_file());
+    let already = found.is_some();
+    let neovim_dir = found
+        .or_else(|| nvim_data_dirs().into_iter().next())
+        .unwrap_or_else(|| PathBuf::from("nvim-data/zedext"));
+    format!(
+        "扩展 {id} 未安装（缺少 {}）。两条出路：\n\
+         - 装到这个数据目录：`zdext install {id} --data-dir {}`\n\
+         - 扩展已装在 Neovim 侧{marker}：加 `--data-dir {}`，即 `zdext mcp --data-dir {}`",
+        wasm_path.display(),
+        data_dir.display(),
+        neovim_dir.display(),
+        neovim_dir.display(),
+        marker = if already {
+            "（该目录里就有）"
+        } else {
+            ""
+        },
+    )
+}
+
+/// Neovim 侧插件的数据目录（插件默认 `stdpath("data")/zedext`）候选，按可靠性排序。
+/// `stdpath("data")` 只由环境与平台决定，不用真跑一次 nvim。
+fn nvim_data_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut add = |dir: PathBuf| {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    };
+    if let Some(base) = std::env::var_os("XDG_DATA_HOME") {
+        add(PathBuf::from(base).join("nvim").join("zedext"));
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        if cfg!(target_os = "macos") {
+            add(home.join("Library/Application Support/nvim").join("zedext"));
+        }
+        add(home.join(".local/share/nvim").join("zedext"));
+    }
+    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+        add(PathBuf::from(base).join("nvim-data").join("zedext"));
+    }
+    dirs
 }
 
 fn parse_settings(raw: Option<&str>) -> Result<Value, String> {
@@ -856,6 +960,89 @@ mod tests {
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, ["definition", "references", "hover", "diagnostics"]);
+    }
+
+    #[test]
+    fn retries_cold_empty_query_until_it_has_results() {
+        let mut calls = 0;
+        let items = first_query_retry(
+            true,
+            Duration::ZERO,
+            || {
+                calls += 1;
+                Ok::<Vec<Value>, String>(if calls == 1 {
+                    vec![]
+                } else {
+                    vec![json!({ "line": 3 })]
+                })
+            },
+            |items: &Vec<Value>| items.is_empty(),
+        )
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(items.len(), 1);
+
+        // 一次就非空：不补发。
+        let mut calls = 0;
+        first_query_retry(
+            true,
+            Duration::ZERO,
+            || {
+                calls += 1;
+                Ok::<Vec<Value>, String>(vec![json!({})])
+            },
+            |items: &Vec<Value>| items.is_empty(),
+        )
+        .unwrap();
+        assert_eq!(calls, 1);
+
+        // 会话已热：空结果就是答案，不再等。
+        let mut calls = 0;
+        first_query_retry(
+            false,
+            Duration::ZERO,
+            || {
+                calls += 1;
+                Ok::<Vec<Value>, String>(Vec::new())
+            },
+            |items: &Vec<Value>| items.is_empty(),
+        )
+        .unwrap();
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn caps_cold_retries_when_results_stay_empty() {
+        let mut calls = 0;
+        let items = first_query_retry(
+            true,
+            Duration::ZERO,
+            || {
+                calls += 1;
+                Ok::<Vec<Value>, String>(Vec::new())
+            },
+            |items: &Vec<Value>| items.is_empty(),
+        )
+        .unwrap();
+        assert_eq!(calls, 1 + COLD_RETRY_ATTEMPTS);
+        assert!(items.is_empty());
+    }
+
+    #[test]
+    fn missing_extension_message_names_both_ways_out() {
+        let message = missing_extension_message(
+            "csharp",
+            "1.3.0",
+            Path::new("/data/extensions/csharp/1.3.0/extension.wasm"),
+            Path::new("/data"),
+        );
+        assert!(
+            message.contains("zdext install csharp --data-dir /data"),
+            "{message}"
+        );
+        assert!(message.contains("zdext mcp --data-dir"), "{message}");
+        // 指向 Neovim 侧时要给算出来的绝对路径，不能只写 `~`。
+        assert!(!message.contains("~/"), "{message}");
     }
 
     #[test]

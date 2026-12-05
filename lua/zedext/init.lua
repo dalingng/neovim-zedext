@@ -513,6 +513,7 @@ function M.setup(opts)
   apply_keymaps(options.keymaps)
   setup_auto_enable(options.auto_enable)
   require("zedext.keymaps").setup(options)
+  require("zedext.native").setup(options.native)
   return M
 end
 

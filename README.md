@@ -67,8 +67,10 @@ Zed 把语言支持分成两类，这个切面决定了本插件的能力边界�
 
 所以：
 
-- **主流语言请直接用 nvim-lspconfig**。Rust/Go/Python/TS 在 marketplace 里根本没有对应的
-  语言服务器扩展（`api.zed.dev/extensions/rust` 直接返回空数组），装上本插件也变不出来。
+- **主流语言不走扩展**。Rust/Go/Python/TS 在 marketplace 里根本没有对应的语言服务器扩展
+  （`api.zed.dev/extensions/rust` 直接返回空数组），装上本插件也变不出来。不想再装
+  nvim-lspconfig 的话，用插件内置的「原生语言预设」（`setup({ native = true })`，见
+  「原生语言预设」一节）；否则直接上 nvim-lspconfig。
 - 本插件吃的是**长尾语言扩展**——那些社区用 `zed_extension_api` 写、把 LSP 包装成 Zed 扩展的
   语言。`toml` 能成，正因为 TOML 不在原生列表里。
 
@@ -163,6 +165,7 @@ require("zedext").setup({
   conflict = "warn",    -- 与已有 vim.lsp.config["zedext-<id>"] 撞车：warn | skip | force
   lsp_autostart = true, -- 写入配置后是否立刻 vim.lsp.enable
   auto_enable = true,   -- 打开文件时按 filetype 自动启用匹配的 supported 扩展
+  native = false,       -- 原生语言（Go/Rust/TS…）的 LSP 预设：false | true | 表，见下节
   diagnostics = { pull = {} }, -- 客户端侧主动 pull 诊断的扩展 id 列表（默认空，见下节）
   keymaps = nil,        -- 见「键位」；false 关全部
 })
@@ -195,6 +198,8 @@ LSP 不在 PATH 时 `enable` 会报 `lsp_missing`（退出码 6）并给出缺�
 
 - `:ZedExt` — 白名单列表，选扩展后「安装 / 更新」或「启用 / 停用」。
 - `:ZedExt refresh` — 清空已解析结果缓存（装好 LSP 或更新扩展后重解析用）。
+- `:ZedExt info` — 当前 buffer 的语言状态（谁在管这个文件），一行看完：
+  `ft=go · 扩展: - · LSP: gopls · 原生预设: gopls 已启用`。排查「打开文件没反应」先跑它。
 - `:checkhealth zedext` — CLI 是否可执行、data_dir、已启用列表、依赖的 LSP 是否在 PATH；
   排查问题时先跑这个。
 - Lua API：`require("zedext").install(id)`、`.enable(id, { settings = ... })`、`.disable(id)`、
@@ -216,6 +221,38 @@ LSP 不在 PATH 时 `enable` 会报 `lsp_missing`（退出码 6）并给出缺�
 - 没有扩展认领的 filetype（`text` / `markdown` 等）**一个子进程都不起**；`pending` /
   `rejected` 的扩展不会被自动启用。
 - 完全关闭：`setup({ auto_enable = false })`；手动在 `:ZedExt` 里启用/停用的路径不受影响。
+
+### 原生语言预设（Go / Rust / TS 这些没有扩展的）
+
+上面那条路径只翻译 **Zed 扩展**。Go / Rust / TypeScript 这类是 Zed 内置语言，marketplace
+里没有扩展，白名单里永远不会有它们——所以插件另给一条**不属于 Zed 扩展**的路径：内置一份
+filetype → 常见 LSP 的表，装了就接上，没装自动跳过。
+
+默认 **关**（不替你起 LSP）；要开：
+
+```lua
+require("zedext").setup({
+  native = true,                        -- 全部预设（本机装了的那些）
+  -- native = { go = true, rust = false },          -- 按语言 / 客户端名挑
+  -- native = { gopls = { cmd = { "/opt/gopls" } } }, -- 顺便覆盖命令等字段
+})
+```
+
+| 预设（客户端名） | 命令 | filetype | 找根标记 |
+|---|---|---|---|
+| `gopls` | `gopls` | go / gomod / gowork / gotmpl | `go.work`、`go.mod`、`.git` |
+| `rust_analyzer` | `rust-analyzer` | rust | `Cargo.toml`、`.git` |
+| `ts_ls` | `typescript-language-server --stdio` | js / jsx / ts / tsx | `tsconfig.json`、`jsconfig.json`、`package.json`、`.git` |
+| `vue_ls` | `vue-language-server --stdio` | vue | `package.json`、`.git` |
+| `yaml_ls` | `yaml-language-server --stdio` | yaml | `.git` |
+| `jsonls` | `vscode-json-language-server --stdio` | json / jsonc | `.git` |
+| `cssls` | `vscode-css-language-server --stdio` | css / scss / less | `.git` |
+
+- 只对 `vim.fn.executable(cmd[1]) == 1` 的预设 `vim.lsp.config` + `vim.lsp.enable`；**没装就跳过**，
+  `:ZedExt info` 会写「gopls 没装（缺 gopls）」。
+- 你已经在 `vim.lsp.config` 里配过同名客户端（比如自己调的 `gopls`）就**不覆盖**，两边不打架。
+- `root_dir` 用函数找根：项目标记 → 文件所在目录 → cwd，单文件（没有 `go.mod`）也能起。
+- 两套路径互不干扰：`.toml` 仍由 `zedext-toml` 接管，`.go` 由原生预设接管。
 
 ### pull 诊断（默认关闭）
 

@@ -24,6 +24,8 @@ pending（见 README「未准入：lua 0.1.11」）。
 命令 ~
 :ZedExt          打开白名单列表（可输入过滤），选择后安装/启用/停用。
 :ZedExt refresh  清空已解析结果缓存（装好 LSP 或更新扩展后重解析）。
+:ZedExt info     当前 buffer 的语言状态：filetype、命中的白名单扩展、已 attach
+                 的客户端、原生预设状态（一行）。
 :checkhealth zedext
                  检查 CLI、data_dir、已启用扩展与依赖的 LSP。
 
@@ -68,6 +70,24 @@ filetypes 自动解析并启用，启动阶段不再全量 spawn。每个扩展�
 关闭：setup({ auto_enable = false })。
 装好 LSP 后 :ZedExt refresh（或 setup 重新调用）可重置失败记录后重试。
 
+原生语言 ~
+自动启用那条路只翻译 Zed 扩展。Go / Rust / TypeScript 这些是 Zed 内置语言，
+marketplace 里没有扩展，白名单里永远不会有它们；插件另给一份内置预设
+（filetype → 常见 LSP），装了就接、没装自动跳过，默认关。
+  gopls            gopls                        go / gomod / gowork / gotmpl
+  rust_analyzer    rust-analyzer                rust
+  ts_ls            typescript-language-server   js / jsx / ts / tsx（--stdio）
+  vue_ls           vue-language-server          vue（--stdio）
+  yaml_ls          yaml-language-server         yaml（--stdio）
+  jsonls           vscode-json-language-server  json / jsonc（--stdio）
+  cssls            vscode-css-language-server   css / scss / less（--stdio）
+开启：
+  setup({ native = true })                        本机装了的全开
+  setup({ native = { go = true, rust = false } }) 按语言 / 客户端名挑
+  setup({ native = { gopls = { cmd = { "/opt/gopls" } } } }) 覆盖命令等字段
+只对 executable 的预设 vim.lsp.config + vim.lsp.enable；同名客户端用户已配过就
+不覆盖。root_dir 按项目标记找根，找不到退到文件所在目录（单文件也能起）。
+
 配置 ~
 require("zedext").setup({
   bin = nil,            -- 默认探测 <插件>/bin/zdext、target/release/zdext
@@ -77,6 +97,7 @@ require("zedext").setup({
   auto_enable = true,   -- 打开文件时按 filetype 自动启用匹配扩展
   picker = nil,         -- nil 自动；或 telescope | fzf-lua | snacks | builtin
                         -- | ui_select
+  native = false,       -- 原生语言 LSP 预设：false | true | 表（见「原生语言」）
   diagnostics = { pull = {} }, -- 客户端侧主动 pull 诊断的扩展 id（默认空）
 })
 

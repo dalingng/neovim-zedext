@@ -230,6 +230,13 @@ check(
   vim.inspect(gd_map)
 )
 
+local info_line = require("zedext.info").line(open_buf)
+check(
+  ":ZedExt info 报出命中的白名单扩展与已 attach 的客户端",
+  info_line:find("zedext%-demo") ~= nil and info_line:find("LSP: zedext%-demo") ~= nil,
+  info_line
+)
+
 for _, client in ipairs(vim.lsp.get_clients({ name = "zedext-demo" })) do
   client:stop()
 end
@@ -700,6 +707,158 @@ check(
   "重新 setup 后 picker 回到自动（nil）",
   require("zedext.config").options.picker == nil
 )
+
+-- 原生语言预设（native.lua）与 :ZedExt info（info.lua）
+local native = require("zedext.native")
+local info = require("zedext.info")
+local orig_enable_native = vim.lsp.enable
+local enable_calls = {}
+vim.lsp.enable = function(name, flag)
+  enable_calls[#enable_calls + 1] = { name = name, flag = flag }
+end
+local native_notify = {}
+vim.notify = function(message, level)
+  native_notify[#native_notify + 1] = { msg = message, level = level }
+end
+local function base_opts(extra)
+  local opts = {
+    bin = fake,
+    data_dir = data_dir,
+    lsp_autostart = false,
+    auto_enable = false,
+  }
+  return vim.tbl_extend("force", opts, extra or {})
+end
+
+-- ① 默认 false：一个预设都不注册
+reset_lsp_config("gopls")
+enable_calls = {}
+zedext.setup(base_opts())
+check("native 默认 false 时不注册 gopls", vim.lsp.config.gopls == nil)
+check("native 默认 false 时不调 vim.lsp.enable", #enable_calls == 0, vim.inspect(enable_calls))
+
+-- ② 按语言名挑 + 覆盖 cmd（用 sh 当替身，没装 gopls 的机器也能断言）
+reset_lsp_config("gopls")
+enable_calls = {}
+zedext.setup(base_opts({ native = { go = { cmd = { "sh" } } } }))
+local gopls_cfg = vim.lsp.config.gopls
+check(
+  "native = { go = ... } 按语言名注册 gopls，cmd 用覆盖值",
+  gopls_cfg ~= nil and vim.deep_equal(gopls_cfg.cmd, { "sh" }),
+  gopls_cfg and vim.inspect(gopls_cfg.cmd)
+)
+check(
+  "预设的 filetypes 一起写进配置",
+  gopls_cfg ~= nil and vim.deep_equal(gopls_cfg.filetypes, { "go", "gomod", "gowork", "gotmpl" }),
+  gopls_cfg and vim.inspect(gopls_cfg.filetypes)
+)
+check(
+  "注册后调用了 vim.lsp.enable(gopls)",
+  #enable_calls == 1 and enable_calls[1].name == "gopls",
+  vim.inspect(enable_calls)
+)
+check("没挑的预设不注册", vim.lsp.config.rust_analyzer == nil)
+check("没挑的预设状态标成 disabled", native.state.rust_analyzer == "disabled")
+
+-- ③ 用户已有同名配置：不覆盖、不 enable
+reset_lsp_config("gopls")
+rawset(vim.lsp.config, "gopls", { cmd = { "user_gopls" } })
+enable_calls = {}
+zedext.setup(base_opts({ native = { gopls = { cmd = { "sh" } } } }))
+check(
+  "用户已有 gopls 配置时不覆盖也不 enable",
+  vim.lsp.config.gopls.cmd[1] == "user_gopls"
+    and #enable_calls == 0
+    and native.state.gopls == "user-config",
+  vim.inspect({ cmd = vim.lsp.config.gopls and vim.lsp.config.gopls.cmd, calls = enable_calls })
+)
+reset_lsp_config("gopls")
+
+-- ② 补：native = true 时本机装了的那几个都注册（没装就跳过，CI 上不能假红）
+local installed_native = 0
+enable_calls = {}
+zedext.setup(base_opts({ native = true }))
+for name, preset in pairs(native.PRESETS) do
+  if vim.fn.executable(preset.cmd[1]) == 1 then
+    installed_native = installed_native + 1
+    if vim.lsp.config[name] == nil then
+      check(("native = true 时注册了本机已装的 %s"):format(name), false, name)
+    end
+  end
+end
+check(
+  "native = true 注册的预设数 = 本机已装数",
+  #enable_calls == installed_native,
+  ("已装 %d，enable 调用 %d"):format(installed_native, #enable_calls)
+)
+for name in pairs(native.PRESETS) do
+  reset_lsp_config(name)
+end
+
+-- ④ :ZedExt info
+reset_lsp_config("gopls")
+zedext.setup(base_opts({ native = { gopls = { cmd = { "sh" } } } }))
+local info_dir = vim.fn.tempname()
+vim.fn.mkdir(info_dir, "p")
+local go_file = vim.fs.joinpath(info_dir, "main.go")
+vim.fn.writefile({ "package main" }, go_file)
+vim.cmd("edit " .. vim.fn.fnameescape(go_file))
+vim.bo.filetype = "go"
+native_notify = {}
+vim.cmd("ZedExt info")
+check(
+  ":ZedExt info 打印当前 filetype",
+  #native_notify == 1 and native_notify[1].msg:find("ft=go") ~= nil,
+  vim.inspect(native_notify)
+)
+check(
+  ":ZedExt info 报出原生预设状态",
+  #native_notify == 1 and native_notify[1].msg:find("gopls 已启用") ~= nil,
+  native_notify[1] and native_notify[1].msg
+)
+
+-- 扩展列：配置在、buffer 没 attach 也要看得出来
+zedext.set_enabled("demo", true)
+rawset(vim.lsp.config, "zedext-demo", { filetypes = { "demo" } })
+vim.cmd("enew")
+vim.bo.filetype = "demo"
+local configured_line = info.line(0)
+check(
+  "info 显示已启用但未 attach 的白名单扩展",
+  configured_line:find("zedext%-demo（已启用，未 attach）") ~= nil,
+  configured_line
+)
+reset_lsp_config("zedext-demo")
+zedext.set_enabled("demo", false)
+
+-- filetype 还是空的时候不能只打一行空白
+vim.cmd("enew")
+vim.bo.filetype = ""
+check(
+  "info 在 filetype 为空时给出提示",
+  info.line(0):find("ft=（空）") ~= nil,
+  info.line(0)
+)
+
+-- 未知的原生预设 key：warn 一次，不炸
+native_notify = {}
+zedext.setup(base_opts({ native = { nonsuch = true } }))
+check(
+  "未知的原生预设 key warn 一次",
+  #native_notify == 1
+    and native_notify[1].level == vim.log.levels.WARN
+    and native_notify[1].msg:find("nonsuch") ~= nil,
+  vim.inspect(native_notify)
+)
+
+for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+  if vim.api.nvim_buf_is_loaded(bufnr) and vim.bo[bufnr].buftype == "" then
+    vim.api.nvim_buf_delete(bufnr, { force = true })
+  end
+end
+vim.lsp.enable = orig_enable_native
+vim.notify = saved_notify
+zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false })
 
 -- 残留检查：测试脚本内所有 CLI 都是同步 wait，不应有存活 job。
 local procs = vim.system({ "pgrep", "-f", "fake-zdext" }, { text = true }):wait()

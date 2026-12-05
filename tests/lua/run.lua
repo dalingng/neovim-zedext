@@ -1240,6 +1240,135 @@ check(
 picker_mod.select = saved_picker_select
 vim.ui.select = saved_ui_select
 pcall(vim.api.nvim_buf_delete, ca_off_buf, { force = true })
+-- ⑩ 浮窗关闭键（float_close.lua）：`K`/`gl` 这类 focusable 浮窗补 <Esc>/q/<C-c>。
+-- Neovim 建这类浮窗时 enter=false（人始终在原 buffer），所以键要建在**原 buffer** 上；
+-- 浮窗自己的 buffer 也建一份，走进浮窗时同样能关。
+local float_close = require("zedext.float_close")
+
+--- 建一个浮窗；enter=false 时与 Neovim 的 `K`/`gl` 一样不抢焦点。
+local function open_float(focusable, enter)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "hover" })
+  local win = vim.api.nvim_open_win(buf, enter and true or false, {
+    relative = "editor",
+    row = 1,
+    col = 1,
+    width = 20,
+    height = 3,
+    focusable = focusable,
+    style = "minimal",
+  })
+  return buf, win
+end
+
+zedext.setup(base_opts())
+local home_win = vim.api.nvim_get_current_win()
+local home_buf = vim.api.nvim_get_current_buf()
+local home_cursor = vim.api.nvim_win_get_cursor(home_win)
+
+-- ① 浮窗出现 → 原 buffer 上补了三条 buffer-local 关闭键，desc 是插件的
+local fbuf, fwin = open_float(true, false)
+vim.wait(500, function()
+  return buffer_map(home_buf, "q") ~= nil
+end, 20)
+for _, lhs in ipairs({ "<Esc>", "q", "<C-c>" }) do
+  local found = buffer_map(home_buf, lhs)
+  check(
+    "浮窗出现后原 buffer 补了 buffer-local " .. lhs,
+    found ~= nil and (found.desc or "") == "zedext: 关闭浮窗",
+    vim.inspect(found)
+  )
+end
+check(
+  "浮窗自己的 buffer 也补了 <Esc>",
+  (buffer_map(fbuf, "<Esc>") or {}).desc == "zedext: 关闭浮窗",
+  vim.inspect(buffer_map(fbuf, "<Esc>"))
+)
+
+-- ② 在人所在的原窗口按 <Esc> → 浮窗关掉，焦点与光标都不动
+vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "x", false)
+check(
+  "按 <Esc> 关掉浮窗且焦点留在原窗口",
+  not vim.api.nvim_win_is_valid(fwin) and vim.api.nvim_get_current_win() == home_win,
+  vim.inspect({ valid = vim.api.nvim_win_is_valid(fwin), cur = vim.api.nvim_get_current_win() })
+)
+check(
+  "关窗后光标位置不变",
+  vim.deep_equal(vim.api.nvim_win_get_cursor(home_win), home_cursor),
+  vim.inspect(vim.api.nvim_win_get_cursor(home_win))
+)
+
+-- ③ 浮窗关掉后原 buffer 上的映射撤掉，不留残留
+vim.wait(200, function()
+  return buffer_map(home_buf, "q") == nil
+end, 20)
+check(
+  "关窗后撤掉原 buffer 上的关闭键",
+  buffer_map(home_buf, "<Esc>") == nil and buffer_map(home_buf, "q") == nil,
+  vim.inspect(vim.api.nvim_buf_get_keymap(home_buf, "n"))
+)
+
+-- ④ 按 q 同样能关
+local _, qwin = open_float(true, false)
+vim.wait(500, function()
+  return buffer_map(home_buf, "q") ~= nil
+end, 20)
+vim.api.nvim_feedkeys("q", "x", false)
+check("按 q 也能关浮窗", not vim.api.nvim_win_is_valid(qwin), vim.inspect(qwin))
+vim.wait(200, function()
+  return buffer_map(home_buf, "q") == nil
+end, 20)
+
+-- ⑤ 原 buffer 上用户自己设过 <Esc> → 不覆盖，其余两条照建
+vim.keymap.set("n", "<Esc>", function() end, { buffer = home_buf, desc = "我自己的 Esc" })
+local _, uwin = open_float(true, false)
+vim.wait(500, function()
+  return buffer_map(home_buf, "q") ~= nil
+end, 20)
+check(
+  "用户自设的 <Esc> 保留不动",
+  (buffer_map(home_buf, "<Esc>") or {}).desc == "我自己的 Esc",
+  vim.inspect(buffer_map(home_buf, "<Esc>"))
+)
+pcall(vim.api.nvim_win_close, uwin, true)
+vim.wait(200, function()
+  return buffer_map(home_buf, "q") == nil
+end, 20)
+pcall(vim.keymap.del, "n", "<Esc>", { buffer = home_buf })
+
+-- ⑥ 非 focusable 浮窗不补键
+local nbuf, nwin = open_float(false, false)
+vim.wait(300, function()
+  return false
+end, 20)
+check(
+  "非 focusable 浮窗不补关闭键",
+  buffer_map(nbuf, "<Esc>") == nil and buffer_map(home_buf, "q") == nil,
+  vim.inspect({ float = buffer_map(nbuf, "<Esc>"), home = buffer_map(home_buf, "q") })
+)
+pcall(vim.api.nvim_win_close, nwin, true)
+
+-- ⑦ 普通窗口不受影响
+float_close.track(home_win, home_buf)
+check(
+  "普通窗口不补关闭键",
+  buffer_map(home_buf, "<Esc>") == nil and buffer_map(home_buf, "q") == nil,
+  vim.inspect(vim.api.nvim_buf_get_keymap(home_buf, "n"))
+)
+
+-- ⑧ keymaps.lsp = false 时整组不补
+zedext.setup(base_opts({ keymaps = { lsp = false } }))
+local _, dis_win = open_float(true, false)
+vim.wait(300, function()
+  return false
+end, 20)
+check(
+  "keymaps.lsp = false 时不补关闭键",
+  buffer_map(home_buf, "<Esc>") == nil and buffer_map(home_buf, "q") == nil,
+  vim.inspect(vim.api.nvim_buf_get_keymap(home_buf, "n"))
+)
+pcall(vim.api.nvim_win_close, dis_win, true)
+zedext.setup(base_opts())
 
 vim.notify = saved_notify
 zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false })

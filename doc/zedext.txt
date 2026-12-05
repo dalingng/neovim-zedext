@@ -45,7 +45,10 @@ LSP 通用键位（buffer-local，LSP attach 到 buffer 时建）：
 七条都对任何 attach 了 LSP 客户端的 buffer 建（zedext-* 客户端与原生语言预设一视
 同仁）。已存在同名映射就跳过（K 通常被 Neovim 自己挂上，所以显示的不是本插件的
 desc），但 grr/gra 例外：Neovim 内置的那两个默认映射会被插件覆盖，用户自己 set
-过的则保留。关闭这一组：
+过的则保留。K（文档）与 gl（诊断）的浮窗是可聚焦浮窗，Neovim 建它时不放焦点进去、
+也不给关闭键：浮窗出现时插件在当时所在的 buffer 上补 buffer-local 的 <Esc> / q /
+<C-c>，没有浮窗时原样放行；浮窗 buffer 也补一份。已有同名映射不覆盖，终端浮窗
+不接管，与本组同一开关。关闭这一组：
   setup({ keymaps = { lsp = false } })
 只动 grr / gra：
   setup({ keymaps = { lsp = { references = false } } })   不绑 grr

@@ -351,6 +351,12 @@ nvim-lspconfig；清单见上文「能覆盖哪些语言，覆盖不了哪些」
 resolve / disabled 提示都不变），插件只换了选择界面。`gra` 也是内置默认映射，覆盖与保留规则
 同 `grr`；想改绑用 `keymaps.lsp.code_action`。
 
+`K`（文档）和 `gl`（诊断）打开的浮窗是可聚焦浮窗，但 Neovim 建它们时**不把焦点放进去**
+（人还在原 buffer 里），也没给 `<Esc>`：插件在浮窗出现时就在你当时所在的 buffer 上补
+buffer-local 的 `<Esc>` / `q` / `<C-c>`——有浮窗就关掉，没有就原样放行；浮窗自己的 buffer 也补
+一份，走进去时同样能关。关窗后光标位置不动，浮窗关掉这些键随即撤掉。已有同名映射不覆盖，
+终端浮窗不接管，这一组跟 LSP 键位同一个开关（`keymaps.lsp = false` 一起关）。
+
 `K` 在 Neovim 0.12 里 attach 时会被 Neovim 自己挂上 `vim.lsp.buf.hover()`，效果相同，插件按
 「不覆盖已有映射」跳过，所以 `:verbose map K` 显示的 desc 可能不是本插件的。
 

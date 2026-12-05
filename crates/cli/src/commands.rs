@@ -148,7 +148,7 @@ fn cmd_install(id: &str, data_dir: Option<&Path>) -> i32 {
         .map(Path::to_path_buf)
         .unwrap_or_else(default_data_dir);
     eprintln!("下载 {}", download::download_url(id));
-    let bytes = match download::fetch_archive(id, Duration::from_secs(120)) {
+    let bytes = match download::fetch_archive(id, Duration::from_secs(180)) {
         Ok(bytes) => bytes,
         Err(err) => {
             eprintln!("错误: 下载失败: {err:#}");

@@ -10,6 +10,7 @@ M.defaults = {
   conflict = "warn",
   --- 启用后是否 vim.lsp.enable 自动起 LSP。
   lsp_autostart = true,
+  diagnostics = { pull = {} }, --- 客户端侧主动 pull 诊断的扩展 id（默认空，见 diagnostics.lua）
   --- 默认键位：setup() 时建立。false 关闭全部；单条设 false 关闭该条；
   --- 也可以只覆盖 rhs / desc。rhs 就是 vim.keymap.set 的第二个参数。
   keymaps = {

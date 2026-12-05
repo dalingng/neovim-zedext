@@ -1,5 +1,7 @@
 -- Lua 侧 headless 测试：不依赖 plenary，直接跑 `nvim --headless -l tests/lua/run.lua`。
--- 覆盖：列表渲染、install 失败提示、resolved -> vim.lsp.config 映射、撞车 warn、enabled.json。
+-- 覆盖：列表渲染、install 失败提示、resolved -> vim.lsp.config 映射（cmd/args/env/
+-- init_options/workspace_configuration）、撞车 warn、enabled.json、三种解析失败提示、
+-- refresh 清缓存。
 local root = vim.fn.getcwd()
 vim.opt.runtimepath:append(root)
 
@@ -30,7 +32,10 @@ zedext.setup({
 })
 
 local exts = zedext.list_extensions()
-check("list 返回一条 demo", exts ~= nil and #exts == 1 and exts[1].id == "demo")
+check(
+  "list 返回两条（demo + rejected 负例）",
+  exts ~= nil and #exts == 2 and exts[1].id == "demo" and exts[2].status == "rejected"
+)
 
 -- :ZedExt 列表可见（stub vim.ui.select）
 local captured
@@ -40,12 +45,12 @@ vim.ui.select = function(items, opts)
 end
 vim.cmd("ZedExt")
 check(
-  ":ZedExt 列表可见且带 pending 标记",
+  ":ZedExt 列表可见且带 pending / rejected 标记",
   captured ~= nil
-    and #captured.items == 1
-    and captured.items[1].text:find("demo") ~= nil
-    and captured.items[1].text:find("未准入") ~= nil,
-  captured and captured.items[1] and captured.items[1].text
+    and #captured.items == 2
+    and captured.items[1].text:find("未准入") ~= nil
+    and captured.items[2].text:find("ABI 不兼容") ~= nil,
+  captured and captured.items[2] and captured.items[2].text
 )
 vim.ui.select = orig_select
 
@@ -56,14 +61,17 @@ local ok = zedext.enable("demo")
 local cfg = vim.lsp.config["zedext-demo"]
 check("enable 成功", ok == true)
 check(
-  "cmd 映射",
-  cfg ~= nil and vim.deep_equal(cfg.cmd, { "demo_ls", "--stdio" }),
+  "cmd = command + args",
+  cfg ~= nil and vim.deep_equal(cfg.cmd, { "/usr/local/bin/demo_ls", "--stdio" }),
   cfg and vim.inspect(cfg.cmd)
 )
 check("filetypes 映射", cfg ~= nil and vim.deep_equal(cfg.filetypes, { "demo" }))
 check("init_options 映射", cfg ~= nil and cfg.init_options ~= nil and cfg.init_options.a == 1)
-check("settings 映射", cfg ~= nil and cfg.settings ~= nil and cfg.settings.b == 2)
-check("env 映射", cfg ~= nil and cfg.env ~= nil and cfg.env.DEMO == "1")
+check(
+  "settings 来自 workspace_configuration",
+  cfg ~= nil and cfg.settings ~= nil and cfg.settings.b == 2
+)
+check("env 列表转 map", cfg ~= nil and cfg.env ~= nil and cfg.env.DEMO == "1")
 check("enabled.json 已记录", zedext.is_enabled("demo") == true)
 
 -- 撞车 warn：用户已有配置不覆盖
@@ -106,17 +114,39 @@ check(
 vim.env.FAKE_INSTALL_EXIT = nil
 notified = {}
 
--- resolve 失败：错误 JSON + 退出码 3 -> enable 失败提示
-vim.env.FAKE_RESOLVE_ERROR = "1"
-ok = zedext.enable("demo")
-check("resolve 失败时 enable 返回 false", ok == false)
+-- refresh 清空 resolve 缓存（enable 已解析过一次）
+local cleared = zedext.refresh()
+check("refresh 返回被清掉的条数", cleared == 1, tostring(cleared))
+
+-- 三种失败各给人话提示
+local function enable_error(kind)
+  vim.env.FAKE_RESOLVE_ERROR = kind
+  notified = {}
+  local result = zedext.enable("demo")
+  vim.env.FAKE_RESOLVE_ERROR = nil
+  return result, notified[#notified] and notified[#notified].msg or ""
+end
+
+local result, msg = enable_error("unsupported_abi")
 check(
-  "resolve 失败有 error 级 notify（host_not_implemented）",
-  #notified > 0 and notified[#notified].msg:find("host_not_implemented") ~= nil,
-  notified[#notified] and notified[#notified].msg
+  "unsupported_abi 时 enable 失败并提示 ABI 未适配",
+  result == false and msg:find("ABI 未适配") ~= nil,
+  msg
 )
-vim.env.FAKE_RESOLVE_ERROR = nil
-notified = {}
+result, msg = enable_error("requires_download")
+check(
+  "requires_download 时提示需手动装 LSP",
+  result == false and msg:find("自动下载 LSP") ~= nil and msg:find("demo_ls") ~= nil,
+  msg
+)
+result, msg = enable_error("lsp_missing")
+check(
+  "lsp_missing 时提示找不到可执行文件",
+  result == false and msg:find("找不到 LSP") ~= nil and msg:find("demo_ls") ~= nil,
+  msg
+)
+result, msg = enable_error("host_failed")
+check("host_failed 时给出兜底提示", result == false and msg:find("解析失败") ~= nil, msg)
 
 -- disable
 zedext.disable("demo")

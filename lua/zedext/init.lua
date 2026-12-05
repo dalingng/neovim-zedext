@@ -62,13 +62,52 @@ function M.find_extension(id)
   return nil
 end
 
---- 调 host 解析 LSP 命令。成功返回 table，失败返回 nil, err, code。
+--- vim.json.decode 把 JSON 的 `{}` 解成 vim.empty_dict()（userdata），
+--- vim.lsp.config 只接受 table，所以递归归一化。
+local function normalize_json(value)
+  if type(value) == "userdata" then
+    return {}
+  end
+  if type(value) == "table" then
+    local out = {}
+    for key, item in pairs(value) do
+      out[key] = normalize_json(item)
+    end
+    return out
+  end
+  return value
+end
+
+--- 已解析结果的缓存：key 是 `id + worktree`。`:ZedExt refresh` 清空。
+local resolved_cache = {}
+
+--- 清空 resolve 缓存（扩展 / LSP 装好后重新解析用）。
+function M.refresh()
+  local count = 0
+  for _ in pairs(resolved_cache) do
+    count = count + 1
+  end
+  resolved_cache = {}
+  notify(("已清空 %d 条已解析结果"):format(count), vim.log.levels.INFO)
+  return count
+end
+
+--- 调 host 解析 LSP 命令。成功返回 table；失败返回 nil, err, code。
+--- err 是 CLI 的 JSON 错误 table（requires_download / unsupported_abi / lsp_missing /
+--- host_failed），无法解析时退回 stderr 文本。
 function M.resolve(id, worktree)
+  local root = worktree or vim.fn.getcwd()
+  local cache_key = id .. "\0" .. root
+  if resolved_cache[cache_key] then
+    return resolved_cache[cache_key]
+  end
   local r = M.run_cli({
     "resolve",
     id,
     "--worktree",
-    worktree or vim.fn.getcwd(),
+    root,
+    "--data-dir",
+    config.ensure().data_dir,
     "--json",
   })
   local ok, data = pcall(vim.json.decode, r.stdout)
@@ -76,12 +115,40 @@ function M.resolve(id, worktree)
     return nil, tail(r.stderr), r.code
   end
   if data.error then
-    return nil, data.error, r.code
+    return nil, data, r.code
   end
   if r.code ~= 0 then
     return nil, tail(r.stderr), r.code
   end
+  resolved_cache[cache_key] = data
   return data
+end
+
+--- 把 host 错误翻成人话，给列表和 notify 共用。
+function M.explain_error(err, ext)
+  local id = ext and ext.id or "扩展"
+  local binary = (ext and ext.needs_lsp_binary) or "对应的 LSP"
+  if type(err) == "table" then
+    if err.error == "unsupported_abi" then
+      return ("%s 的 ABI 未适配（扩展声明 %s），第一版只支持 %s"):format(
+        id,
+        tostring(err.got),
+        table.concat(err.supported or {}, ", ")
+      )
+    elseif err.error == "requires_download" then
+      return ("%s 需要自动下载 LSP，第一版不支持；请先手动安装 %s 并确保在 PATH 中"):format(
+        id,
+        binary
+      )
+    elseif err.error == "lsp_missing" then
+      return ("找不到 LSP 可执行文件 %s；%s"):format(
+        tostring(err.binary),
+        tostring(err.hint or "请先安装")
+      )
+    end
+    return ("%s 解析失败：%s"):format(id, tostring(err.error or vim.inspect(err)))
+  end
+  return ("%s 解析失败：%s"):format(id, tostring(err))
 end
 
 function M.install(id)
@@ -181,7 +248,7 @@ function M.enable(id)
   end
   local resolved, err = M.resolve(id)
   if not resolved then
-    notify(("解析 %s 失败：%s"):format(id, tostring(err)), vim.log.levels.ERROR)
+    notify(M.explain_error(err, ext), vim.log.levels.ERROR)
     return false
   end
 
@@ -207,18 +274,27 @@ function M.enable(id)
     )
   end
 
+  -- CLI 输出的是 command + args 分离、env 为 [[k, v]] 列表；Neovim 要 cmd 数组 + env map。
+  local cmd = { resolved.command }
+  for _, arg in ipairs(resolved.args or {}) do
+    cmd[#cmd + 1] = arg
+  end
   local lsp_config = {
-    cmd = resolved.command,
+    cmd = cmd,
     filetypes = filetypes,
   }
-  if resolved.env and next(resolved.env) ~= nil then
-    lsp_config.env = resolved.env
+  if resolved.env and #resolved.env > 0 then
+    local env = {}
+    for _, pair in ipairs(resolved.env) do
+      env[pair[1]] = pair[2]
+    end
+    lsp_config.env = env
   end
   if resolved.init_options ~= nil then
-    lsp_config.init_options = resolved.init_options
+    lsp_config.init_options = normalize_json(resolved.init_options)
   end
-  if resolved.settings ~= nil then
-    lsp_config.settings = resolved.settings
+  if resolved.workspace_configuration ~= nil then
+    lsp_config.settings = normalize_json(resolved.workspace_configuration)
   end
 
   vim.lsp.config(name, lsp_config)

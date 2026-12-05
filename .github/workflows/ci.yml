@@ -43,3 +43,5 @@ jobs:
       - run: luacheck lua plugin tests/lua
       - run: stylua --check lua plugin tests/lua
       - run: nvim --headless -u NONE -l tests/lua/run.lua
+      # 没有 ZDEXT_BIN / 已装扩展时脚本自行 SKIP 并以 0 退出，CI 只验证 skip 路径。
+      - run: nvim --headless -u NONE -l tests/lua/e2e-real.lua

@@ -22,3 +22,13 @@ ureq = "2.12"
 zedext-cli = { path = "crates/cli" }
 zedext-host = { path = "crates/host" }
 zedext-registry = { path = "crates/registry" }
+
+# wasmtime 组件宿主（阶段 2）。只启用组件模型 p2 所需特性，避免拉入 async/threads。
+wasmtime = { version = "51.0", default-features = false, features = [
+    "cranelift",
+    "component-model",
+    "runtime",
+    "std",
+    "wat",
+] }
+wasmtime-wasi = { version = "51.0", default-features = false, features = ["p2"] }

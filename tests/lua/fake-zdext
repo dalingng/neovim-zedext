@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# zdext 假 CLI：只用于 Lua 侧 headless 测试，协议与真实 CLI 一致。
-# 通过环境变量模拟失败：FAKE_INSTALL_EXIT、FAKE_RESOLVE_ERROR。
+# zdext 假 CLI：只用于 Lua 侧 headless 测试，协议与真实 CLI 一致（阶段 2 的 schema）。
+# 通过环境变量模拟失败：FAKE_INSTALL_EXIT、FAKE_RESOLVE_ERROR（requires_download /
+# unsupported_abi / lsp_missing / host_failed）。
 set -u
 
 case "${1:-}" in
@@ -12,7 +13,7 @@ case "${1:-}" in
     "id": "demo",
     "name": "Demo",
     "version": "0.1.0",
-    "abi": "0.8.0",
+    "abi": "0.7.0",
     "archive_sha256": "",
     "status": "pending",
     "capabilities": ["lsp"],
@@ -21,26 +22,60 @@ case "${1:-}" in
     "known_limits": [],
     "host_imports": [],
     "filetypes": { "Demo": "demo" }
+  },
+  {
+    "id": "olddemo",
+    "name": "Old Demo",
+    "version": "0.0.1",
+    "abi": "0.0.6",
+    "archive_sha256": "",
+    "status": "rejected",
+    "capabilities": [],
+    "language_servers": ["olddemo-ls"],
+    "needs_lsp_binary": "olddemo_ls",
+    "known_limits": ["ABI 0.0.6 不在支持范围内"],
+    "host_imports": [],
+    "filetypes": { "OldDemo": "olddemo" }
   }
 ]
 JSON
     else
-      printf 'id             name             version    status\ndemo           Demo             0.1.0      pending\n'
+      printf 'id             name             version    status\ndemo           Demo             0.1.0      pending\nolddemo        Old Demo         0.0.1      rejected\n'
     fi
     ;;
   resolve)
-    if [ "${FAKE_RESOLVE_ERROR:-0}" = "1" ]; then
-      echo '{"error": "host_not_implemented"}'
-      echo "错误: host_not_implemented" >&2
-      exit 3
-    fi
+    case "${FAKE_RESOLVE_ERROR:-}" in
+      requires_download)
+        echo '{"error": "requires_download", "import": "github.latest-github-release"}'
+        echo "错误: requires_download: unsupported host import github.latest-github-release" >&2
+        exit 5
+        ;;
+      unsupported_abi)
+        echo '{"error": "unsupported_abi", "got": "0.0.6", "supported": ["0.6.0-0.7.0"]}'
+        echo "错误: unsupported_abi: got 0.0.6, supported 0.6.0-0.7.0" >&2
+        exit 3
+        ;;
+      lsp_missing)
+        echo '{"error": "lsp_missing", "binary": "demo_ls", "hint": "请安装 demo_ls 并确保在 PATH 中"}'
+        echo "错误: lsp_missing: demo_ls" >&2
+        exit 6
+        ;;
+      host_failed)
+        echo '{"error": "host_failed", "message": "boom"}'
+        echo "错误: host_failed: boom" >&2
+        exit 3
+        ;;
+    esac
     cat <<'JSON'
 {
   "id": "demo",
-  "command": ["demo_ls", "--stdio"],
-  "env": { "DEMO": "1" },
+  "command": "/usr/local/bin/demo_ls",
+  "args": ["--stdio"],
+  "env": [["DEMO", "1"], ["PATH", "/usr/local/bin"]],
   "init_options": { "a": 1 },
-  "settings": { "b": 2 }
+  "workspace_configuration": { "b": 2 },
+  "abi": "0.7.0",
+  "extension": { "id": "demo", "version": "0.1.0" }
 }
 JSON
     ;;

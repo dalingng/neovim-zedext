@@ -1,11 +1,13 @@
 # zedext.nvim
 
 用 Neovim 当 UI、把 [Zed](https://zed.dev) 的**语言类扩展**翻译成 Neovim 原生 LSP 配置的插件。
-配套一个一次性 CLI `zdext`：下载扩展、校验、解包、解析出 LSP 启动命令；**不跑常驻服务**。
+配套一个一次性 CLI `zdext`：下载扩展、校验、解包、用自研 wasmtime 宿主解析出 LSP 启动命令；
+**不跑常驻服务**。
 
-> **状态：阶段 1（外壳 + 真实下载 + LSP 映射壳）。**
-> 真实 wasmtime 宿主尚未实现，`zdext resolve` 现在恒返回 `host_not_implemented`（退出码 3）。
-> `support.toml` 里的条目全部是 `pending`（未跑完准入），**不构成"已支持"承诺**。
+> **状态：阶段 2（真实 wasmtime 宿主，只做 0.6.0 世界）。**
+> 支持扩展声明 ABI **0.6.0–0.7.0**（生态里 0.7.0 占约 59%，两者合计约 68%）；
+> 其它版本明确返回 `unsupported_abi`（退出码 3）。`support.toml` 里的条目仍是 `pending`
+> （还没跑完准入），**不构成"已支持"承诺**。
 
 ## 组成
 
@@ -13,6 +15,7 @@
 |---|---|
 | Lua 插件 | `:ZedExt` 白名单列表、安装/启用/停用、写 `vim.lsp.config` / `vim.lsp.enable` |
 | `zdext` CLI | `list` / `install` / `resolve` / `verify`，每次调用起停 |
+| `crates/host` | wasmtime 组件宿主：实例化扩展 wasm、实现 0.6.0 世界的全部 import、取 LSP 命令 |
 | `support.toml` | 白名单：只收我们逐个测过的语言类扩展 |
 
 ## 安装
@@ -35,21 +38,22 @@
 ```
 
 CLI 需自行放在 `bin/zdext` 或用 `setup({ bin = "..." })` 指定（预编译分发包属于发布阶段的事）。
-
 Neovim 最低版本 **0.11**（`vim.lsp.config` / `vim.lsp.enable` 起点）。
 
 ## 使用
 
 - `:ZedExt` — 打开白名单列表，选择扩展后可以「安装 / 更新」或「启用 / 停用」。
+- `:ZedExt refresh` — 清空已解析结果缓存（装好 LSP 或更新扩展后重解析用）。
 - `:checkhealth zedext` — CLI 是否可执行、data_dir、已启用列表、依赖的 LSP 是否在 PATH。
-- Lua API：`require("zedext").install(id)`、`.enable(id)`、`.disable(id)`、`.list_extensions()`。
+- Lua API：`require("zedext").install(id)`、`.enable(id)`、`.disable(id)`、
+  `.list_extensions()`、`.resolve(id, worktree)`、`.refresh()`、`.explain_error(err, ext)`。
 
 ## CLI
 
 ```text
 zdext list [--json]                                   # 白名单（id/name/version/status）
 zdext install <id> [--data-dir P]                     # 下载 + sha256 校验 + 解包
-zdext resolve <id> --worktree <root> [--json]         # 解析 LSP 命令（阶段 1 恒失败）
+zdext resolve <id> --worktree <root> [--json]         # 真实实例化扩展，取 LSP 命令
 zdext verify <id> [--worktree P] [--data-dir P]       # 准入自检：LSP 二进制 + 宿主解析
 ```
 
@@ -62,28 +66,63 @@ zdext verify <id> [--worktree P] [--data-dir P]       # 准入自检：LSP 二�
 |---|---|
 | 0 | 成功 |
 | 2 | 用法错误 / 扩展不在白名单 / 内嵌白名单损坏 |
-| 3 | ABI 不支持 / 宿主未实现 / wasm 失败 |
+| 3 | ABI 不支持 / wasm 实例化或调用失败 |
 | 4 | 下载失败 / sha256 不符 / 解包失败 / 安装缺失 |
 | 5 | 扩展要求宿主自动下载 LSP（第一版不支持） |
 | 6 | LSP 二进制不在 PATH |
 
 ### resolve 的 JSON schema
 
-成功：
+成功（`command` 与 `args` 分开，`env` 是有序的 `[key, value]` 列表）：
 
 ```json
-{ "id": "emmylua", "command": ["emmylua_ls"], "env": {}, "init_options": {}, "settings": {} }
+{
+  "id": "emmylua",
+  "command": "/home/me/.local/bin/emmylua_ls",
+  "args": [],
+  "env": [["PATH", "/home/me/.local/bin:/usr/bin"], ["HOME", "/home/me"]],
+  "init_options": { "...": "..." },
+  "workspace_configuration": { "...": "..." },
+  "abi": "0.7.0",
+  "extension": { "id": "emmylua", "version": "0.20.2" }
+}
 ```
 
 失败：
 
 ```json
-{ "error": "host_not_implemented" }
-{ "error": "unsupported_abi", "got": "0.9.0", "supported": ["0.8.0"] }
-{ "error": "requires_download", "import": "download_file" }
+{ "error": "unsupported_abi", "got": "0.0.6", "supported": ["0.6.0-0.7.0"] }
+{ "error": "requires_download", "import": "github.latest-github-release" }
 { "error": "lsp_missing", "binary": "zls", "hint": "..." }
 { "error": "host_failed", "message": "..." }
 ```
+
+Lua 侧把 `command + args` 拼成 `vim.lsp.config.cmd`，`env` 列表转成 map，
+`workspace_configuration` 映射到 `settings`。
+
+## 宿主实现（0.6.0 世界）
+
+- **ABI 识别**：读 wasm 自定义段 `zed:api-version`（6 字节，major/minor/patch 各 u16 大端）。
+  扩展是组件模型二进制，自定义段嵌在 core module（section 1）里，所以解析器会递归。
+  声明在 0.6.0–0.7.0 → 用 0.6.0 世界；否则 `unsupported_abi`。
+- **WIT**：复制自 Zed 仓库 `crates/extension_api/wit/since_v0.6.0/`（Apache-2.0，
+  许可证见 `crates/host/wit/LICENSE-APACHE`）。只复用 WIT 与 guest SDK 的类型定义，
+  **不引入 zed 仓库里任何 GPL crate**（`extension_host` 是 GPL + 依赖 gpui，不可复用）。
+- **WASI**：p2，不继承 stdio（`resolve` 的 stdout 必须是纯 JSON），透传环境变量，
+  扩展目录只读 preopen（并设 `PWD`，有些扩展 init 时会读）。
+- **超时**：epoch 中断，默认 5s；超时按 `host_failed`（退出码 3）返回。
+- **明确不支持**（返回 `unsupported host import: <name>`，扩展据此报错）：
+  `download-file`、`make-file-executable`、`github.*`、`http-client.*`、`nodejs.*`、
+  `process.run-command`、`dap.*`。
+
+### 实测数据（本机 x86_64 Linux，release 构建）
+
+| 指标 | 数值 |
+|---|---|
+| `zdext` release 二进制 | 30.9 MB |
+| 单次 `resolve`（含 wasm 编译，一次性进程无缓存） | 0.33–0.40 s（5 次） |
+| 单次 `resolve` 峰值 RSS | 22.2–22.4 MB |
+| 扩展 wasm 大小（emmylua 0.20.2 / zig 0.4.2） | 387 KB / 366 KB |
 
 ## 白名单
 
@@ -91,20 +130,42 @@ zdext verify <id> [--worktree P] [--data-dir P]       # 准入自检：LSP 二�
 准入必须同时满足：`zdext verify` 通过、LSP 能起、补全/诊断有真实响应、filetype 映射正确、退出无残留。
 第一版只收语言类扩展；主题、grammar、DAP、MCP/slash command 一律不收。
 
-## 已知限制（阶段 1）
+`status` 取值：`pending`（待准入）、`rejected`（已测但不兼容，保留负例，例如 `lua 0.0.1`
+声明 ABI 0.0.6，用它能够复现"明确拒绝"这条路径）。
 
-- **宿主未实现**：`resolve` 恒 `host_not_implemented`；`support.toml` 全部 `pending`，不对外宣称支持。
-- 不自动下载 LSP：扩展要求宿主下载 LSP 时第一版不支持，用户需自备并确保在 PATH。
-- 不做主题转换、grammar 编译、DAP、MCP、slash command。
+## 已知限制（第一版）
+
+- **只支持 ABI 0.6.0–0.7.0**：0.0.x 与 0.8.0 的扩展会直接报 `unsupported_abi`。
+  组件模型的世界是静态类型化的，没有宽容降级。
+- **只支持"PATH 里已有 LSP"**：扩展取不到本地二进制时会去 GitHub 下载
+  （`github.latest-github-release` + `download-file`），第一版不实现，返回
+  `requires_download`（退出码 5）。用户需自备 LSP。
+- 不下载 LSP、不跑 grammar（Zed 归档里是 tree-sitter 的 wasm，Neovim 吃不了 `.so` 以外的）、
+  不用 nodejs 包装的扩展、不用 context server / DAP / slash command。
 - 与 nvim-lspconfig 撞车只提示、不自动禁用；用户已有 `vim.lsp.config["zedext-<id>"]` 时默认不覆盖。
+- 不映射 Zed settings：`get-settings` 返回 `{}`，所以 `init_options`/`settings` 只包含扩展
+  自己生成的部分。
 
 ## 开发
 
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo test --workspace                       # 单测 + 可选的真实扩展集成测试
 luacheck lua plugin tests/lua
 stylua --check lua plugin tests/lua
 nvim --headless -u NONE -l tests/lua/run.lua
+```
+
+真实扩展的集成测试默认跳过；本机装好扩展后指定数据目录即可跑：
+
+```sh
+ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext cargo test -p zedext-host --test real_extensions
+```
+
+端到端（真 CLI + 真 wasm + 假 LSP 脚本）：
+
+```sh
+ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
+  nvim --headless -u NONE -l tests/lua/e2e-real.lua
 ```

@@ -29,10 +29,29 @@ abi = "0.7.0"
 archive_sha256 = "96d69e7ab498ab1054765c6c258824b3d4e0f8459ba9bc6eea3ec0dbc0e4a7b7"
 status = "pending"
 capabilities = ["lsp"]
-language_servers = ["zig"]
+language_servers = ["zls"]
 needs_lsp_binary = "zls"
 known_limits = ["扩展支持在 PATH 缺失时自动下载 LSP，第一版不支持，需自备 zls"]
 host_imports = ["worktree.which", "worktree.root-path", "worktree.shell-env", "get-settings", "current-platform"]
 
 [extension.filetypes]
 Zig = "zig"
+
+# 负例样本：lua 0.0.1 声明 ABI 0.0.6，不在第一版支持的 0.6.0–0.7.0 世界里。
+# 保留它是为了让 `zdext resolve lua` 能复现"明确拒绝"这条路径（退出码 3 +
+# unsupported_abi），而不是让用户以为 lua 扩展能用。status = "rejected"。
+[[extension]]
+id = "lua"
+name = "Lua（ABI 0.0.6 负例）"
+version = "0.0.1"
+abi = "0.0.6"
+archive_sha256 = "00808195b35b71c4878875e3265f9917e9721607737e55cae2f62b7fcc8d8152"
+status = "rejected"
+capabilities = []
+language_servers = ["lua-language-server"]
+needs_lsp_binary = "lua-language-server"
+known_limits = ["ABI 0.0.6 不在 0.6.0–0.7.0 支持范围内，resolve 会返回 unsupported_abi"]
+host_imports = []
+
+[extension.filetypes]
+Lua = "lua"

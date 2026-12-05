@@ -16,6 +16,9 @@ function M.actions_for(ext)
       end,
     },
   }
+  if ext.status == "rejected" then
+    return actions
+  end
   if enabled then
     actions[#actions + 1] = {
       label = "停用",
@@ -39,6 +42,8 @@ function M.format_extension(ext)
   local mark = ""
   if ext.status == "pending" then
     mark = "（未准入）"
+  elseif ext.status == "rejected" then
+    mark = "（ABI 不兼容，仅作负例）"
   end
   return string.format("%s (%s) %s · %s%s", ext.id, ext.name, ext.version, status, mark)
 end

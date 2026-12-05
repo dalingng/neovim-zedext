@@ -1,10 +1,11 @@
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use serde_json::json;
-use zedext_host::{Host, HostError, ResolveRequest, UnsupportedHost, installed_wasm_path};
+use zedext_host::{
+    Host, HostError, ResolveRequest, WasmtimeHost, ensure_lsp_available, installed_wasm_path,
+};
 use zedext_registry::{Extension, SupportList, download, unpack};
 
 pub const EXIT_OK: i32 = 0;
@@ -201,14 +202,30 @@ fn cmd_resolve(id: &str, worktree: &Path, data_dir: Option<&Path>, as_json: bool
     let data_dir = data_dir
         .map(Path::to_path_buf)
         .unwrap_or_else(default_data_dir);
+    let Some(language_server) = ext.language_servers.first() else {
+        eprintln!(
+            "错误: 扩展 {} 在 support.toml 里没有 language_servers",
+            ext.id
+        );
+        return EXIT_USAGE;
+    };
     let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
+    if !wasm_path.is_file() {
+        eprintln!(
+            "错误: 扩展未安装（缺少 {}），先跑 `zdext install {}`",
+            wasm_path.display(),
+            ext.id
+        );
+        return EXIT_DOWNLOAD;
+    }
     let request = ResolveRequest {
         id: &ext.id,
+        version: &ext.version,
         wasm_path: &wasm_path,
         worktree_root: worktree,
-        data_dir: &data_dir,
+        language_server,
     };
-    let host = UnsupportedHost::new();
+    let host = WasmtimeHost::default();
     match host.resolve(&request) {
         Ok(config) => {
             if as_json {
@@ -220,7 +237,12 @@ fn cmd_resolve(id: &str, worktree: &Path, data_dir: Option<&Path>, as_json: bool
                     }
                 }
             } else {
-                println!("{}", config.command.join(" "));
+                let mut line = config.command.clone();
+                for arg in &config.args {
+                    line.push(' ');
+                    line.push_str(arg);
+                }
+                println!("{line}");
             }
             EXIT_OK
         }
@@ -255,12 +277,8 @@ fn cmd_verify(id: &str, worktree: Option<&Path>, data_dir: Option<&Path>) -> i32
         .unwrap_or_else(default_data_dir);
     let worktree = worktree.unwrap_or_else(|| Path::new("."));
     if let Some(binary) = &ext.needs_lsp_binary
-        && which(binary).is_none()
+        && let Err(err) = ensure_lsp_available(binary)
     {
-        let err = HostError::LspMissing {
-            binary: binary.clone(),
-            hint: format!("请安装 {binary} 并确保在 PATH 中，然后重试"),
-        };
         println!(
             "{}",
             serde_json::to_string_pretty(&err.to_json()).expect("HostError JSON 序列化不应失败")
@@ -268,14 +286,22 @@ fn cmd_verify(id: &str, worktree: Option<&Path>, data_dir: Option<&Path>) -> i32
         eprintln!("错误: {err}");
         return EXIT_LSP_MISSING;
     }
+    let Some(language_server) = ext.language_servers.first() else {
+        eprintln!(
+            "错误: 扩展 {} 在 support.toml 里没有 language_servers",
+            ext.id
+        );
+        return EXIT_USAGE;
+    };
     let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
     let request = ResolveRequest {
         id: &ext.id,
+        version: &ext.version,
         wasm_path: &wasm_path,
         worktree_root: worktree,
-        data_dir: &data_dir,
+        language_server,
     };
-    match UnsupportedHost::new().resolve(&request) {
+    match WasmtimeHost::default().resolve(&request) {
         Ok(config) => {
             println!(
                 "{}",
@@ -297,9 +323,7 @@ fn cmd_verify(id: &str, worktree: Option<&Path>, data_dir: Option<&Path>) -> i32
 
 pub fn exit_code_for(err: &HostError) -> i32 {
     match err {
-        HostError::NotImplemented | HostError::UnsupportedAbi { .. } | HostError::Wasm { .. } => {
-            EXIT_HOST
-        }
+        HostError::UnsupportedAbi { .. } | HostError::Wasm { .. } => EXIT_HOST,
         HostError::RequiresDownload { .. } => EXIT_REQUIRES_DOWNLOAD,
         HostError::LspMissing { .. } => EXIT_LSP_MISSING,
     }
@@ -318,45 +342,6 @@ fn default_data_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     home.join(".local").join("share").join("zedext")
-}
-
-/// 在 PATH 中查找可执行文件。`path` 为空时读进程 PATH，便于测试注入。
-fn which_in(binary: &str, path: Option<&OsStr>) -> Option<PathBuf> {
-    let path = match path {
-        Some(path) => path.to_os_string(),
-        None => std::env::var_os("PATH")?,
-    };
-    for dir in std::env::split_paths(&path) {
-        let candidate = dir.join(binary);
-        if is_executable(&candidate) {
-            return Some(candidate);
-        }
-        #[cfg(windows)]
-        for suffix in ["exe", "cmd", "bat"] {
-            let candidate = dir.join(format!("{binary}.{suffix}"));
-            if is_executable(&candidate) {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
-fn which(binary: &str) -> Option<PathBuf> {
-    which_in(binary, None)
-}
-
-#[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.metadata()
-        .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
-}
-
-#[cfg(not(unix))]
-fn is_executable(path: &Path) -> bool {
-    path.is_file()
 }
 
 #[cfg(test)]
@@ -398,7 +383,6 @@ mod tests {
 
     #[test]
     fn host_errors_map_to_exit_codes() {
-        assert_eq!(exit_code_for(&HostError::NotImplemented), EXIT_HOST);
         assert_eq!(
             exit_code_for(&HostError::UnsupportedAbi {
                 got: "0.9.0".into(),
@@ -456,26 +440,5 @@ mod tests {
             install_dest(Path::new("/data"), &ext),
             Path::new("/data/extensions/demo/1.2.3")
         );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn which_in_finds_executable_on_injected_path() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let exe = dir.path().join("demo_ls");
-        std::fs::write(&exe, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = dir.path().as_os_str();
-        assert_eq!(which_in("demo_ls", Some(path)), Some(exe));
-        assert_eq!(which_in("missing_ls", Some(path)), None);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn which_in_rejects_non_executable_file() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("demo_ls"), "no").unwrap();
-        assert_eq!(which_in("demo_ls", Some(dir.path().as_os_str())), None);
     }
 }

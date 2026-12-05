@@ -1,10 +1,18 @@
 *zedext.txt*  Zed 扩展白名单 + Neovim LSP 映射
 
-阶段 1 说明：真实 wasmtime 宿主尚未实现，`zdext resolve` 恒返回
-`host_not_implemented`；support.toml 中条目均为 pending（未准入）。
+阶段 2 说明：真实 wasmtime 宿主已落地，只做 ABI 0.6.0–0.7.0 一个世界；
+其它版本明确返回 unsupported_abi。support.toml 中条目仍为 pending（待准入）。
+
+宿主边界 ~
+- 只支持扩展声明 ABI 0.6.0–0.7.0（0.0.x 与 0.8.0 直接拒绝）。
+- 只支持“PATH 里已有 LSP”：扩展要求自动下载时返回 requires_download。
+- 不下载 LSP；不跑 grammar（Zed 归档里是 tree-sitter wasm）；不用 nodejs
+  包装的扩展；不用 context server / DAP / slash command。
+- 不映射 Zed settings（get-settings 返回 {}）。
 
 命令 ~
 :ZedExt          打开白名单列表，选择后安装/启用/停用。
+:ZedExt refresh  清空已解析结果缓存（装好 LSP 或更新扩展后重解析）。
 :checkhealth zedext
                  检查 CLI、data_dir、已启用扩展与依赖的 LSP。
 
@@ -17,10 +25,21 @@ require("zedext").setup({
 })
 
 Lua API ~
-require("zedext").install(id)      安装/更新扩展
-require("zedext").enable(id)       解析并写入 vim.lsp.config("zedext-<id>")
-require("zedext").disable(id)      停用
+require("zedext").install(id)       安装/更新扩展
+require("zedext").enable(id)        解析并写入 vim.lsp.config("zedext-<id>")
+require("zedext").disable(id)       停用
 require("zedext").list_extensions() 返回白名单数组
+require("zedext").resolve(id, worktree)
+                                    返回宿主解析结果（command/args/env/…）
+require("zedext").refresh()         清空 resolve 缓存
+require("zedext").explain_error(err, ext)
+                                    把宿主错误翻成人话
+
+resolve 成功返回 ~
+{ id, command, args, env = {{k, v}, ...}, init_options,
+  workspace_configuration, abi, extension = { id, version } }
+enable() 会拼成 cmd = {command, args...}，env 转 map，
+workspace_configuration 映射到 settings。
 
 CLI ~
 zdext list [--json]
@@ -31,7 +50,7 @@ zdext verify <id> [--worktree P] [--data-dir P]
 退出码 ~
 0 成功
 2 用法错误 / 不在白名单
-3 ABI 不支持 / 宿主未实现 / wasm 失败
+3 ABI 不支持 / wasm 实例化或调用失败
 4 下载、校验、解包失败
 5 需要宿主自动下载 LSP（第一版不支持）
 6 LSP 二进制不在 PATH

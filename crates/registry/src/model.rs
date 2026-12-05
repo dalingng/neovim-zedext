@@ -108,10 +108,12 @@ Other = "demo"
         assert!(list.find("emmylua").is_some());
         assert!(list.find("zig").is_some());
         for ext in &list.extension {
-            assert_eq!(
-                ext.status, "pending",
-                "{} 尚未准入，状态必须 pending",
-                ext.id
+            // pending = 待准入；rejected = 已测但不兼容（负例样本，不得宣称支持）。
+            assert!(
+                ext.status == "pending" || ext.status == "rejected",
+                "{} 的状态必须是 pending 或 rejected，实际 {}",
+                ext.id,
+                ext.status
             );
             assert!(
                 ext.archive_sha256.is_empty()

@@ -103,7 +103,7 @@ known_limits = [
     "扩展声明 8 个 server，本白名单只选 ruby-lsp；fuzzy-ruby-server / solargraph / sorbet / steep / rubocop 未测",
     "扩展先跑 process.run-command 探测 bundler，我们拒掉该 import 后它回退 worktree.which，正好落到本机 ruby-lsp",
     "ruby-lsp 首次启动会在项目根写 .ruby-lsp/ 并后台跑 bundle install/update（composed bundle），网络受限时几十秒起步；不影响补全/诊断，但要放行 bundle",
-    "扩展把整份 shell env 塞进 env，resolve 输出较长（~60 条环境变量）",
+    "扩展把整份 shell env 塞进 env，resolve 输出较长（本机实测 83 条环境变量）",
 ]
 host_imports = [
     "worktree.which",
@@ -117,6 +117,33 @@ host_imports = [
 
 [extension.filetypes]
 Ruby = "ruby"
+
+# 第四条准入样本：csharp 1.3.0（ABI 0.7.0），语言服务器取声明里的 csharp-ls。
+# 扩展声明 3 个 server（csharp-ls / omnisharp / roslyn），全部绑语言 CSharp；
+# 取 LSP 的顺序是 lsp settings 的 binary.path → worktree.which("csharp-ls") → NuGet 下载，
+# 所以本机装了 csharp-ls 就不会碰下载那条路。
+[[extension]]
+id = "csharp"
+name = "C#"
+version = "1.3.0"
+abi = "0.7.0"
+archive_sha256 = "dd6af6873227299006c75f3f30fbe07894f80f0c54a64e629164b672b93f2007"
+status = "supported"
+capabilities = ["lsp"]
+language_servers = ["csharp-ls"]
+needs_lsp_binary = "csharp-ls"
+known_limits = [
+    "需自备 LSP 与 SDK：dotnet tool install -g csharp-ls（本机 0.28.0）+ .NET SDK 10（csharp-ls 靠 MSBuild 载入工程）",
+    "扩展声明 3 个 server（csharp-ls / omnisharp / roslyn），全绑语言 CSharp；本白名单只选 csharp-ls，另两个未测",
+    "csharp-ls 必须能找到 .csproj/.sln：目录里没有工程文件时它直接崩（Unhandled exception: no or .csproj/.fsproj or sln files found），单文件 .cs 用不了",
+    "载入工程会往工程目录写 obj/ 与 bin/（隐式 restore/build），不写用户目录",
+    "诊断文案跟 .NET 的 UI 语言走（本机 LANG=zh_CN 输出中文，如「应输入 )」），断言别写死措辞",
+    "workspace_configuration 为 null，csharp-ls 会 warn `could not retrieve 'csharp' workspace configuration section`（NullReferenceException），不影响补全与诊断",
+]
+host_imports = ["worktree.which", "get-settings", "current-platform"]
+
+[extension.filetypes]
+CSharp = "cs"
 
 # 未准入样本：lua 0.1.11 声明 ABI 0.7.0，语言服务器是 lua-language-server。
 # 旧版 lua 0.0.1 声明 ABI 0.0.6（不在支持范围），同 id 放进来会挡住真版本，已删；

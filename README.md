@@ -259,8 +259,9 @@ ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
 ```
 
 实测耗时（同机 release）：`resolve` **1.17–1.25 s**（峰值 RSS 63.6 MB，比 toml 的 26 MB 高——
-扩展每次都要跑一遍 `worktree.shell-env`）；Neovim 内 `enable` **1.2 s**；attach **1.8 s**；首条诊断
-**1 ms**；补全往返 **3.0 s**（首次要等 ruby-lsp 建索引，后续毫秒级）。
+扩展每次都要跑一遍 `worktree.shell-env`，整份 env（本机 83 条）透传进 `resolve` 的 `env` 字段）；
+Neovim 内 `enable` **1.2 s**；attach **1.8 s**；首条诊断 **1 ms**；补全往返 **3.0 s**（首次要等
+ruby-lsp 建索引，后续毫秒级）。
 
 两个真实边界：
 
@@ -271,6 +272,46 @@ ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
   `client:stop` 管不到它派生的 bundle 子进程——`tests/lua/e2e-admission-ruby.lua` 按 PID 清理后
   再断言「无残留」。测试的 worktree 根固定到 Neovim 缓存目录（`stdpath("cache")/zedext-e2e-ruby`），
   既复用 bundle 缓存又不往仓库里写东西。
+
+### 已准入：csharp 1.3.0
+
+`wasm_api_version` 0.7.0。扩展声明 3 个 language server（csharp-ls / omnisharp / roslyn），全绑语言
+`CSharp`，白名单只选 `csharp-ls`：取 LSP 的顺序是 `lsp.csharp-ls.binary.path` → `worktree.which("csharp-ls")`
+→ 从 NuGet 下载，本机装了 `csharp-ls` 就不会碰下载那条路。
+
+| 项 | 证据 |
+|---|---|
+| `zdext resolve csharp --json` | `{"command":"/home/dng/.local/bin/csharp-ls","args":[],"abi":"0.7.0"}` |
+| 补全（真实候选） | `string s` 上打 `s.ToU`：`ToUpper`、`Clone`、`CompareTo`… |
+| 诊断（真实送达 Neovim） | `[lsp] 应输入 )` @ 3:13（`void M( }` 语法错） |
+| 退出 | `stop_client` 后无残留 `csharp-ls` 进程 |
+
+复现（先 `dotnet tool install -g csharp-ls`，本机 0.28.0 + .NET SDK 10）：
+
+```sh
+target/release/zdext install csharp --data-dir "$XDG_DATA_HOME/zedext"
+target/release/zdext resolve csharp --worktree . --data-dir "$XDG_DATA_HOME/zedext"
+ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
+  nvim --headless -u NONE -l tests/lua/e2e-admission-csharp.lua
+```
+
+实测耗时（同机 release）：`resolve` **0.43–0.46 s**（峰值 RSS ~25 MB）；Neovim 内 `enable` **0.44 s**；
+attach **1.2 s**；首条诊断 **3.2 s**（等 csharp-ls 用 MSBuild 载入工程）；补全往返 **0.34 s**。
+
+两个真实边界：
+
+- **必须有工程文件**：csharp-ls 按 workspace 根找 `.csproj` / `.fsproj` / `.sln`，找不到直接崩
+  （`Unhandled exception: no or .csproj/.fsproj or sln files found on <dir>`，进程 signal 6）。
+  单个 `.cs` 文件用不了，项目里得有一个最小 csproj。测试用 `dotnet new console` 等价的最小
+  `<Project Sdk="Microsoft.NET.Sdk">`（不需要联网 restore，csharp-ls 自己会隐式 restore/build）。
+- **它会往工程目录写 `obj/` 与 `bin/`**：加载工程时跑隐式还原与构建，产物落在工程根下（不写用户
+  目录）。`tests/lua/e2e-admission-csharp.lua` 的工程固定建在 `stdpath("cache")/zedext-e2e-csharp`，
+  不往仓库里写东西。
+
+另外两点小噪音：诊断文案跟 .NET 的 UI 语言走（本机 `LANG=zh_CN` 输出中文，别把措辞写死进断言）；
+`workspace_configuration` 是 `null`，csharp-ls 启动时会 warn
+`could not retrieve 'csharp' workspace configuration section`（它内部 `NullReferenceException`），
+不影响补全与诊断。
 
 ### 未准入：lua 0.1.11（扩展取 LSP 的写法绕不过 GitHub）
 
@@ -309,7 +350,7 @@ latest_github_release(LuaLS/lua-language-server) called      ← 紧随其后，
   组件模型的世界是静态类型化的，没有宽容降级。
 - **只支持「PATH 里已有 LSP」，且扩展取 LSP 的路径不能硬依赖 GitHub**：第一版不实现
   `github.*` 与 `download-file`。长尾扩展实测分两派——一派先 `worktree.which("…")`、命中就用
-  （ruby / toml / php；csharp 探针实测也能走通，白名单尚未收），另一派在取 LSP 的路径上自己
+  （toml / php / ruby / csharp），另一派在取 LSP 的路径上自己
   去 GitHub 下二进制，这就一律
   `requires_download`（lua / kotlin / java；`api.github.com` 本身可达，是我们主动不做下载）。
   **急切求值也算硬依赖**：`lua 0.1.11` 把后备路径写成
@@ -349,7 +390,7 @@ ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
 ```
 
 准入闭环（真 CLI + 真 wasm + **真 LSP**；toml 要 PATH 里有 `taplo`，php 要 `intelephense`，
-ruby 要 `ruby-lsp`）：
+ruby 要 `ruby-lsp`，csharp 要 `csharp-ls` 与 `dotnet`）：
 
 ```sh
 ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
@@ -358,4 +399,6 @@ ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-admission-php.lua
 ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-admission-ruby.lua
+ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
+  nvim --headless -u NONE -l tests/lua/e2e-admission-csharp.lua
 ```

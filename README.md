@@ -460,7 +460,8 @@ Lua 侧把 `command + args` 拼成 `vim.lsp.config.cmd`，`env` 列表转成 map
   扩展是组件模型二进制，自定义段嵌在 core module（section 1）里，所以解析器会递归。
   声明在 0.6.0–0.7.0 → 用 0.6.0 世界；否则 `unsupported_abi`。
 - **WIT**：复制自 Zed 仓库 `crates/extension_api/wit/since_v0.6.0/`（Apache-2.0，
-  许可证见 `crates/host/wit/LICENSE-APACHE`）。只复用 WIT 与 guest SDK 的类型定义，
+  许可证见 `crates/host/wit/LICENSE-APACHE`，第三方来源汇总见 `NOTICE`）。
+  只复用 WIT 与 guest SDK 的类型定义，
   **不引入 zed 仓库里任何 GPL crate**（`extension_host` 是 GPL + 依赖 gpui，不可复用）。
 - **WASI**：p2，不继承 stdio（`resolve` 的 stdout 必须是纯 JSON），透传环境变量，
   扩展目录只读 preopen（并设 `PWD`，有些扩展 init 时会读）。
@@ -778,3 +779,16 @@ ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
 ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-admission-csharp.lua
 ```
+
+## 许可
+
+本项目以 MIT 或 Apache-2.0 双许可发布（与 `Cargo.toml` 的
+`license = "MIT OR Apache-2.0"` 一致）：
+
+- `LICENSE-MIT`：MIT 全文；
+- `LICENSE-APACHE`：Apache License 2.0 全文；
+- `NOTICE`：第三方来源汇总。
+
+`crates/host/wit/` 下的 WIT 接口定义与同目录 `LICENSE-APACHE` 来自 Zed Industries
+的 `crates/extension_api`（Apache-2.0，详见 `NOTICE`）；本项目不含 Zed 的 GPL 代码，
+`zed/` 是本地只读源码副本，不随仓库分发。

@@ -1,0 +1,33 @@
+NOTICE
+======
+
+zdext
+
+Copyright 2026 zdext contributors
+
+本项目 zdext 以 MIT 或 Apache-2.0 双许可发布，与 `Cargo.toml` 里的
+`license = "MIT OR Apache-2.0"` 一致。两个许可的全文分别在根目录
+`LICENSE-MIT` 与 `LICENSE-APACHE`。
+
+
+第三方来源
+----------
+
+`crates/host/wit/` 下的 WIT 接口定义（`common.wit`、`extension.wit`、`lsp.wit`、
+`dap.wit`、`process.wit`、`github.wit`、`nodejs.wit`、`http-client.wit`、
+`platform.wit`、`context-server.wit`、`slash-command.wit`）以及同目录的
+`LICENSE-APACHE`，复制自 Zed Industries 的 Zed 仓库 `crates/extension_api/wit/`
+（`since_v0.6.0/` 世界），按 Apache License 2.0 授权，
+Copyright 2022–2025 Zed Industries, Inc.（见 `crates/host/wit/LICENSE-APACHE` 首行）。
+
+这些文件只包含 WIT 接口定义与相应的许可文本。
+
+
+说明
+----
+
+本项目是独立实现，不含 Zed 的 GPL 代码：Zed 仓库里的 `crates/extension_host`
+等 GPL 部分依赖 gpui，未被复用。
+
+根部 `zed/` 目录是本机对 Zed 源码的只读副本，已列入 `.gitignore`，
+不随本仓库分发。

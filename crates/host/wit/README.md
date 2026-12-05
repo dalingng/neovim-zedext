@@ -6,3 +6,5 @@
 
 **不要**从 zed 仓库引入任何 GPL crate（`crates/extension_host` 是 GPL 且依赖 gpui，
 不可复用）。这里只有 WIT 接口定义，属于 Apache-2.0 素材。
+
+仓库根的 `NOTICE` 汇总了第三方来源，本目录的 WIT 与 `LICENSE-APACHE` 在列。

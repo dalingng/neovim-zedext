@@ -38,25 +38,58 @@ Zed 把语言支持分成两类，这个切面决定了本插件的能力边界�
 
 ## 安装
 
-```lua
-{
-  "you/zedext.nvim",
-  config = function()
-    require("zedext").setup({
-      -- bin 默认按顺序探测 <插件>/bin/zdext、<插件>/target/release/zdext
-      bin = nil,
-      -- 默认 stdpath("data")/zedext
-      data_dir = nil,
-      -- 与已有配置撞车时：warn | skip | force
-      conflict = "warn",
-      lsp_autostart = true,
-    })
-  end,
-}
-```
+需要两样东西：**Lua 插件** + **`zdext` CLI 二进制**。
 
-CLI 需自行放在 `bin/zdext` 或用 `setup({ bin = "..." })` 指定（预编译分发包属于发布阶段的事）。
-Neovim 最低版本 **0.11**（`vim.lsp.config` / `vim.lsp.enable` 起点）。
+1. **下载 CLI**：从本仓库的 Releases 页取对应平台的预编译包（`zdext-<version>-<target>.tar.gz`，
+   Windows 是 `.zip`），解出 `zdext`/`zdext.exe`，放到插件目录的 `bin/` 下：
+
+   ```sh
+   # 以 x86_64 Linux 为例（<version> 是 tag 去掉开头的 v）
+   curl -fsSLO https://github.com/<owner>/<repo>/releases/download/v<version>/zdext-<version>-x86_64-unknown-linux-gnu.tar.gz
+   tar -xzf zdext-<version>-x86_64-unknown-linux-gnu.tar.gz -C <插件目录>/bin/
+   ```
+
+   同一 release 会附 `sha256sums.txt`，可校验后再用：
+
+   ```sh
+   sha256sum -c sha256sums.txt        # macOS：shasum -a 256 -c sha256sums.txt
+   ```
+
+   支持的产物：`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`x86_64-apple-darwin`、
+   `aarch64-apple-darwin`、`x86_64-pc-windows-msvc`。
+
+   Linux 预编译包要求 **glibc ≥ 2.35**（在 `ubuntu-22.04` runner 上构建；本机对
+   `x86_64-unknown-linux-gnu` 目标的产物实测最高符号版本为 `GLIBC_2.34`，CI 构建后以实际产物为准）。
+   需要更老的发行版下界（例如 glibc 2.17）请走下面的源码构建——本版**不提供 musl 静态二进制**。
+
+2. **配置插件**：
+
+   ```lua
+   {
+     "you/zedext.nvim",
+     config = function()
+       require("zedext").setup({
+         -- bin 默认按顺序探测 <插件>/bin/zdext、<插件>/target/release/zdext
+         bin = nil,
+         -- 默认 stdpath("data")/zedext
+         data_dir = nil,
+         -- 与已有配置撞车时：warn | skip | force
+         conflict = "warn",
+         lsp_autostart = true,
+       })
+     end,
+   }
+   ```
+
+   CLI 放在 `<插件>/bin/zdext` 即可被自动探测；装在别处就 `setup({ bin = "/path/to/zdext" })`。
+   Neovim 最低版本 **0.11**（`vim.lsp.config` / `vim.lsp.enable` 起点）。
+
+3. **从源码构建（备选）**：没有对应平台的预编译包时：
+
+   ```sh
+   cargo build --release -p zedext-cli
+   mkdir -p bin && cp target/release/zdext bin/
+   ```
 
 ## 使用
 
@@ -351,6 +384,17 @@ latest_github_release(LuaLS/lua-language-server) called      ← 紧随其后，
 - 与 nvim-lspconfig 撞车只提示、不自动禁用；用户已有 `vim.lsp.config["zedext-<id>"]` 时默认不覆盖。
 - 不映射 Zed settings：`get-settings` 返回 `{}`，所以 `init_options`/`settings` 只包含扩展
   自己生成的部分。
+
+## 发布
+
+推 tag 触发 `.github/workflows/release.yml`（tag 形如 `v0.1.0`）：
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+workflow 打五个平台的 `zdext-<version>-<target>.tar.gz`/`.zip`，汇总 `sha256sums.txt` 后
+发布到 GitHub Release，正文模板在 `.github/release-notes.md`。
 
 ## 开发
 

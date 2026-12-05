@@ -107,7 +107,7 @@ check(
 -- Neovim 侧 filetype 用 `cs`（扩展声明的是语言名 CSharp，path_suffixes 是 cs）。
 check("filetypes 含 cs", cfg ~= nil and vim.tbl_contains(cfg.filetypes or {}, "cs"))
 
--- 语法错误：csharp-ls（Roslyn）应当把诊断推给 Neovim。诊断文案随 .NET 的 UI 语言变，
+-- 语法错误：csharp-ls（Roslyn）应当把 Bad.cs 的诊断送到 Neovim。诊断文案随 .NET 的 UI 语言变，
 -- 所以只断言「有诊断」并把样本打出来，不断言具体措辞。
 vim.cmd("edit " .. vim.fn.fnameescape(bad))
 vim.bo.filetype = "cs"
@@ -119,27 +119,64 @@ check("csharp-ls 客户端附到 cs buffer", got_client, tostring(#vim.lsp.get_c
 local t_attach = vim.uv.hrtime()
 print(("  耗时：enable→客户端 attach %.0f ms"):format((t_attach - t_enable) / 1e6))
 
+-- 诊断通道：csharp-ls 声明的是 **pull 诊断**（`diagnosticProvider`，`workspaceDiagnostics = true`），
+-- 一旦客户端宣告 `textDocument.diagnostic`（Neovim 0.11 默认就宣告），它就不再 push。所以这里的
+-- 证据只能来自 pull：Neovim 会在 didOpen/didChange 后自动拉一次，本机实测 5–13 s 落到
+-- `vim.diagnostic`（namespace 与 client 的 ns 不同，别用 client ns 去取）。
+-- 冷启动时自动那一次可能落在工程还没载入完成的时候（拿到空表后不会自动重试），所以等不到就
+-- 摸 buffer（同内容 → 版本 +1 → didChange，跟着 :write 触发 didSave）逼 Neovim 重拉；
+-- 再不行就自己发一次 `textDocument/diagnostic` 并用 client 的 handler 把结果写进诊断缓冲区
+-- （和 Neovim 内部做的事一致）。诊断文案随 .NET 的 UI 语言变，只断言「有诊断」并打样本。
+local function pull_diagnostics(buf)
+  local uri = vim.uri_from_bufnr(buf)
+  local resp = vim.lsp.buf_request_sync(buf, "textDocument/diagnostic", {
+    textDocument = { uri = uri },
+  }, 20000)
+  for client_id, item in pairs(resp or {}) do
+    local result = item.result
+    if result and result.items and #result.items > 0 then
+      -- 用 Neovim 自己的 pull 处理器把结果写进诊断缓冲区（就是它自动拉取时走的同一条路径，
+      -- 包括把 LSP Diagnostic 转成 vim.diagnostic 条目）
+      vim.lsp.diagnostic.on_diagnostic(nil, result, {
+        client_id = client_id,
+        bufnr = buf,
+        method = "textDocument/diagnostic",
+        params = { textDocument = { uri = uri } },
+      })
+      return #result.items
+    end
+  end
+  return 0
+end
+
 local diag_ok = vim.wait(20000, function()
   return #vim.diagnostic.get(buf_bad) > 0
 end, 200)
-local attempts = 1
--- csharp-ls 的推送时机跟着「工程加载完成」走：冷启动时它可能整分钟一条都不推（本机与 lead
--- 机器上都复现过 60 s 空窗口）。等不到就主动摸一次 buffer——同内容重设一遍让版本号 +1 触发
--- didChange，再 :write 触发 didSave(includeText)——逼它重新分析当前文档。总上限 6 次 × 20 s。
-while not diag_ok and attempts < 6 do
+local channel = diag_ok and "Neovim 自动 pull" or nil
+local attempts = 0
+while not diag_ok and attempts < 4 do
   attempts = attempts + 1
   local lines = vim.api.nvim_buf_get_lines(buf_bad, 0, -1, false)
   vim.api.nvim_buf_set_lines(buf_bad, 0, -1, false, lines)
   vim.cmd("silent write")
-  diag_ok = vim.wait(20000, function()
+  diag_ok = vim.wait(8000, function()
     return #vim.diagnostic.get(buf_bad) > 0
   end, 200)
+  if diag_ok then
+    channel = "摸 buffer 后自动 pull"
+    break
+  end
+  if pull_diagnostics(buf_bad) > 0 then
+    diag_ok = #vim.diagnostic.get(buf_bad) > 0
+    channel = "本测试手动 pull"
+  end
 end
 local diags = vim.diagnostic.get(buf_bad)
 print(
-  ("  耗时：attach→首条诊断 %.0f ms（摸了 %d 次 buffer）"):format(
+  ("  耗时：attach→首条诊断 %.0f ms（摸 buffer %d 次；通道：%s）"):format(
     (vim.uv.hrtime() - t_attach) / 1e6,
-    attempts - 1
+    attempts,
+    channel or "无"
   )
 )
 check("真诊断送达", diag_ok and #diags > 0, vim.inspect(diags))

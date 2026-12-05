@@ -314,13 +314,16 @@ ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
 - **它会往工程目录写 `obj/` 与 `bin/`**：加载工程时跑隐式还原与构建，产物落在工程根下（不写用户
   目录）。`tests/lua/e2e-admission-csharp.lua` 的工程固定建在 `stdpath("cache")/zedext-e2e-csharp`，
   不往仓库里写东西。
-- **推送诊断的时机不可靠，必须能自愈**：csharp-ls 在工程载入完成时才推送 `publishDiagnostics`，
-  冷启动下实测出现过整分钟一条都不推的空窗口（本机与验收机上各复现过，补全同时是好的——服务端
-  活着，只是没推）。所以 `tests/lua/e2e-admission-csharp.lua` 不等死：先等 20 s，没等到就主动
-  摸一次 buffer（同内容重设让版本号 +1 触发 `didChange`，再 `:write` 触发 `didSave`），逼服务端
-  重新分析，最多 6 轮、总上限 120 s。实测「人为漏掉首次推送」时，摸一次 buffer 后 0.5–10 s 内
-  诊断就回来了。**这同时也是用户侧的行为**：csharp-ls 卡住不推时，敲一下文件（或 `:w`）就能拿到
-  诊断。
+- **诊断走 pull，不靠 push**：csharp-ls 声明的是 `diagnosticProvider`（`workspaceDiagnostics = true`），
+  只要客户端宣告了 `textDocument.diagnostic`（Neovim 0.11 默认就宣告），它就不再发
+  `publishDiagnostics`——实测 LSP 日志里一条 push 都没有，诊断只从 `textDocument/diagnostic` 的响应
+  回来（`kind = "full"`，带 `resultId`）。Neovim 会在 `didOpen` / `didChange` 后自动拉一次，冷启动时
+  这次可能落在工程还没载入完成的时候（拿到空表，之后不会自动重试）。
+  `tests/lua/e2e-admission-csharp.lua` 因此不干等：先等 20 s 自动拉；没结果就摸 buffer（同内容重设
+  让版本号 +1 触发 `didChange`、跟着 `:write` 触发 `didSave`）逼 Neovim 重拉；再不行自己发一次
+  `textDocument/diagnostic`，用 Neovim 自己的 `vim.lsp.diagnostic.on_diagnostic` 把结果写回诊断缓冲区
+  （就是它自动拉取时走的同一条路径）。最多 4 轮、每轮等 8 s，有上限。
+  **用户侧同样适用**：诊断没出来时敲一下文件或 `:w`，Neovim 会重新拉一次。
 
 另外两点小噪音：诊断文案跟 .NET 的 UI 语言走（本机 `LANG=zh_CN` 输出中文，别把措辞写死进断言）；
 `workspace_configuration` 是 `null`，csharp-ls 启动时会 warn

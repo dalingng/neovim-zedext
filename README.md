@@ -9,11 +9,23 @@
 > 其它版本明确返回 `unsupported_abi`（退出码 3）。只有 `status = "supported"` 的条目算验证过，
 > 其余 `pending` 不构成"已支持"承诺。
 
-> **适用范围（重要）**：Zed 对主流语言是**原生内置**支持，不走扩展——Rust、Go、Python、
-> JavaScript/TypeScript、C/C++、Bash、YAML、CSS、JSON、Markdown 这些在 marketplace 里根本
-> 没有对应的语言服务器扩展。所以本插件**救不了主流语言**，请直接用 nvim-lspconfig。
-> 它真正能吃到的是 marketplace 里的**长尾语言扩展**：PHP、Java、Kotlin、Zig、Lua、Swift、
-> C#、Dart、Elixir、Haskell、Ruby、Nix、Dockerfile、TOML 之类。
+## 能覆盖哪些语言，覆盖不了哪些
+
+Zed 把语言支持分成两类，这个切面决定了本插件的能力边界：
+
+- **Zed 原生内置**（LSP 由 Zed 自己调，走 `crates/languages/src/` 的 Rust 代码，**不经扩展**）：
+  Bash、C、C++、CSS、Diff、Env、Go、JavaScript、JSON、Markdown、Python、Rust、Tailwind CSS、
+  TypeScript、YAML。来源：[zed.dev/docs/languages](https://zed.dev/docs/languages.md) 里带
+  `*` 标记的条目。
+- **marketplace 扩展形式的语言支持**（本插件能翻译的）：PHP、Java、Kotlin、Zig、Lua、Swift、
+  C#、Dart、Elixir、Haskell、Ruby、Scala、Nix、Terraform、Dockerfile、TOML 等。
+
+所以：
+
+- **主流语言请直接用 nvim-lspconfig**。Rust/Go/Python/TS 在 marketplace 里根本没有对应的
+  语言服务器扩展（`api.zed.dev/extensions/rust` 直接返回空数组），装上本插件也变不出来。
+- 本插件吃的是**长尾语言扩展**——那些社区用 `zed_extension_api` 写、把 LSP 包装成 Zed 扩展的
+  语言。`toml` 能成，正因为 TOML 不在原生列表里。
 
 ## 组成
 

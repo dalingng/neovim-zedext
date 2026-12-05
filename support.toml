@@ -1,4 +1,6 @@
 # zdext 白名单：只收我们逐个测过、满足准入判据的语言类扩展。
+# 范围：只收 marketplace 里的**非原生**语言扩展；Zed 原生语言（Rust / Go / Python / TS / C / C++ /
+# Bash / YAML / JSON / Markdown 等，见 zed.dev/docs/languages 里带 * 的条目）不在本文件范围内。
 # 准入门槛见 design thread（LSP 能起、补全/诊断有响应、filetype 映射正确、退出无残留）。
 # status = "pending" 表示尚未跑完准入，不得对外称"已支持"；"supported" 表示已用真 LSP
 # 跑通补全 + 诊断闭环（证据见 README「准入」与 tests/lua/e2e-admission.lua）。
@@ -73,6 +75,7 @@ language_servers = ["intelephense"]
 needs_lsp_binary = "intelephense"
 known_limits = [
     "需自备 LSP：npm i -g intelephense",
+    "intelephense 免费版对部分高级特性（如部分重构/格式化）有限制，本次准入未触到",
     "扩展会用 get-settings 拼 workspace_configuration，我们只回 {}，所以它是 {\"intelephense\": null}——用户在 Neovim 侧自配 settings，扩展不代传",
 ]
 host_imports = ["get-settings", "current-platform", "worktree.which"]

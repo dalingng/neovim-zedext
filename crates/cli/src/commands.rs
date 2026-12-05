@@ -24,7 +24,7 @@ pub const EXIT_LSP_MISSING: i32 = 6;
 #[command(
     name = "zdext",
     version,
-    about = "Zed 扩展白名单宿主（阶段 1：外壳与真实下载）"
+    about = "Zed 扩展宿主：下载扩展并把语言类扩展翻译成 Neovim LSP 配置"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -46,7 +46,7 @@ pub enum Command {
         #[arg(long)]
         data_dir: Option<PathBuf>,
     },
-    /// 解析扩展的 LSP 启动命令（阶段 1 恒为 host_not_implemented）
+    /// 实例化扩展 wasm，解析出 LSP 启动命令（ABI 0.6.0–0.7.0）
     Resolve {
         id: String,
         #[arg(long)]

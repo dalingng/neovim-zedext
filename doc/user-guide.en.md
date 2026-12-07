@@ -997,6 +997,7 @@ automatically, and a client you already configured yourself is never overwritten
 | `yaml_ls` | `yaml-language-server --stdio` | `yaml` |
 | `jsonls` | `vscode-json-language-server --stdio` | `json` / `jsonc` |
 | `cssls` | `vscode-css-language-server --stdio` | `css` / `scss` / `less` |
+| `tailwindcss` | `tailwindcss-language-server --stdio` | `astro` / `css` / `eruby` / `heex` / `html` / `javascript` / `javascriptreact` / `php` / `svelte` / `typescript` / `typescriptreact` / `vue` |
 
 ```lua
 setup({})                                                 -- default: everything installed here
@@ -1009,6 +1010,12 @@ Only presets whose executable exists get `vim.lsp.config` + `vim.lsp.enable`; a 
 name that the user already configured is never overwritten. `:checkhealth zedext` shows the result on
 its `native=` line (enabled / missing command / your own config); `:ZedExt info` does the same per
 buffer.
+
+`tailwindcss` is the Tailwind support Zed ships built in (a built-in adapter, not an extension): the
+plugin does not install the LSP for you, so run `npm i -g @tailwindcss/language-server` first; without
+it `native.state` records `missing:tailwindcss-language-server` and the preset is skipped quietly. It
+is an add-on server that runs alongside that language's own LSP (`.vue` gets `vue_ls` and this one at
+once), so it never takes over a filetype: `.php` still goes through the `zedext-php` extension.
 
 `vue_ls` additionally requires typescript installed here: during `initialize` it reads
 `initializationOptions.typescript.tsdk` **unconditionally**. The plugin searches upward from the

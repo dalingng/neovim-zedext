@@ -900,6 +900,7 @@ setup({ keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } }
 | `yaml_ls` | `yaml-language-server --stdio` | `yaml` |
 | `jsonls` | `vscode-json-language-server --stdio` | `json` / `jsonc` |
 | `cssls` | `vscode-css-language-server --stdio` | `css` / `scss` / `less` |
+| `tailwindcss` | `tailwindcss-language-server --stdio` | `astro` / `css` / `eruby` / `heex` / `html` / `javascript` / `javascriptreact` / `php` / `svelte` / `typescript` / `typescriptreact` / `vue` |
 
 ```lua
 setup({})                                                 -- 默认：本机装了的全接
@@ -910,6 +911,11 @@ setup({ native = { gopls = { cmd = { "/opt/gopls" } } } }) -- 覆盖命令等字
 
 只对 executable 的预设写 `vim.lsp.config` + `vim.lsp.enable`；同名客户端用户已配过就不覆盖。
 具体接上了哪个、哪个缺命令，看 `:checkhealth zedext` 的 `native=` 一行，或 `:ZedExt info`。
+
+`tailwindcss` 是 Zed 内置支持的 Tailwind（内置适配器，不是扩展）：插件不代装 LSP，先
+`npm i -g @tailwindcss/language-server`；没装就在 `native.state` 里记
+`missing:tailwindcss-language-server` 并安静跳过。它是附加服务器，和该语言自己的 LSP 并存
+（`.vue` 上 `vue_ls` 与它一起挂），所以不占 filetype：`.php` 仍走 `zedext-php` 扩展。
 
 `vue_ls` 还要求本机有 typescript：它在 `initialize` 时**无条件**读
 `initializationOptions.typescript.tsdk`。插件从当前 buffer / cwd 向上找 `node_modules/typescript`，

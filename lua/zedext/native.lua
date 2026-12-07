@@ -59,6 +59,37 @@ M.PRESETS = {
     filetypes = { "css", "scss", "less" },
     root_markers = { ".git" },
   },
+  -- Zed 内置的 Tailwind 支持（不是扩展）：它替你拉起 npm 包
+  -- `@tailwindcss/language-server` 的 `tailwindcss-language-server --stdio`，挂在这些语言上。
+  -- 它是**附加**服务器：Zed 让它和该语言自己的 LSP 并存（`.vue` 上 vue_ls 与它同时在），
+  -- 所以标 extra——native = true 照样开、也能按名字覆盖，但不参与 preset_for：
+  -- `.php` 该跑 zedext-php 还是跑，`:ZedExt info` 的归因也不被它抢走。
+  tailwindcss = {
+    cmd = { "tailwindcss-language-server", "--stdio" },
+    filetypes = {
+      "astro",
+      "css",
+      "eruby",
+      "heex",
+      "html",
+      "javascript",
+      "javascriptreact",
+      "php",
+      "svelte",
+      "typescript",
+      "typescriptreact",
+      "vue",
+    },
+    root_markers = {
+      "tailwind.config.js",
+      "tailwind.config.cjs",
+      "tailwind.config.mjs",
+      "tailwind.config.ts",
+      "package.json",
+      ".git",
+    },
+    extra = true,
+  },
 }
 
 --- 客户端名 → 状态：enabled | missing:<命令> | user-config | disabled。
@@ -72,12 +103,15 @@ M.registered = {}
 M.active = false
 
 --- 语言名（filetype）与客户端名都能作为开关的 key。
+--- 附加预设（`extra`）只认客户端名：`vue = true` 必须落到 vue_ls，不能被 tailwindcss 抢走。
 local function key_index()
   local index = {}
   for name, preset in pairs(M.PRESETS) do
     index[name] = name
-    for _, ft in ipairs(preset.filetypes) do
-      index[ft] = index[ft] or name
+    if preset.extra ~= true then
+      for _, ft in ipairs(preset.filetypes) do
+        index[ft] = index[ft] or name
+      end
     end
   end
   return index
@@ -184,11 +218,11 @@ function M.enable(name, overrides)
       { typescript = { tsdk = tsdk } }
     )
   end
-  -- root_markers / needs_tsdk 是本插件自己的字段，其余整份交给 vim.lsp.config
+  -- root_markers / needs_tsdk / extra 是本插件自己的字段，其余整份交给 vim.lsp.config
   -- （用户覆盖的 init_options / settings / handlers 等也一起透传）。
   local client_cfg = {}
   for key, value in pairs(cfg) do
-    if key ~= "root_markers" and key ~= "needs_tsdk" then
+    if key ~= "root_markers" and key ~= "needs_tsdk" and key ~= "extra" then
       client_cfg[key] = value
     end
   end
@@ -255,9 +289,18 @@ function M.setup(cfg)
 end
 
 --- 覆盖某个 filetype 的预设名（没有就 nil）。
+--- 附加预设（`extra`，目前只有 tailwindcss）不算：它跟着该语言一起挂，不代表接管。
+--- 同档按名字排序取靠前的那个，结果不随 pairs 顺序变（claims / info / 按语言名开关都靠它）。
 function M.preset_for(filetype)
+  local names = {}
   for name, preset in pairs(M.PRESETS) do
-    if vim.tbl_contains(preset.filetypes, filetype) then
+    if preset.extra ~= true then
+      names[#names + 1] = name
+    end
+  end
+  table.sort(names)
+  for _, name in ipairs(names) do
+    if vim.tbl_contains(M.PRESETS[name].filetypes, filetype) then
       return name
     end
   end

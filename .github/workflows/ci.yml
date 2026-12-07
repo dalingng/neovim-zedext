@@ -58,6 +58,8 @@ jobs:
       - run: nvim --headless -u NONE -l tests/lua/defaults.lua
       # vue_ls 的 tsdk 解析：项目内 / 服务器旁边 / 都找不到（不 enable、不 notify）。
       - run: nvim --headless -u NONE -l tests/lua/native-vue.lua
+      # tailwindcss 附加预设：字段与 Zed 语言表一致、缺二进制安静跳过、不接管 filetype。
+      - run: nvim --headless -u NONE -l tests/lua/native-tailwind.lua
       # native 已接管的 filetype 不再跑扩展：不 resolve、不 notify、不挂第二个客户端。
       - run: nvim --headless -u NONE -l tests/lua/auto-native.lua
       # gd/gD 多结果走浮窗（不开 quickfix）+ picker 预览/分屏。

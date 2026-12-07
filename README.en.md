@@ -493,6 +493,7 @@ require("zedext").setup({
 | `yaml_ls` | `yaml-language-server --stdio` | yaml | `.git` |
 | `jsonls` | `vscode-json-language-server --stdio` | json / jsonc | `.git` |
 | `cssls` | `vscode-css-language-server --stdio` | css / scss / less | `.git` |
+| `tailwindcss` | `tailwindcss-language-server --stdio` | astro / css / eruby / heex / html / js / jsx / php / svelte / ts / tsx / vue | `tailwind.config.{js,cjs,mjs,ts}`, `package.json`, `.git` |
 
 - Only presets with `vim.fn.executable(cmd[1]) == 1` get `vim.lsp.config` + `vim.lsp.enable`; **not
   installed means skipped**, and the `native=` line of `:checkhealth zedext` (as does `:ZedExt info`)
@@ -507,6 +508,13 @@ require("zedext").setup({
   `<script>` TypeScript features to a client-side tsserver (in VS Code, `@vue/typescript-plugin`);
   Neovim has no such mechanism, so hover / `gd` / `grr` silently come back empty. To switch it back,
   write `native = { vue_ls = { init_options = { vue = { hybridMode = true } } } }` yourself.
+- `tailwindcss` is the Tailwind support Zed ships **built in** (a built-in adapter, not an
+  extension): the plugin does not install the LSP for you, so run
+  `npm i -g @tailwindcss/language-server` first; without it the preset is skipped quietly as
+  `missing:tailwindcss-language-server`. It is an **add-on** server — it runs alongside that
+  language's own LSP (`.vue` gets `vue_ls` and this one at once), so it never takes over a filetype:
+  `.php` still goes through the `zedext-php` extension and `:ZedExt info` still attributes the buffer
+  to the main preset.
 - If you already configured a client with the same name in `vim.lsp.config` (your own `gopls`, say), it is
   **not overridden**; the two do not fight.
 - `root_dir` uses a function: project markers → file directory → cwd, so even a single file (no `go.mod`)

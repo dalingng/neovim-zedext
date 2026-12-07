@@ -441,6 +441,7 @@ require("zedext").setup({
 | `yaml_ls` | `yaml-language-server --stdio` | yaml | `.git` |
 | `jsonls` | `vscode-json-language-server --stdio` | json / jsonc | `.git` |
 | `cssls` | `vscode-css-language-server --stdio` | css / scss / less | `.git` |
+| `tailwindcss` | `tailwindcss-language-server --stdio` | astro / css / eruby / heex / html / js / jsx / php / svelte / ts / tsx / vue | `tailwind.config.{js,cjs,mjs,ts}`、`package.json`、`.git` |
 
 - 只对 `vim.fn.executable(cmd[1]) == 1` 的预设 `vim.lsp.config` + `vim.lsp.enable`；**没装就跳过**，
   `:checkhealth zedext` 的 `native=` 那行会写「缺 gopls」，`:ZedExt info` 也一样。
@@ -452,6 +453,10 @@ require("zedext").setup({
   TS 功能转交给客户端侧 tsserver（VS Code 由 `@vue/typescript-plugin` 提供），Neovim 没有这个机制，
   hover / `gd` / `grr` 就静默返回空。想改回来自己写
   `native = { vue_ls = { init_options = { vue = { hybridMode = true } } } }`。
+- `tailwindcss` 是 Zed **内置**支持的 Tailwind（不是扩展，是内置适配器）：插件不代装 LSP，
+  先 `npm i -g @tailwindcss/language-server`；没装就 `missing:tailwindcss-language-server` 安静跳过。
+  它是**附加**服务器——和该语言自己的 LSP 并存（`.vue` 上 `vue_ls` 与它一起挂），所以不占 filetype：
+  `.php` 仍走 `zedext-php` 扩展，`:ZedExt info` 的归因也给主预设。
 - 你已经在 `vim.lsp.config` 里配过同名客户端（比如自己调的 `gopls`）就**不覆盖**，两边不打架。
 - `root_dir` 用函数找根：项目标记 → 文件所在目录 → cwd，单文件（没有 `go.mod`）也能起。
 - 两套路径互不干扰：`.toml` 仍由 `zedext-toml` 接管，`.go` 由原生预设接管。

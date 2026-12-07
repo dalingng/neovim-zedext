@@ -31,17 +31,35 @@ return {
 
 **2. 装 `zdext` CLI**（插件本身不带二进制，得单独放一个）：
 
+Linux / macOS 一条命令（不需要 Rust，装到 `${ZDEXT_BIN_DIR:-$HOME/.local/bin}`）：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
+```
+
+插件只在 `<插件目录>/bin/zdext`、`<插件目录>/target/release/zdext` 找 CLI，**不搜 `PATH`**——装到
+`~/.local/bin` 时要么 `setup({ bin = vim.fn.exepath("zdext") })`，要么直接把 CLI 装进插件目录：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh \
+  | bash -s -- --bin-dir ~/.local/share/nvim/lazy/neovim-zedext/bin
+```
+
+手动下预编译包（`<version>` 是 tag 去掉 v，`<target>` 见下面的对照表）：
+
 ```sh
 # lazy.nvim 的插件目录（vim.pack / packer 等换成各自路径）
 PLUGIN=~/.local/share/nvim/lazy/neovim-zedext
 mkdir -p "$PLUGIN/bin"
-
-# <version> 是 tag 去掉 v，<target> 见下面的对照表
-curl -fsSLO https://github.com/<owner>/<repo>/releases/download/v<version>/zdext-<version>-x86_64-unknown-linux-gnu.tar.gz
+curl -fsSLO https://github.com/dalingng/neovim-zedext/releases/download/v<version>/zdext-<version>-x86_64-unknown-linux-gnu.tar.gz
 tar -xzf zdext-<version>-x86_64-unknown-linux-gnu.tar.gz -C "$PLUGIN/bin/"
 chmod +x "$PLUGIN/bin/zdext"
+```
 
-nvim --headless "+lua print(vim.inspect(require('zedext.config').find_bin()))" +qa   # 应打印上面的路径
+装完确认插件找得到（打印 `nil` 就是没指对）：
+
+```sh
+nvim --headless "+lua print(vim.inspect(require('zedext.config').find_bin()))" +qa
 ```
 
 **3. 呼出选择器装语言扩展**：
@@ -240,6 +258,29 @@ require("zedext").setup({})
 
 ### 2. CLI（预编译二进制）
 
+#### 用脚本装（Linux / macOS，推荐）
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
+```
+
+脚本做四件事：探测 OS / 架构 → 从 Releases 下 `zdext-<version>-<target>.tar.gz` → 用同目录的
+`sha256sums.txt` 校验（macOS 没 `sha256sum` 时自动用 `shasum -a 256`）→ 把 `zdext` 放进
+`${ZDEXT_BIN_DIR:-$HOME/.local/bin}`。**不 sudo、不写系统目录、不改 `.bashrc`/`.zshrc`**；目标目录不在
+`PATH` 里只打印一条 export 提示，装完会打印卸载方法。
+
+- 支持四个 target（与 `.github/workflows/release.yml` 一致）：Linux x86_64 / arm64、macOS Intel /
+  Apple Silicon；**Windows 不支持**，走下面的手动方式取 `.zip`。
+- 参数：`--version <X>`（`1.2.3` 或 `v1.2.3` 都认）、`--bin-dir <目录>`、`--dry-run`（只打印解析出的
+  os / arch / target / 下载 URL / 安装路径）、`--help`。走管道传参要带 `-s --`：
+  `... | bash -s -- --version 0.1.0`。
+- 脚本只装 CLI，**Neovim 插件还是用 lazy.nvim / vim.pack 装**；插件不搜 `PATH`，装到 `~/.local/bin`
+  要么 `setup({ bin = vim.fn.exepath("zdext") })`，要么 `--bin-dir` 指到插件的 `bin/`。
+- 校验不过、版本不存在、平台不支持、下载失败都会打印可照做的错误并退出非 0，不会留下半个二进制。
+- 卸载：`rm <bin-dir>/zdext`。
+
+#### 手动下包
+
 从 Releases 页取对应平台的包（`zdext-<version>-<target>.tar.gz`，Windows 是 `.zip`）：
 
 | 平台 | `<target>` |
@@ -254,8 +295,8 @@ require("zedext").setup({})
 # 以 x86_64 Linux + lazy.nvim 为例（<version> 是 tag 去掉 v）
 PLUGIN=~/.local/share/nvim/lazy/neovim-zedext
 cd /tmp
-curl -fsSLO https://github.com/<owner>/<repo>/releases/download/v<version>/zdext-<version>-x86_64-unknown-linux-gnu.tar.gz
-curl -fsSLO https://github.com/<owner>/<repo>/releases/download/v<version>/sha256sums.txt
+curl -fsSLO https://github.com/dalingng/neovim-zedext/releases/download/v<version>/zdext-<version>-x86_64-unknown-linux-gnu.tar.gz
+curl -fsSLO https://github.com/dalingng/neovim-zedext/releases/download/v<version>/sha256sums.txt
 sha256sum -c sha256sums.txt        # macOS：shasum -a 256 -c sha256sums.txt
 mkdir -p "$PLUGIN/bin" && tar -xzf zdext-<version>-x86_64-unknown-linux-gnu.tar.gz -C "$PLUGIN/bin/"
 ```

@@ -11,6 +11,25 @@ neovim-zedext 把 Zed 的语言类扩展（wasm）翻译成 Neovim 的 LSP 配�
 
 ## 安装
 
+### 一键安装脚本（Linux / macOS）
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
+```
+
+脚本探测 OS / 架构，从本仓库 Releases 下 `zdext-<version>-<target>.tar.gz`，按同目录的
+`sha256sums.txt` 校验（macOS 没有 `sha256sum` 时用 `shasum -a 256`），再把 `zdext` 放进
+`${ZDEXT_BIN_DIR:-$HOME/.local/bin}`。不 sudo、不写系统目录、不改 shell 配置文件。
+
+- 只支持 `release.yml` 真产出的四个 target：Linux x86_64 / arm64、macOS Intel / Apple Silicon；
+  Windows 用下一节的 `.zip` 手动装。
+- `--version <X>`（`1.2.3` / `v1.2.3` 都认）、`--bin-dir <目录>`、`--dry-run`（只打印解析结果）、
+  `--help`；管道传参写成 `... | bash -s -- --version 0.1.0`。
+- **脚本只装 CLI**：Neovim 插件仍用 lazy.nvim / `vim.pack` 装（见 [README](../README.md)）。
+  插件不搜 `PATH`，装到 `~/.local/bin` 时要么 `setup({ bin = vim.fn.exepath("zdext") })`，
+  要么把 CLI 装进插件目录：`... | bash -s -- --bin-dir ~/.local/share/nvim/lazy/neovim-zedext/bin`。
+- 卸载：`rm <bin-dir>/zdext`。
+
 ### 预编译包
 
 从本仓库 Releases 下载对应平台的包（`zdext-<version>-<target>.tar.gz`，Windows 为 `.zip`），

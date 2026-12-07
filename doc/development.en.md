@@ -167,7 +167,7 @@ Fixtures:
   in a temporary directory and hands that to Neovim, which verifies attaching to a real process and
   that nothing is left behind on exit.
 
-Measured locally: all 181 checks ok on Neovim 0.12.4 (180 on 0.11.6), last line `PASSED`, exit code 0.
+Measured locally: all 182 checks ok on Neovim 0.12.4 (181 on 0.11.6), last line `PASSED`, exit code 0.
 
 Three more standalone scripts, also run with `nvim --headless -u NONE -l`:
 

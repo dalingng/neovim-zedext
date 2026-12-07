@@ -140,9 +140,17 @@ end
 reset_presets()
 enable_calls = {}
 setup_defaults({ colors = false }) -- 不传 native：走默认值
+-- vue_ls 额外要本机找得到 typescript（tsdk）；找不到就不启用（native-vue.lua 专门验这条）。
+local function preset_ready(preset)
+  if vim.fn.executable(preset.cmd[1]) ~= 1 then
+    return false
+  end
+  return not preset.needs_tsdk or native.find_tsdk(preset.cmd) ~= nil
+end
+
 local installed = {}
 for name, preset in pairs(native.PRESETS) do
-  if vim.fn.executable(preset.cmd[1]) == 1 then
+  if preset_ready(preset) then
     installed[#installed + 1] = name
   end
 end
@@ -157,7 +165,14 @@ check(
 )
 local states_ok = true
 for name, preset in pairs(native.PRESETS) do
-  local want = vim.fn.executable(preset.cmd[1]) == 1 and "enabled" or ("missing:" .. preset.cmd[1])
+  local want
+  if vim.fn.executable(preset.cmd[1]) ~= 1 then
+    want = "missing:" .. preset.cmd[1]
+  elseif not preset_ready(preset) then
+    want = "missing:typescript(tsdk)"
+  else
+    want = "enabled"
+  end
   if native.state[name] ~= want then
     states_ok = false
   end

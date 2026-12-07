@@ -901,6 +901,12 @@ setup({ native = { gopls = { cmd = { "/opt/gopls" } } } }) -- 覆盖命令等字
 只对 executable 的预设写 `vim.lsp.config` + `vim.lsp.enable`；同名客户端用户已配过就不覆盖。
 具体接上了哪个、哪个缺命令，看 `:checkhealth zedext` 的 `native=` 一行，或 `:ZedExt info`。
 
+`vue_ls` 还要求本机有 typescript：它在 `initialize` 时**无条件**读
+`initializationOptions.typescript.tsdk`。插件从当前 buffer / cwd 向上找 `node_modules/typescript`，
+再从 `vue-language-server` 所在目录向上找；两处都找不到就跳过这个预设——打开 `.vue` 安静降级
+（不弹 init 错误），`:ZedExt info` 写「缺 typescript」。自己显式给了
+`native = { vue_ls = { init_options = { typescript = { tsdk = "..." } } } }` 的以你的为准。
+
 ## 补全（默认开）
 
 LSP 的候选原来只到「数据层」：`vim.lsp.completion.enable` 没被调用、0.12 的 `'autocomplete'`

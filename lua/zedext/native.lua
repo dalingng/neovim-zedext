@@ -33,6 +33,11 @@ M.PRESETS = {
     cmd = { "vue-language-server", "--stdio" },
     filetypes = { "vue" },
     root_markers = { "package.json", ".git" },
+    -- @vue/language-server 2.x 在 initialize 里无条件读
+    -- initializationOptions.typescript.tsdk，不给就在 initialize 阶段抛
+    -- "Cannot read properties of undefined (reading 'typescript')"。
+    -- 具体目录在这里按本机解析（见 M.find_tsdk），解析不到就不启用。
+    needs_tsdk = true,
   },
   yaml_ls = {
     cmd = { "yaml-language-server", "--stdio" },
@@ -86,6 +91,46 @@ local function root_dir_fn(markers)
   end
 end
 
+--- 从 dir 逐级向上找 node_modules/typescript（含 dir 本身），找到返回 lib 目录。
+local function tsdk_upwards(dir)
+  if dir == nil or dir == "" then
+    return nil
+  end
+  local current = vim.fs.normalize(dir)
+  while current ~= nil and current ~= "" do
+    local lib = vim.fs.joinpath(current, "node_modules", "typescript", "lib")
+    if vim.fn.filereadable(vim.fs.joinpath(lib, "typescript.js")) == 1 then
+      return lib
+    end
+    local parent = vim.fs.dirname(current)
+    current = (parent ~= current) and parent or nil
+  end
+  return nil
+end
+
+--- vue_ls 要的 tsdk（typescript 的 lib 目录），找不到返回 nil。
+--- 顺序：当前 buffer 目录 → cwd（都逐级向上找 node_modules/typescript）→
+--- 服务器可执行文件真实路径旁边（dsh-lsp 这类把依赖装在服务器目录里的装法）。
+function M.find_tsdk(cmd)
+  local starts = {}
+  local bufname = vim.api.nvim_buf_get_name(0)
+  if bufname ~= "" then
+    starts[#starts + 1] = vim.fs.dirname(bufname)
+  end
+  starts[#starts + 1] = vim.fn.getcwd()
+  for _, dir in ipairs(starts) do
+    local lib = tsdk_upwards(dir)
+    if lib ~= nil then
+      return lib
+    end
+  end
+  local exe = vim.fn.exepath(cmd and cmd[1] or "")
+  if exe ~= "" then
+    return tsdk_upwards(vim.fs.dirname(vim.fn.resolve(exe)))
+  end
+  return nil
+end
+
 --- 注册并启用一个预设。返回 true 表示这次真的 enable 了。
 function M.enable(name, overrides)
   local preset = M.PRESETS[name]
@@ -115,11 +160,35 @@ function M.enable(name, overrides)
     M.state[name] = "user-config"
     return false
   end
-  vim.lsp.config(name, {
-    cmd = cfg.cmd,
-    filetypes = cfg.filetypes,
-    root_dir = root_dir_fn(cfg.root_markers),
-  })
+  -- 服务器初始化必需的本机路径（目前只有 vue_ls 的 tsdk）：解析不到就不启用，
+  -- 安静降级——调用方不许在这里 notify。
+  if cfg.needs_tsdk then
+    local given = cfg.init_options and cfg.init_options.typescript
+    local tsdk = type(given) == "table" and given.tsdk or nil
+    if type(tsdk) ~= "string" or tsdk == "" then
+      tsdk = M.find_tsdk(cfg.cmd)
+    end
+    if tsdk == nil then
+      M.state[name] = "missing:typescript(tsdk)"
+      return false
+    end
+    cfg.init_options = vim.tbl_deep_extend(
+      "force",
+      {},
+      cfg.init_options or {},
+      { typescript = { tsdk = tsdk } }
+    )
+  end
+  -- root_markers / needs_tsdk 是本插件自己的字段，其余整份交给 vim.lsp.config
+  -- （用户覆盖的 init_options / settings / handlers 等也一起透传）。
+  local client_cfg = {}
+  for key, value in pairs(cfg) do
+    if key ~= "root_markers" and key ~= "needs_tsdk" then
+      client_cfg[key] = value
+    end
+  end
+  client_cfg.root_dir = root_dir_fn(cfg.root_markers)
+  vim.lsp.config(name, client_cfg)
   vim.lsp.enable(name)
   M.registered[name] = cfg.cmd
   M.state[name] = "enabled"
@@ -201,6 +270,9 @@ function M.hint(filetype)
     return name .. " 已启用"
   elseif state == "user-config" then
     return name .. " 走你自己的配置"
+  elseif state == "missing:typescript(tsdk)" then
+    return name
+      .. " 缺 typescript（`.vue` 找不到 tsdk：装进项目或服务器旁边后重跑 :ZedExt setup）"
   elseif state ~= nil and state:match("^missing:") then
     local command = state:sub(#"missing:" + 1)
     return ("%s 没装（缺 %s）"):format(name, command)

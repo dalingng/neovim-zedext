@@ -850,23 +850,41 @@ check(
 )
 reset_lsp_config("gopls")
 
--- ② 补：native = true 时本机装了的那几个都注册（没装就跳过，CI 上不能假红）
-local installed_native = 0
+-- ② 补：native = true 时本机装了的那几个都注册（没装就跳过，CI 上不能假红）。
+-- vue_ls 还要本机找得到 typescript（tsdk），找不到就不启用；这条由 native-vue.lua 专门验。
+local function expect_enabled(preset)
+  if vim.fn.executable(preset.cmd[1]) ~= 1 then
+    return false
+  end
+  return not preset.needs_tsdk or native.find_tsdk(preset.cmd) ~= nil
+end
+
+local expected_native = {}
 enable_calls = {}
 zedext.setup(base_opts({ native = true }))
 for name, preset in pairs(native.PRESETS) do
-  if vim.fn.executable(preset.cmd[1]) == 1 then
-    installed_native = installed_native + 1
+  if expect_enabled(preset) then
+    expected_native[#expected_native + 1] = name
     if vim.lsp.config[name] == nil then
       check(("native = true 时注册了本机已装的 %s"):format(name), false, name)
     end
   end
 end
 check(
-  "native = true 注册的预设数 = 本机已装数",
-  #enable_calls == installed_native,
-  ("已装 %d，enable 调用 %d"):format(installed_native, #enable_calls)
+  "native = true 注册的预设数 = 本机已装且能启用的数",
+  #enable_calls == #expected_native,
+  ("预期 %d，enable 调用 %d"):format(#expected_native, #enable_calls)
 )
+local missing_bad = {}
+for name, preset in pairs(native.PRESETS) do
+  if not expect_enabled(preset) then
+    local state = native.state[name] or ""
+    if state:match("^missing:") == nil then
+      missing_bad[#missing_bad + 1] = name .. "=" .. state
+    end
+  end
+end
+check("没启用的预设都记成 missing:<原因>", #missing_bad == 0, vim.inspect(missing_bad))
 for name in pairs(native.PRESETS) do
   reset_lsp_config(name)
 end

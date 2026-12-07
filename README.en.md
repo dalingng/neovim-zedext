@@ -494,6 +494,12 @@ require("zedext").setup({
 - Only presets with `vim.fn.executable(cmd[1]) == 1` get `vim.lsp.config` + `vim.lsp.enable`; **not
   installed means skipped**, and the `native=` line of `:checkhealth zedext` (as does `:ZedExt info`)
   reports "missing gopls".
+- `vue_ls` also needs typescript installed here: the server reads
+  `initializationOptions.typescript.tsdk` **unconditionally** during `initialize`. The plugin searches
+  upward from the current buffer / cwd for `node_modules/typescript`, then upward from the
+  `vue-language-server` directory; if neither has it, the preset is skipped (opening a `.vue` file
+  degrades quietly, no init error) and `:ZedExt info` says "missing typescript". An explicit `tsdk`
+  you pass wins.
 - If you already configured a client with the same name in `vim.lsp.config` (your own `gopls`, say), it is
   **not overridden**; the two do not fight.
 - `root_dir` uses a function: project markers → file directory → cwd, so even a single file (no `go.mod`)

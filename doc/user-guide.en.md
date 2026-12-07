@@ -997,6 +997,13 @@ name that the user already configured is never overwritten. `:checkhealth zedext
 its `native=` line (enabled / missing command / your own config); `:ZedExt info` does the same per
 buffer.
 
+`vue_ls` additionally requires typescript installed here: during `initialize` it reads
+`initializationOptions.typescript.tsdk` **unconditionally**. The plugin searches upward from the
+current buffer / cwd for `node_modules/typescript`, then upward from the `vue-language-server`
+directory; if neither has it the preset is skipped — opening a `.vue` file degrades quietly (no init
+error) and `:ZedExt info` says "missing typescript". An explicit
+`native = { vue_ls = { init_options = { typescript = { tsdk = "..." } } } }` wins.
+
 ## Completion (on by default)
 
 LSP candidates used to stop at the "data layer": `vim.lsp.completion.enable` was never called and

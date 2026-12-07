@@ -442,6 +442,10 @@ require("zedext").setup({
 
 - 只对 `vim.fn.executable(cmd[1]) == 1` 的预设 `vim.lsp.config` + `vim.lsp.enable`；**没装就跳过**，
   `:checkhealth zedext` 的 `native=` 那行会写「缺 gopls」，`:ZedExt info` 也一样。
+- `vue_ls` 还要求本机有 typescript：服务器 `initialize` 时**无条件**读
+  `initializationOptions.typescript.tsdk`。插件从当前 buffer / cwd 向上找 `node_modules/typescript`，
+  再从 `vue-language-server` 所在目录向上找；两处都找不到就跳过这个预设（打开 `.vue` 安静降级、
+  不弹 init 错误），`:ZedExt info` 写「缺 typescript」。自己显式给了 `tsdk` 的以你的为准。
 - 你已经在 `vim.lsp.config` 里配过同名客户端（比如自己调的 `gopls`）就**不覆盖**，两边不打架。
 - `root_dir` 用函数找根：项目标记 → 文件所在目录 → cwd，单文件（没有 `go.mod`）也能起。
 - 两套路径互不干扰：`.toml` 仍由 `zedext-toml` 接管，`.go` 由原生预设接管。

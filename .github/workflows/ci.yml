@@ -56,6 +56,8 @@ jobs:
       - run: nvim --headless -u NONE -l tests/lua/run.lua
       # 默认值锚点：native / colors 默认开，colors 三档与明暗跟随。
       - run: nvim --headless -u NONE -l tests/lua/defaults.lua
+      # vue_ls 的 tsdk 解析：项目内 / 服务器旁边 / 都找不到（不 enable、不 notify）。
+      - run: nvim --headless -u NONE -l tests/lua/native-vue.lua
       # 主题索引缓存：命中时不读主题文件，改/增/换目录要失效，垃圾或只读缓存不抛错不 notify。
       - run: nvim --headless -u NONE -l tests/lua/colors-index.lua
       # :checkhealth 的 setup 检查（未调 setup() 必须 warn，调过之后带出 auto_enable/native）。

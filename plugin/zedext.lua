@@ -18,12 +18,13 @@ vim.api.nvim_create_user_command("ZedExt", function(args)
     require("zedext.colors").command(rest ~= "" and rest or nil)
     return
   end
-  require("zedext.list").pick()
+  -- `:ZedExt` 与 `:ZedExt install` 都开安装窗口（分类 / 输入过滤 / 已装筛选）
+  require("zedext.install_window").open()
 end, {
-  desc = "Zed 扩展白名单：安装 / 启用 / 停用（:ZedExt refresh 清解析缓存，"
+  desc = "Zed 扩展安装窗口：分类页签 / 输入过滤 / 已装筛选（:ZedExt refresh 清解析缓存，"
     .. ":ZedExt info 看当前 buffer 的语言状态，:ZedExt colors 用 Zed 主题配色）",
   nargs = "?",
   complete = function()
-    return { "refresh", "info", "colors" }
+    return { "install", "refresh", "info", "colors" }
   end,
 })

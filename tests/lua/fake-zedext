@@ -131,6 +131,18 @@ JSON
     echo '{"id": "demo", "ok": true, "command": "/usr/local/bin/demo_ls"}'
     exit "${FAKE_CHECK_EXIT:-0}"
     ;;
+  catalog)
+    # 市场目录：默认空；FAKE_CATALOG_JSON 覆盖输出，FAKE_CATALOG_UNSUPPORTED=1 模拟旧 CLI。
+    if [ "${FAKE_CATALOG_UNSUPPORTED:-}" = "1" ]; then
+      echo "fake-zedext: unknown command: catalog" >&2
+      exit 2
+    fi
+    if [ -n "${FAKE_CATALOG_JSON:-}" ]; then
+      printf '%s\n' "$FAKE_CATALOG_JSON"
+    else
+      printf '%s\n' '{"extensions":[]}'
+    fi
+    ;;
   --version)
     echo "zedext 0.1.0-fake"
     ;;

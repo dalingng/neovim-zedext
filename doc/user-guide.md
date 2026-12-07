@@ -181,9 +181,12 @@ require("zedext").setup()
 
 最小流程：
 
-1. `:ZedExt`（或 `<leader>zx`）打开白名单列表，输入关键字过滤；
-2. 选「安装 / 更新」→ 下载 wasm、校验 sha256、解包到 `data_dir`；
-3. 再选「启用」→ 解析出 LSP 命令并写 `vim.lsp.config("zedext-<id>")`；
+1. `:ZedExt`（或 `<leader>zx`）打开安装窗口：`<Tab>` 或 `1/2/3` 切 `language` / `dap` / `snippets`，
+   直接打字实时过滤（匹配 `id` 或名称，大小写不敏感）；
+2. `<C-e>` 切「全部 / 只看已装 / 只看未装」，`<CR>` 在未装条目上直接安装（下载 wasm、校验
+   sha256、解包到 `data_dir`），装完该行变 `✓`、窗口不关；
+3. `<CR>` 在已装条目上进动作菜单：启用 / 停用 / 更新（启用 = 解析 LSP 命令并写
+   `vim.lsp.config("zedext-<id>")`）；
 4. 打开对应文件 → 客户端 attach，补全 / 诊断来自扩展声明的那个 LSP。
 
 扩展依赖的 LSP 必须已在 `PATH`：比如用 `toml` 扩展前先装 `taplo`
@@ -632,7 +635,7 @@ require("zedext").setup({ colors = {                          -- 表形式：覆
 
 | 键 | 作用 |
 |---|---|
-| `<leader>zx` | 扩展列表（安装 / 启用 / 停用） |
+| `<leader>zx` | 安装窗口（分类 / 输入过滤 / 已装筛选） |
 | `<leader>zr` | 清空解析缓存 |
 | `<leader>zh` | `:checkhealth zedext` |
 
@@ -669,6 +672,31 @@ setup({ keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } }
 ```
 
 键位只在 `setup()` 里建，重复调用幂等；`plugin/zedext.lua` 加载时不会覆盖用户映射。
+
+### 安装窗口内键位
+
+`:ZedExt`（或 `<leader>zx`）打开的窗口里，键位都是 buffer-local
+（`maparg(..., true).buffer == 1`）：
+
+| 键 | 作用 |
+|---|---|
+| `<Tab>` | 循环切分类：`language` → `dap` → `snippets` |
+| `1` `2` `3` | 直达对应分类（列表模式下按） |
+| 直接输入 | 实时过滤：匹配 `id` 或 `name`，子串、大小写不敏感；`<BS>` 删字符 |
+| `<C-e>` | 已装三态筛选：全部 → 只看已装 → 只看未装（状态行显示当前态） |
+| `<C-n>` / `<C-p>`（或 `↑` / `↓`） | 移动选中项 |
+| `<CR>` | 未装：直接安装并刷新该行；已装：动作菜单（启用 / 停用 / 更新） |
+| `<Esc>` | 退出输入，回到列表模式 |
+| `<Esc>` / `q`（列表模式） | 关闭窗口 |
+| `(none)` | 该分类没有条目时列表区的占位文案 |
+
+> 已装筛选是 `<C-e>` 而不是 `<C-i>`：`<C-i>` 与 `<Tab>` 在终端里是同一个键码（0x09），
+> 没法同时绑两个动作。
+
+条目按状态分色：已装绿（`ZedExtInstalled`）、不可用红（`ZedExtUnavailable`）、未准入黄
+（`ZedExtPending`）；三个组默认链接到 `DiagnosticOk` / `DiagnosticError` / `DiagnosticWarn`，
+可自行覆盖。目录数据来自 `zedext plugin catalog --json`；CLI 太旧没有这条命令时回退
+`plugin list --json`，分类只剩 `language`，装过哪个用 `data_dir/extensions/<id>` 现判。
 
 ### 引用列表与代码动作
 

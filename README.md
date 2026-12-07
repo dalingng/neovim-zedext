@@ -280,9 +280,9 @@ Plug 'dalingng/neovim-zedext', { 'do': 'bash install.sh --bin-dir ./bin' }
 ### 装一个语言扩展（完整流程）
 
 ```
-1) :ZedExt（或 <leader>zx）      → 弹出可筛选列表，输入关键字过滤，<CR> 选中
-2) 选「安装 / 更新」              → 下载扩展 wasm、校验 sha256、解包到 data_dir
-3) 再 :ZedExt → 选「启用」        → 解析出 LSP 命令，写 vim.lsp.config("zedext-<id>") 并 enable
+1) :ZedExt（或 <leader>zx）      → 安装窗口：<Tab> 或 1/2/3 切分类，直接打字实时过滤
+2) 挑一个未装的，<CR>            → 直接安装：下载 wasm、校验 sha256、解包（装完行变 ✓，窗口不关）
+3) 再 <CR> 这条已装条目          → 动作菜单：启用 / 停用 / 更新（启用 = 解析 LSP 命令并 enable）
 4) 打开对应文件                  → 客户端 attach，补全/诊断来自扩展声明的那个 LSP
 ```
 
@@ -294,7 +294,8 @@ LSP 不在 PATH 时 `enable` 会报 `lsp_missing`（退出码 6）并给出缺�
 
 ### 命令与 API
 
-- `:ZedExt` — 白名单列表，选扩展后「安装 / 更新」或「启用 / 停用」。
+- `:ZedExt`（`:ZedExt install` 同义）— 安装窗口：分类页签 / 打字过滤 / 已装三态筛选（`<C-e>`）；
+  `<CR>` 未装直接装、已装进动作菜单（启用 / 停用 / 更新），键位见用户指南「安装窗口内键位」。
 - `:ZedExt colors [主题名]` — 用 Zed 主题配 Neovim 配色：无参弹主题浮窗（选中立即生效），
   带名字直接应用；见「配色」。
 - `:ZedExt refresh` — 清空已解析结果缓存（装好 LSP 或更新扩展后重解析用）。
@@ -459,7 +460,7 @@ nvim-lspconfig；清单见上文「能覆盖哪些语言，覆盖不了哪些」
 
 | 键位 | 动作 |
 |---|---|
-| `<leader>zx` | 扩展列表：安装 / 启用 / 停用（`:ZedExt`） |
+| `<leader>zx` | 安装窗口：分类 / 输入过滤 / 已装筛选（`:ZedExt`） |
 | `<leader>zr` | 清空解析缓存（`:ZedExt refresh`） |
 | `<leader>zh` | `:checkhealth zedext` |
 

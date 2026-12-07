@@ -68,23 +68,51 @@ check(
   exts ~= nil and #exts == 2 and exts[1].id == "demo" and exts[2].status == "rejected"
 )
 
--- :ZedExt 列表可见（stub vim.ui.select；默认走内置浮窗，这里显式指定 ui_select 后端）
-local captured
+-- :ZedExt / :ZedExt install 打开安装窗口（分类 / 输入过滤 / 已装筛选在
+-- e2e-install-window.lua 里细测）；这里只验契约：开窗、行文案带 pending / rejected 标记。
 local orig_select = vim.ui.select
-vim.ui.select = function(items, opts)
-  captured = { items = items, prompt = opts.prompt }
-end
-zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false, picker = "ui_select" })
-vim.cmd("ZedExt")
+vim.env.FAKE_CATALOG_JSON = vim.json.encode({
+  extensions = {
+    {
+      id = "demo",
+      name = "Demo",
+      version = "0.1.0",
+      abi = "0.7.0",
+      categories = { "language" },
+      installed = false,
+      status = "pending",
+      reason = vim.NIL,
+    },
+    {
+      id = "olddemo",
+      name = "Old Demo",
+      version = "0.0.1",
+      abi = "0.0.6",
+      categories = { "language" },
+      installed = false,
+      status = "rejected",
+      reason = vim.NIL,
+    },
+  },
+})
+local window = require("zedext.install_window").open()
 check(
-  ":ZedExt 列表可见且带 pending / rejected 标记",
-  captured ~= nil
-    and #captured.items == 2
-    and captured.items[1].text:find("未准入") ~= nil
-    and captured.items[2].text:find("ABI 不兼容") ~= nil,
-  captured and captured.items[2] and captured.items[2].text
+  ":ZedExt 打开安装窗口（editor 相对浮窗）",
+  window ~= nil and vim.api.nvim_win_get_config(window.win).relative == "editor",
+  window and vim.inspect(vim.api.nvim_win_get_config(window.win))
 )
-vim.ui.select = orig_select
+local rows = window and window.labels() or {}
+check(
+  "窗口行文案带 pending / rejected 标记",
+  #rows == 2
+    and rows[1]:find("未准入", 1, true) ~= nil
+    and rows[2]:find("ABI 不兼容", 1, true) ~= nil,
+  vim.inspect(rows)
+)
+if window then
+  window.close()
+end
+vim.env.FAKE_CATALOG_JSON = nil
 zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false })
 
 -- enable：resolved -> vim.lsp.config 映射

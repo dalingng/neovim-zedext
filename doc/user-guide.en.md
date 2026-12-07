@@ -205,9 +205,13 @@ require("zedext").setup()
 
 Minimal flow:
 
-1. `:ZedExt` (or `<leader>zx`) opens the allowlist, type a keyword to filter;
-2. pick "Install / Update" → download the wasm, verify sha256, unpack into `data_dir`;
-3. pick "Enable" → resolve the LSP command and write `vim.lsp.config("zedext-<id>")`;
+1. `:ZedExt` (or `<leader>zx`) opens the install window: `<Tab>` or `1/2/3` switches between
+   `language` / `dap` / `snippets`, and typing filters live (matches `id` or name, case-insensitive);
+2. `<C-e>` cycles "all / installed only / not installed only"; `<CR>` on a not-installed entry
+   installs it (download the wasm, verify sha256, unpack into `data_dir`) — the row turns `✓` and the
+   window stays open;
+3. `<CR>` on an installed entry opens the action menu: enable / disable / update (enable = resolve the
+   LSP command and write `vim.lsp.config("zedext-<id>")`);
 4. open the matching file → the client attaches, completion / diagnostics come from the LSP the
    extension declared.
 
@@ -686,7 +690,7 @@ Neovim 0.12 turns treesitter highlighting off by default, enable it in your own 
 
 | key | effect |
 |---|---|
-| `<leader>zx` | extension list (install / enable / disable) |
+| `<leader>zx` | install window (categories / type-to-filter / installed filter) |
 | `<leader>zr` | clear the resolution cache |
 | `<leader>zh` | `:checkhealth zedext` |
 
@@ -726,6 +730,33 @@ setup({ keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } }
 
 Keymaps are only created in `setup()` and repeated calls are idempotent; `plugin/zedext.lua` never
 overrides user mappings when it loads.
+
+### Keys inside the install window
+
+In the window opened by `:ZedExt` (or `<leader>zx`) every mapping is buffer-local
+(`maparg(..., true).buffer == 1`):
+
+| key | effect |
+|---|---|
+| `<Tab>` | cycle category: `language` → `dap` → `snippets` |
+| `1` `2` `3` | jump to a category (in list mode) |
+| type directly | live filter: matches `id` or `name`, substring, case-insensitive; `<BS>` deletes |
+| `<C-e>` | three-state installed filter: all → installed only → not installed only (shown in the status line) |
+| `<C-n>` / `<C-p>` (or `↑` / `↓`) | move the selection |
+| `<CR>` | not installed: install and refresh that row; installed: action menu (enable / disable / update) |
+| `<Esc>` | leave the input line, back to list mode |
+| `<Esc>` / `q` (list mode) | close the window |
+| `(none)` | placeholder text when the category has no entries |
+
+> The installed filter is `<C-e>`, not `<C-i>`: `<C-i>` and `<Tab>` are the same key code (0x09) in a
+> terminal, so one cannot bind two different actions to them.
+
+Rows are colored by status: installed green (`ZedExtInstalled`), unavailable red
+(`ZedExtUnavailable`), pending yellow (`ZedExtPending`); the three groups link to `DiagnosticOk` /
+`DiagnosticError` / `DiagnosticWarn` by default and can be overridden. Catalog data comes from
+`zedext plugin catalog --json`; when the CLI is too old for that command the window falls back to
+`plugin list --json`, the categories shrink to `language`, and installed state is read from
+`data_dir/extensions/<id>`.
 
 ### References list and code actions
 

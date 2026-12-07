@@ -1,4 +1,4 @@
---- :ZedExt 列表 UI：先选扩展，再选动作（安装/启用/停用）。
+--- 扩展条目的文案与动作菜单：安装窗口（install_window.lua）与列表共用，别在两处各写一套。
 local M = {}
 
 local function zedext()
@@ -37,17 +37,44 @@ function M.actions_for(ext)
   return actions
 end
 
-function M.format_extension(ext)
-  local status = ext.status or "unknown"
-  local mark = ""
-  if ext.status == "pending" then
-    mark = "（未准入）"
-  elseif ext.status == "supported" then
-    mark = "（已验证）"
-  elseif ext.status == "rejected" then
-    mark = "（ABI 不兼容，仅作负例）"
+--- 条目的结构化描述：状态文案（已验证 / 未准入 / ABI 不兼容 / CLI 给的 reason）与颜色分组。
+--- catalog 条目与白名单条目（plugin list --json）都能喂进来；`reason` 是 JSON null 时
+--- vim.json.decode 给的是 vim.NIL，这里统一归一成 nil。
+function M.describe(ext)
+  local reason = ext.reason
+  if reason == vim.NIL then
+    reason = nil
   end
-  return string.format("%s (%s) %s · %s%s", ext.id, ext.name, ext.version, status, mark)
+  local status = ext.status or "unknown"
+  local d = {
+    id = ext.id,
+    name = ext.name or "",
+    version = ext.version or "",
+    status = status,
+    installed = ext.installed == true,
+    categories = ext.categories,
+    suffix = "",
+  }
+  if status == "supported" then
+    d.label = "已验证"
+    d.suffix = "（已验证）"
+  elseif status == "pending" then
+    d.label = "未准入"
+    d.suffix = "（未准入）"
+  elseif status == "rejected" then
+    d.label = "ABI 不兼容"
+    d.suffix = "（ABI 不兼容，仅作负例）"
+  elseif type(reason) == "string" and reason ~= "" then
+    d.label = reason
+  end
+  -- 不可用（红）：ABI 拒收，或 CLI 给了能静态判定的原因
+  d.bad = status == "rejected" or (d.label ~= nil and status ~= "supported" and status ~= "pending")
+  return d
+end
+
+function M.format_extension(ext)
+  local d = M.describe(ext)
+  return string.format("%s (%s) %s · %s%s", d.id, d.name, d.version, d.status, d.suffix)
 end
 
 function M.on_pick(ext)
@@ -64,27 +91,9 @@ function M.on_pick(ext)
   end)
 end
 
---- 打开列表；CLI 不可用时给出明确错误。
+--- 打开安装窗口（分类 / 过滤 / 已装筛选都在那边，见 install_window.lua）。
 function M.pick()
-  local extensions, err = zedext().list_extensions()
-  if not extensions then
-    vim.notify("zedext: 读取白名单失败：" .. tostring(err), vim.log.levels.ERROR)
-    return
-  end
-  local items = {}
-  for _, ext in ipairs(extensions) do
-    items[#items + 1] = { ext = ext, text = M.format_extension(ext) }
-  end
-  require("zedext.picker").select(items, {
-    prompt = "Zed 扩展（白名单）",
-    format_item = function(item)
-      return item.text
-    end,
-  }, function(item)
-    if item then
-      M.on_pick(item.ext)
-    end
-  end)
+  require("zedext.install_window").open()
 end
 
 return M

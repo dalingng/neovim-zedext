@@ -304,9 +304,9 @@ and offline manual installs are covered in the [user guide · install](doc/user-
 ### Install a language extension (full flow)
 
 ```
-1) :ZedExt (or <leader>zx)      → fuzzy-filterable list; type to filter, <CR> to select
-2) choose "Install / Update"    → download the extension wasm, verify sha256, unpack into data_dir
-3) :ZedExt again → choose "Enable" → resolve the LSP command, write vim.lsp.config("zedext-<id>") and enable
+1) :ZedExt (or <leader>zx)      → install window: <Tab> or 1/2/3 switches category, type to filter live
+2) pick one that is not installed, <CR> → install it: download wasm, verify sha256, unpack (the row turns ✓, window stays)
+3) <CR> on that installed row   → action menu: enable / disable / update (enable = resolve the LSP command and enable)
 4) open a matching file         → the client attaches; completion/diagnostics come from the extension-declared LSP
 ```
 
@@ -318,7 +318,9 @@ Once installed, run `:ZedExt refresh` to clear the resolve cache, or restart nvi
 
 ### Commands and API
 
-- `:ZedExt` — allowlist picker; after selecting an extension, "Install / Update" or "Enable / Disable".
+- `:ZedExt` (`:ZedExt install` is the same) — install window: category tabs / type-to-filter / three-state
+  installed filter (`<C-e>`); `<CR>` installs an uninstalled extension, and opens the action menu (enable /
+  disable / update) on an installed one. Keys: see "Keys inside the install window" in the user guide.
 - `:ZedExt colors [theme]` — apply a Zed theme to Neovim: with no argument it opens a theme floating
   window (selecting applies immediately); with a name it applies that theme; see "Colors".
 - `:ZedExt refresh` — clear the resolved-result cache (use after installing an LSP or updating extensions).
@@ -498,7 +500,7 @@ through extensions; use nvim-lspconfig. See "Which languages are covered, and wh
 
 | Keymap | Action |
 |---|---|
-| `<leader>zx` | Extension list: install / enable / disable (`:ZedExt`) |
+| `<leader>zx` | Install window: categories / type-to-filter / installed filter (`:ZedExt`) |
 | `<leader>zr` | Clear the resolve cache (`:ZedExt refresh`) |
 | `<leader>zh` | `:checkhealth zedext` |
 

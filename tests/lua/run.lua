@@ -1771,6 +1771,70 @@ do
   )
 end
 
+-- ⑮ CLI 调用不冻结编辑器 + install 后 resolve 缓存失效（#48）。
+do
+  local async_zedext = require("zedext")
+  local tmp = vim.fn.tempname()
+  vim.fn.mkdir(tmp, "p")
+  vim.env.FAKE_INSTALL_SLEEP = "0.6"
+  vim.env.FAKE_CALL_LOG = vim.fs.joinpath(tmp, "calls.log")
+
+  -- 只认 vim.defer_fn：uv timer 在同步 `:wait()` 里照样跑（实测 6 次），证明不了阻塞。
+  local done, install_ok, ticks = false, nil, 0
+  local function tick()
+    ticks = ticks + 1
+    if not done then
+      vim.defer_fn(tick, 100)
+    end
+  end
+  vim.defer_fn(tick, 100)
+
+  async_zedext.install_with_progress("demo", function(installed)
+    done = true
+    install_ok = installed
+  end)
+  check("install_with_progress 立即返回（回调还没被调）", not done)
+  vim.wait(5000, function()
+    return done
+  end, 10)
+  check(
+    "install 异步完成，回调拿到 ok",
+    done and install_ok == true,
+    vim.inspect({ done, install_ok })
+  )
+  check("install 期间 vim 定时器在跑（≥ 2 次）", ticks >= 2, "ticks=" .. ticks)
+
+  -- 缓存：install 成功后同一 id 的 resolve 应该重新调 CLI。
+  vim.env.FAKE_INSTALL_SLEEP = nil
+  async_zedext.refresh()
+  vim.fn.writefile({}, vim.env.FAKE_CALL_LOG)
+  local worktree = vim.fn.tempname()
+  async_zedext.resolve("demo", worktree)
+  local calls_after_resolve = #vim.fn.readfile(vim.env.FAKE_CALL_LOG)
+
+  local done2, ok2 = false, nil
+  async_zedext.install_with_progress("demo", function(installed)
+    ok2 = installed
+    done2 = true
+  end)
+  vim.wait(5000, function()
+    return done2
+  end, 10)
+  local calls_after_install = #vim.fn.readfile(vim.env.FAKE_CALL_LOG)
+
+  async_zedext.resolve("demo", worktree)
+  local calls_after_second = #vim.fn.readfile(vim.env.FAKE_CALL_LOG)
+  check(
+    "install 后缓存失效：resolve 重新调了一次 CLI",
+    ok2 == true
+      and calls_after_resolve == 1
+      and calls_after_install == 2
+      and calls_after_second == 3,
+    vim.inspect({ calls_after_resolve, calls_after_install, calls_after_second })
+  )
+  vim.env.FAKE_CALL_LOG = nil
+end
+
 -- 残留检查：测试脚本内所有 CLI 都是同步 wait，不应有存活 job。
 local procs = vim.system({ "pgrep", "-f", "fake-zedext" }, { text = true }):wait()
 check("无残留 fake-zedext 进程", procs.code == 1, procs.stdout)

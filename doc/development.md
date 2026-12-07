@@ -158,14 +158,15 @@ nvim --headless -u NONE -l tests/lua/run.lua
 一个 `check(name, cond, detail)`：成功打印 `ok - ...`，失败打印 `not ok - ...`，末尾
 `PASSED` 退出 0 / `FAILED` 汇总并 `os.exit(1)`。覆盖列表渲染、install 失败提示、resolved →
 `vim.lsp.config` 映射、settings 透传与深合并、默认键位、enable 对已开 buffer 生效、撞车 warn、
-`enabled.json`、`refresh`、选择器后端与内置浮窗、配色、打字补全接线与让位。
+`enabled.json`、`refresh`、选择器后端与内置浮窗、配色、打字补全接线与让位、install 异步不冻结
+（`vim.defer_fn` 计数 + 回调时序）与 install 后 resolve 缓存失效。
 
 夹具：
 
 - `tests/lua/fake-zedext`：假 CLI，协议与真 CLI 一致；在 `setup({ bin = fake })` 里替换真二进制。
   用环境变量造场景：`FAKE_RESOLVE_ERROR`（`requires_download` / `unsupported_abi` /
   `lsp_missing` / `host_failed`）、`FAKE_RESOLVE_COMMAND`、`FAKE_SETTINGS_LOG`、
-  `FAKE_CALL_LOG`、`FAKE_LIST_JSON`；
+  `FAKE_CALL_LOG`、`FAKE_LIST_JSON`、`FAKE_INSTALL_SLEEP`（让 install 睡几秒，验证异步）；
 - `tests/lua/fake-lsp.js`：Node 写的最小 LSP（只处理 initialize / initialized / shutdown /
   exit，其余请求回 `null`）；runner 在临时目录生成一个 shell 包装脚本再交给 Neovim，用来验证
   真进程 attach 与退出无残留。

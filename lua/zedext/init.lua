@@ -28,6 +28,38 @@ local function notify(message, level)
   vim.notify("zedext: " .. message, level)
 end
 
+--- 异步调 CLI：不阻塞主线程，回调在 vim.schedule 里拿到 { code, stdout, stderr }。
+--- 二进制缺失也走回调，调用方只有一条路径。install 用它；resolve / list / health
+--- 仍走同步的 run_cli（它们的调用链是同步的，见 doc/development.md）。
+function M.run_cli_async(args, timeout_ms, on_done)
+  local opts = config.ensure()
+  local function finish(result)
+    if on_done then
+      on_done(result)
+    end
+  end
+  if not opts.bin then
+    vim.schedule(function()
+      finish({ code = 127, stdout = "", stderr = MISSING_BIN })
+    end)
+    return
+  end
+  local cmd = { opts.bin }
+  for _, arg in ipairs(args) do
+    cmd[#cmd + 1] = arg
+  end
+  vim.system(cmd, { text = true, timeout = timeout_ms or 30000 }, function(result)
+    local out = {
+      code = result.code or -1,
+      stdout = result.stdout or "",
+      stderr = result.stderr or "",
+    }
+    vim.schedule(function()
+      finish(out)
+    end)
+  end)
+end
+
 local function tail(text, limit)
   text = vim.trim(text or "")
   if #text <= (limit or 400) then
@@ -98,6 +130,20 @@ function M.refresh()
   auto_state = {}
   notify(("已清空 %d 条已解析结果"):format(count), vim.log.levels.INFO)
   return count
+end
+
+--- 只让某个扩展的 resolve 缓存失效（install / 更新成功后用）：key 是 `id\0root\0settings`，
+--- 按 `id\0` 前缀清就够，省得用户自己记得 `:ZedExt refresh`。
+local function invalidate_resolve(id)
+  local prefix = id .. "\0"
+  local removed = 0
+  for key in pairs(resolved_cache) do
+    if key:sub(1, #prefix) == prefix then
+      resolved_cache[key] = nil
+      removed = removed + 1
+    end
+  end
+  return removed
 end
 
 --- 空 settings 不发 `--settings`（保持旧命令行），非空才编码成 JSON 参数。
@@ -182,8 +228,8 @@ function M.explain_error(err, ext)
   return ("%s 解析失败：%s"):format(id, tostring(err))
 end
 
-function M.install(id)
-  local r = M.run_cli({ "plugin", "install", id, "--data-dir", config.ensure().data_dir }, 180000)
+--- 安装收尾：notify 结果，成功则让这个扩展的 resolve 缓存失效。
+local function finish_install(id, r)
   if r.code ~= 0 then
     notify(
       ("安装 %s 失败（退出码 %d）：%s"):format(id, r.code, tail(r.stderr)),
@@ -192,16 +238,35 @@ function M.install(id)
     return false
   end
   notify(("安装 %s 完成：%s"):format(id, tail(r.stdout)), vim.log.levels.INFO)
+  invalidate_resolve(id)
   return true
 end
 
+local function install_args(id)
+  return { "plugin", "install", id, "--data-dir", config.ensure().data_dir }
+end
+
+--- 安装 / 更新扩展（超时 180 秒）。给了 on_done 就异步、不阻塞主线程，回调拿 boolean；
+--- 不给时保持同步并返回 boolean（脚本与测试用）。
+function M.install(id, on_done)
+  if on_done then
+    M.run_cli_async(install_args(id), 180000, function(r)
+      on_done(finish_install(id, r))
+    end)
+    return
+  end
+  return finish_install(id, M.run_cli(install_args(id), 180000))
+end
+
+--- 带进度的异步安装：开始时 notify 一条，结束时按结果 notify 并回调。
+--- 返回只代表「进程已起」，编辑器状态栏、按键、其它 autocmd 照常跑。
 function M.install_with_progress(id, callback)
   notify(("正在安装 %s（下载 + sha256 校验）…"):format(id), vim.log.levels.INFO)
-  local ok = M.install(id)
-  if callback then
-    callback(ok)
-  end
-  return ok
+  M.install(id, function(ok)
+    if callback then
+      callback(ok)
+    end
+  end)
 end
 
 local function enabled_path()

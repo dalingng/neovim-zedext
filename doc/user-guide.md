@@ -755,6 +755,10 @@ $ echo $?
 - `<zed_data>/extensions/installed/*/themes/*.json`（默认 `~/.local/share/zed`）；
 - `<config_dir>/themes/*.json` 与 `<config_dir>/settings.json`（默认 `~/.config/zed`）。
 
+发现结果缓存在 `stdpath('cache')/zedext/themes-index.json`：每个主题文件只记一遍
+`name / appearance / index`，按 mtime / size 失效，所以第二次启动不再解析主题文件；改 / 加 / 删
+主题文件会自动重建，删掉这个缓存文件也等于强制重扫。主题正文不缓存，应用时照读原文件。
+
 用法：
 
 ```lua

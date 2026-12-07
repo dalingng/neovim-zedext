@@ -149,12 +149,15 @@ nvim --headless -u NONE -l tests/lua/run.lua
 
 本机实跑：176 条 check 全 ok，末行 `PASSED`，退出码 0。
 
-另有两条独立脚本，同样 `nvim --headless -u NONE -l` 跑：
+另有三条独立脚本，同样 `nvim --headless -u NONE -l` 跑：
 
 - `tests/lua/defaults.lua`：默认值锚点——`native` / `colors` 默认开，`colors` 三档
   （`"syntax"` / `false` / `true`）的可观测差异（`nvim_get_hl` 的 `Normal` 变不变），
   `$COLORFGBG` 与 `OptionSet background` 的明暗跟随，以及「读不到 Zed 主题时安静降级」。
   它自己把 `XDG_DATA_HOME` / `XDG_CONFIG_HOME` 指到临时目录，不读本机真实 Zed 配置。
+- `tests/lua/colors-index.lua`：主题索引缓存——第二次 `discover()` 不再读任何主题文件、
+  改文件 / 新增文件 / 换 `zed_data` 目录都会让对应条目失效，以及缓存是垃圾或目录只读时不抛错、
+  不 notify；`XDG_CACHE_HOME` 同样指到临时目录。
 - `tests/lua/health.lua`：`:checkhealth zedext` 的 setup 检查（headless 下把 `vim.health`
   换成收集器；真渲染在 TUI 里看）。
 
@@ -254,7 +257,13 @@ target/release/zedext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy
   CLI 缺省按适配器名在 `PATH` 找一次，或由 `--adapter-path` 显式指定
   （`crates/cli/src/commands.rs:704-707`）。
 - Neovim 的 highlight 只认 `#rrggbb`，Zed 主题里的 `#rrggbbaa` 会被截掉 alpha
-  （`lua/zedext/colors.lua:254-261`）。
+  （`lua/zedext/colors.lua:380-387`）。
+- 主题发现走磁盘索引缓存：`M.discover()` 只 `uv.fs_stat` 每个主题文件，命中就复用
+  `stdpath("cache")/zedext/themes-index.json` 里的 `name / appearance / index`。键是文件绝对
+  路径（`zed_data` / `config_dir` 覆盖天然分开），值带 mtime/size，`v` 不认识就当没有重扫；
+  条目只留本次 glob 到的路径，删掉缓存文件即强制重建。主题正文仍由 `M.load()` 按需读，不进
+  缓存（`lua/zedext/colors.lua:135-220`）。`decode_jsonc` 先直通 `vim.json.decode`，失败才逐字符
+  剥 JSONC 注释（`lua/zedext/colors.lua:106-129`），所以纯 JSON 的主题文件没有解析开销。
 - 宿主不下载 LSP：扩展要求自动下载时返回 `requires_download`（退出码 5），先自己装好
   `needs_lsp_binary`。
 - 缺省 data_dir 是**探测**出来的，不是固定值：`resolve_data_dir()`（`crates/cli/src/commands.rs:884-896`）

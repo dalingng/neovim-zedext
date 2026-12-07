@@ -590,7 +590,9 @@ require("zedext").setup({
 - Where themes come from: `<zed-data>/extensions/installed/*/themes/*.json` (installed Zed theme
   extensions; `~/.local/share/zed` by default) and `~/.config/zed/themes/*.json` (themes you placed
   yourself); multiple themes in one file are all expanded. When no theme can be read (no Zed, no theme
-  in `settings.json`) it quietly keeps the current colors and emits at most one info.
+  in `settings.json`) it quietly keeps the current colors and emits at most one info. Discovery results
+  are cached in `stdpath('cache')/zedext/themes-index.json`, invalidated per file by mtime/size, so
+  later startups do not parse theme files; deleting it forces a rescan. Theme bodies are not cached.
 - `:ZedExt colors` with no argument → floating window listing all themes (name + dark/light); selecting
   applies immediately (whole theme). `:ZedExt colors LazyVim Moon` applies directly. In whole-theme mode
   `vim.g.colors_name` is the lowercased hyphenated theme name (`lazyvim-moon`), and a `ColorScheme` event

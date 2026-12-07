@@ -169,7 +169,7 @@ Fixtures:
 
 Measured locally: all 176 checks ok, last line `PASSED`, exit code 0.
 
-Two more standalone scripts, also run with `nvim --headless -u NONE -l`:
+Three more standalone scripts, also run with `nvim --headless -u NONE -l`:
 
 - `tests/lua/defaults.lua`: default-value anchors — `native` / `colors` are on by default, the
   observable difference between the three `colors` levels (`"syntax"` / `false` / `true`, judged by
@@ -177,6 +177,10 @@ Two more standalone scripts, also run with `nvim --headless -u NONE -l`:
   `OptionSet background`, and the quiet degradation when no Zed theme can be read. It points
   `XDG_DATA_HOME` / `XDG_CONFIG_HOME` at a temporary directory, so it never reads the local Zed
   configuration.
+- `tests/lua/colors-index.lua`: the theme index cache — a second `discover()` reads no theme file at
+  all, editing / adding a file or switching the `zed_data` directory invalidates the matching
+  entries, and a garbage cache or a read-only directory neither throws nor notifies; it points
+  `XDG_CACHE_HOME` at a temporary directory too.
 - `tests/lua/health.lua`: the setup check of `:checkhealth zedext` (headless swaps `vim.health` for a
   collector; the real rendering is checked in a TUI).
 
@@ -288,7 +292,16 @@ target/release/zedext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy
   adapter up in `PATH` by name once, or `--adapter-path` names it explicitly
   (`crates/cli/src/commands.rs:704-707`).
 - Neovim's highlights only understand `#rrggbb`, so `#rrggbbaa` in Zed themes loses its alpha
-  channel (`lua/zedext/colors.lua:254-261`).
+  channel (`lua/zedext/colors.lua:380-387`).
+- Theme discovery goes through an on-disk index cache: `M.discover()` only `uv.fs_stat`s each theme
+  file and, on a hit, reuses the `name / appearance / index` kept in
+  `stdpath("cache")/zedext/themes-index.json`. The key is the absolute file path (so `zed_data` /
+  `config_dir` overrides never collide), the value carries mtime/size, and an unknown `v` is treated
+  as no cache at all; entries only survive for paths the current glob returned, and deleting the
+  cache file forces a rebuild. Theme bodies are still read on demand by `M.load()` and are never
+  cached (`lua/zedext/colors.lua:135-220`). `decode_jsonc` tries `vim.json.decode` first and only
+  strips JSONC comments when that fails (`lua/zedext/colors.lua:106-129`), so pure-JSON theme files
+  cost no parsing at all.
 - The host does not download LSPs: when an extension asks for an automatic download it returns
   `requires_download` (exit code 5), so install `needs_lsp_binary` yourself first.
 - The default data_dir is **probed**, not a fixed value: `resolve_data_dir()`

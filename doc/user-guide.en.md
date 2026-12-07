@@ -835,6 +835,12 @@ Theme sources (`lua/zedext/colors.lua`):
 - `<zed_data>/extensions/installed/*/themes/*.json` (default `~/.local/share/zed`);
 - `<config_dir>/themes/*.json` and `<config_dir>/settings.json` (default `~/.config/zed`).
 
+Discovery results are cached in `stdpath('cache')/zedext/themes-index.json`: each theme file
+contributes only its `name / appearance / index`, keyed by mtime / size, so later startups do not
+parse theme files at all. Editing, adding or removing a theme file rebuilds its entry, and deleting
+the cache file forces a full rescan. Theme bodies are never cached; applying a theme reads the
+original file.
+
 Usage:
 
 ```lua

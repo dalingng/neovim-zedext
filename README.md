@@ -528,7 +528,9 @@ require("zedext").setup({
   就 dark。切 `:set background=light` 会触发重刷，不用重启。
 - 主题从哪来：`<zed-data>/extensions/installed/*/themes/*.json`（装的 Zed 主题扩展，默认
   `~/.local/share/zed`）与 `~/.config/zed/themes/*.json`（自己放的主题），一个文件里的多个主题
-  全部展开；Zed 目录不存在或读不到当前主题时安静保持现状，最多一条 info。
+  全部展开；Zed 目录不存在或读不到当前主题时安静保持现状，最多一条 info。发现结果缓存在
+  `stdpath('cache')/zedext/themes-index.json`：按每个文件的 mtime/size 失效，第二次启动不再
+  解析主题文件，删掉它即强制重扫；主题正文不缓存。
 - `:ZedExt colors` 无参 → 浮窗列全部主题（名字 + dark/light），选中立即生效（整片）；`:ZedExt
   colors LazyVim Moon` 直接应用。整片模式应用后 `vim.g.colors_name` 是主题名的小写连字符形式
   （`lazyvim-moon`），并广播 `ColorScheme`（lualine 这类会自动换色）；`"syntax"` 档不设它。

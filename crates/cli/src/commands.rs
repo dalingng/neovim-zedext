@@ -821,7 +821,7 @@ fn verify_installed(id: &str, data_dir: &Path, worktree: &Path) -> i32 {
         return EXIT_USAGE;
     }
     if let Some(binary) = ext.default_binary()
-        && let Err(err) = ensure_lsp_available(binary)
+        && let Err(err) = ensure_lsp_available(binary, &install_dir)
     {
         println!(
             "{}",
@@ -1102,7 +1102,11 @@ struct PreflightLanguage {
 
 #[derive(Debug, Clone)]
 struct PreflightLsp {
+    /// 只有 `status == "ok"` 时为 true：`unknown` 表示静态判不了、不是「可用」，
+    /// 读 JSON 的脚本应以 `status` 为准，别把这个字段当三态。
     ok: bool,
+    /// `ok` / `unknown`（静态判不了，要跑 `check`）/ `unavailable`。
+    status: &'static str,
     reason: Option<String>,
     servers: Vec<String>,
     abi: Option<String>,
@@ -1134,6 +1138,7 @@ impl Preflight {
             },
             "lsp": {
                 "ok": self.lsp.ok,
+                "status": self.lsp.status,
                 "reason": self.lsp.reason,
                 "servers": self.lsp.servers,
                 "abi": self.lsp.abi,
@@ -1163,26 +1168,19 @@ impl Preflight {
         ));
         out.push_str(&format!(
             "lsp: {}\n",
-            match (&self.lsp.reason, self.lsp.ok) {
+            match (&self.lsp.reason, self.lsp.status) {
+                (Some(reason), "unknown") => format!("未知：{reason}"),
                 (Some(reason), _) => format!("不可用：{reason}"),
-                (None, true) => {
+                (None, "ok") => {
                     let servers = if self.lsp.servers.is_empty() {
                         "-".to_string()
                     } else {
                         self.lsp.servers.join(", ")
                     };
                     let abi = self.lsp.abi.as_deref().unwrap_or("-");
-                    let mut text = format!("通过（server: {servers}；ABI {abi}");
-                    if !self.lsp.needs_download.is_empty() {
-                        text.push_str(&format!(
-                            "；本机缺二进制时要走 {}（宿主未实现）",
-                            self.lsp.needs_download.join(", ")
-                        ));
-                    }
-                    text.push('）');
-                    text
+                    format!("通过（server: {servers}；ABI {abi}）")
                 }
-                (None, false) => "不可用".to_string(),
+                (None, _) => "不可用".to_string(),
             }
         ));
         out.push_str(&format!(
@@ -1256,8 +1254,23 @@ fn preflight_report(install_dir: &Path, ext: &manifest::ExtensionManifest) -> Pr
 }
 
 fn lsp_fail(reason: String, servers: Vec<String>, abi: Option<String>) -> PreflightLsp {
+    lsp_verdict("unavailable", reason, servers, abi)
+}
+
+/// `unknown`：静态判不了（命令由 wasm 决定），要跑 `zedext plugin check <id>`。
+fn lsp_unknown(reason: String, servers: Vec<String>, abi: Option<String>) -> PreflightLsp {
+    lsp_verdict("unknown", reason, servers, abi)
+}
+
+fn lsp_verdict(
+    status: &'static str,
+    reason: String,
+    servers: Vec<String>,
+    abi: Option<String>,
+) -> PreflightLsp {
     PreflightLsp {
-        ok: false,
+        ok: status == "ok",
+        status,
         reason: Some(reason),
         servers,
         abi,
@@ -1320,12 +1333,60 @@ fn preflight_lsp(install_dir: &Path, ext: &manifest::ExtensionManifest) -> Prefl
         failed.needs_download = report.needs_download;
         return failed;
     }
-    PreflightLsp {
-        ok: true,
-        reason: None,
-        servers,
-        abi: Some(abi),
-        needs_download: report.needs_download,
+    // 二进制可用性用和 `resolve` / `check` 同一个解析（PATH + 扩展安装目录），
+    // 免得这里说「通过」、那边说「缺」。
+    let download_hint = if report.needs_download.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "（扩展本可由自己下载：{}，本版宿主不实现）",
+            report.needs_download.join(", ")
+        )
+    };
+    match ext.default_binary() {
+        Some(binary) => match zedext_host::ensure_lsp_available(binary, install_dir) {
+            Ok(()) => PreflightLsp {
+                ok: true,
+                status: "ok",
+                reason: None,
+                servers,
+                abi: Some(abi),
+                needs_download: report.needs_download,
+            },
+            Err(_) => {
+                let mut failed = lsp_fail(
+                    format!(
+                        "本机找不到 {binary}{download_hint}：装进 PATH，或用 --lsp 直接指定 LSP 命令"
+                    ),
+                    servers,
+                    Some(abi),
+                );
+                failed.needs_download = report.needs_download;
+                failed
+            }
+        },
+        None if report.needs_download.is_empty() => PreflightLsp {
+            ok: true,
+            status: "ok",
+            reason: None,
+            servers,
+            abi: Some(abi),
+            needs_download: report.needs_download,
+        },
+        // server 键不是二进制名（如 neocmake 的 `cmake`）：命令只有 wasm 知道，
+        // 而拿到它要靠扩展自下载——静态就说不可用，别让用户以为能用。
+        None => {
+            let mut failed = lsp_unknown(
+                format!(
+                    "命令由 wasm 决定且要靠扩展自己下载二进制（{}，本版宿主不实现），静态确认不了本机有没有；跑 `zedext plugin check` 看结果，或用 --lsp 直接指定",
+                    report.needs_download.join(", ")
+                ),
+                servers,
+                Some(abi),
+            );
+            failed.needs_download = report.needs_download;
+            failed
+        }
     }
 }
 

@@ -7,6 +7,7 @@ pub mod abi;
 pub mod bindings;
 pub mod state;
 
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -19,7 +20,7 @@ use wasmtime_wasi::WasiCtxBuilder;
 use wasmtime_wasi::p2::add_to_linker_sync;
 
 use crate::bindings::Extension;
-use crate::state::{HostState, which_in};
+use crate::state::{HostState, is_executable, which_in};
 
 /// 一次解析所需的上下文。`host` 不依赖 `registry`，扩展元数据由 CLI 提供。
 #[derive(Debug, Clone)]
@@ -283,7 +284,13 @@ pub fn resolve_extension(
         .map(|raw| parse_json("workspace-configuration", &raw))
         .transpose()?;
 
-    let command_path = resolve_command_path(&command.command)?;
+    let install_dir = request
+        .wasm_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let command_path =
+        resolve_command(&command.command, &install_dir, None).map_err(lsp_missing)?;
 
     Ok(ResolvedConfig {
         id: request.id.to_string(),
@@ -339,7 +346,12 @@ pub fn resolve_dap_extension(
             ),
         });
     };
-    let command = resolve_dap_command(request.adapter, &command)?;
+    let install_dir = request
+        .wasm_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let command = resolve_dap_command(request.adapter, &command, &install_dir)?;
 
     Ok(ResolvedDapBinary {
         command,
@@ -493,52 +505,130 @@ fn dap_error_from_extension(adapter: &str, message: String) -> HostError {
     HostError::DapUnavailable { message: text }
 }
 
-/// 调试适配器命令的可用性检查：语义与 LSP 一致，错误类型换成 `dap_unavailable`。
-fn resolve_dap_command(adapter: &str, command: &str) -> Result<String, HostError> {
+/// 扩展声明的命令解析不到可执行文件时的三种情形，供 LSP / DAP 各自换成自己的错误类型。
+#[derive(Debug)]
+enum CommandProblem {
+    /// 相对路径：按 Zed 的 `path_from_extension` 语义应该在扩展安装目录里，但那里没有。
+    RelativeInExtension { command: String, expected: PathBuf },
+    /// 扩展给的是绝对路径，但文件不存在。
+    AbsoluteMissing { command: String },
+    /// 裸名字在 PATH 里找不到。
+    NotOnPath { command: String },
+}
+
+/// 扩展声明的命令 → 可执行文件绝对路径。三处入口（`resolve` / `plugin check` /
+/// `plugin preflight`、MCP 的 `command_for`、DAP 的 `adapter_command`）都走这里。
+///
+/// 语义对齐 Zed 的 `path_from_extension`：相对路径先拼 `<install_dir>/<command>`
+/// （扩展自下载二进制的落点），文件存在且可执行就用它；没有再按 basename 回退 PATH
+/// （比 Zed 宽松，用户自己装了同款 LSP 也能用）。绝对路径原样校验。
+///
+/// `path_var` 是 PATH 覆盖（测试注入用；生产一律 `None` = 读进程环境），
+/// 这样回退查找可测且不用改进程全局环境。
+fn resolve_command(
+    command: &str,
+    install_dir: &Path,
+    path_var: Option<&OsString>,
+) -> Result<String, CommandProblem> {
     let path = Path::new(command);
     if path.is_absolute() {
-        if path.is_file() {
+        if is_executable(path) {
             return Ok(command.to_string());
         }
-        return Err(HostError::DapUnavailable {
-            message: format!("适配器 {adapter} 的命令 {command} 不存在"),
+        return Err(CommandProblem::AbsoluteMissing {
+            command: command.to_string(),
         });
     }
-    match which_in(command, None) {
+    let expected = install_dir.join(path);
+    if is_executable(&expected) {
+        return Ok(expected.to_string_lossy().into_owned());
+    }
+    let basename = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| command.to_string());
+    match which_in(&basename, path_var) {
         Some(found) => Ok(found.to_string_lossy().into_owned()),
-        None => Err(HostError::DapUnavailable {
-            message: format!(
+        None => {
+            if path.components().count() == 1 {
+                Err(CommandProblem::NotOnPath {
+                    command: command.to_string(),
+                })
+            } else {
+                Err(CommandProblem::RelativeInExtension {
+                    command: command.to_string(),
+                    expected,
+                })
+            }
+        }
+    }
+}
+
+/// 扩展目录里已经有同名文件、但没有执行位时补一句——不然用户看着文件在那儿会困惑。
+fn not_executable_note(expected: &Path) -> &'static str {
+    if expected.is_file() {
+        "（该路径已有文件但没有执行位，`chmod +x` 即可）"
+    } else {
+        ""
+    }
+}
+
+/// LSP 命令解析失败 → `lsp_missing`，hint 要能指路（尤其是相对路径那种「本该扩展自己下载」）。
+fn lsp_missing(problem: CommandProblem) -> HostError {
+    match problem {
+        CommandProblem::RelativeInExtension { command, expected } => {
+            let basename = Path::new(&command)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| command.clone());
+            HostError::LspMissing {
+                binary: command.clone(),
+                hint: format!(
+                    "扩展声明的命令 {command} 是相对路径，按 Zed 语义指它自己目录下的 {}{}；这个二进制本该由扩展通过 github / download-file 自己下载，本版宿主不实现这两个 import。替代办法：把 {basename} 装进 PATH，或用 --lsp \"<命令>\" 直接指定 LSP",
+                    expected.display(),
+                    not_executable_note(&expected)
+                ),
+            }
+        }
+        CommandProblem::AbsoluteMissing { command } => HostError::LspMissing {
+            binary: command.clone(),
+            hint: format!("扩展给出的路径不存在：{command}"),
+        },
+        CommandProblem::NotOnPath { command } => HostError::LspMissing {
+            binary: command.clone(),
+            hint: format!("请安装 {command} 并确保在 PATH 中，然后重试"),
+        },
+    }
+}
+
+/// 调试适配器命令同样按 `resolve_command` 解析，只是错误类型换成 `dap_unavailable`。
+fn resolve_dap_command(
+    adapter: &str,
+    command: &str,
+    install_dir: &Path,
+) -> Result<String, HostError> {
+    resolve_command(command, install_dir, None).map_err(|problem| {
+        let message = match problem {
+            CommandProblem::RelativeInExtension { command, expected } => format!(
+                "适配器 {adapter} 的命令 {command} 是相对路径，按 Zed 语义指 {}{}；由扩展自己下载，本版宿主不支持，可用 --adapter-path 直接指定",
+                expected.display(),
+                not_executable_note(&expected)
+            ),
+            CommandProblem::AbsoluteMissing { command } => {
+                format!("适配器 {adapter} 的命令 {command} 不存在")
+            }
+            CommandProblem::NotOnPath { command } => format!(
                 "适配器 {adapter} 的命令 {command} 不在 PATH，请先安装 {command} 再重试"
             ),
-        }),
-    }
+        };
+        HostError::DapUnavailable { message }
+    })
 }
 
 fn parse_json(field: &str, raw: &str) -> Result<Value, HostError> {
     serde_json::from_str(raw).map_err(|err| HostError::Wasm {
         message: format!("{field} is not valid JSON: {err}"),
     })
-}
-
-/// 校验 LSP 二进制可执行：绝对路径检查文件，裸名字查 PATH。
-fn resolve_command_path(command: &str) -> Result<String, HostError> {
-    let path = Path::new(command);
-    if path.is_absolute() {
-        if path.is_file() {
-            return Ok(command.to_string());
-        }
-        return Err(HostError::LspMissing {
-            binary: command.to_string(),
-            hint: format!("扩展给出的路径不存在：{command}"),
-        });
-    }
-    match which_in(command, None) {
-        Some(found) => Ok(found.to_string_lossy().into_owned()),
-        None => Err(HostError::LspMissing {
-            binary: command.to_string(),
-            hint: format!("请安装 {command} 并确保在 PATH 中，然后重试"),
-        }),
-    }
 }
 
 /// 宿主只链接 `zed:extension/*`（bindgen 生成的 Extension world）与 wasi 的这几组
@@ -634,14 +724,10 @@ pub fn installed_wasm_path(data_dir: &Path, id: &str, version: &str) -> PathBuf 
 }
 
 /// 把 LSP 缺失检查单独暴露给 CLI（`verify` 用），避免两处各写一份。
-pub fn ensure_lsp_available(binary: &str) -> Result<(), HostError> {
-    if which_in(binary, None).is_some() {
-        return Ok(());
-    }
-    Err(HostError::LspMissing {
-        binary: binary.to_string(),
-        hint: format!("请安装 {binary} 并确保在 PATH 中，然后重试"),
-    })
+pub fn ensure_lsp_available(binary: &str, install_dir: &Path) -> Result<(), HostError> {
+    resolve_command(binary, install_dir, None)
+        .map(|_| ())
+        .map_err(lsp_missing)
 }
 
 #[cfg(test)]
@@ -756,16 +842,135 @@ mod tests {
 
     #[test]
     fn dap_command_missing_maps_to_dap_unavailable() {
-        let err = resolve_dap_command("netcoredbg", "zedext-definitely-missing-dap").unwrap_err();
+        let empty = std::env::temp_dir();
+        let err =
+            resolve_dap_command("netcoredbg", "zedext-definitely-missing-dap", &empty).unwrap_err();
         assert!(
             matches!(&err, HostError::DapUnavailable { message } if message.contains("zedext-definitely-missing-dap") && message.contains("PATH")),
             "期望 dap_unavailable 并带上命令名，实际 {err:?}"
         );
-        let err = resolve_dap_command("x", "/nonexistent/netcoredbg").unwrap_err();
+        let err = resolve_dap_command("x", "/nonexistent/netcoredbg", &empty).unwrap_err();
         assert!(
             matches!(&err, HostError::DapUnavailable { message } if message.contains("/nonexistent/netcoredbg")),
             "绝对路径不存在也要说清路径，实际 {err:?}"
         );
+    }
+
+    #[test]
+    fn dap_relative_command_uses_extension_dir_too() {
+        let dir = std::env::temp_dir().join(format!("zedext-daprel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_script(&dir.join("bin/fake-adapter"));
+        assert_eq!(
+            resolve_dap_command("fake-adapter", "bin/fake-adapter", &dir)
+                .expect("相对路径按安装目录解析"),
+            dir.join("bin/fake-adapter").to_string_lossy()
+        );
+        let err = resolve_dap_command("fake-adapter", "bin/missing-adapter", &dir).unwrap_err();
+        assert!(
+            matches!(&err, HostError::DapUnavailable { message } if message.contains("相对路径") && message.contains("--adapter-path")),
+            "相对路径缺失要说清来由与出路，实际 {err:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 造一个临时目录里的可执行脚本（权限 0755）。
+    fn write_script(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    #[test]
+    fn relative_command_resolves_against_extension_dir() {
+        let dir = std::env::temp_dir().join(format!("zedext-relcmd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_script(&dir.join("bin/fake-lsp"));
+        // 空 PATH，避免本机恰好装了同名二进制时结论漂移。
+        let no_path = OsString::new();
+        let resolved = resolve_command("bin/fake-lsp", &dir, Some(&no_path))
+            .expect("扩展目录里的相对命令要解析成功");
+        assert_eq!(resolved, dir.join("bin/fake-lsp").to_string_lossy());
+        assert!(Path::new(&resolved).is_absolute(), "返回的必须是绝对路径");
+
+        // 没有执行位不算可用（Unix 上）。
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.join("bin/fake-lsp");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            let problem = resolve_command("bin/fake-lsp", &dir, Some(&no_path)).unwrap_err();
+            assert!(matches!(
+                problem,
+                CommandProblem::RelativeInExtension { .. }
+            ));
+            // 文件就在那儿、只是没执行位：文案要直接说怎么补。
+            let HostError::LspMissing { hint, .. } = lsp_missing(problem) else {
+                panic!("期望 lsp_missing");
+            };
+            assert!(hint.contains("没有执行位"), "{hint}");
+            assert!(hint.contains("chmod +x"), "{hint}");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        // 扩展目录里没有时，hint 要指路：不许把相对路径当二进制名念。
+        std::fs::remove_file(dir.join("bin/fake-lsp")).unwrap();
+        let err = resolve_command("bin/fake-lsp", &dir, Some(&no_path))
+            .map_err(lsp_missing)
+            .unwrap_err();
+        match err {
+            HostError::LspMissing { binary, hint } => {
+                assert_eq!(binary, "bin/fake-lsp");
+                assert!(hint.contains("相对路径"), "{hint}");
+                assert!(hint.contains("github / download-file"), "{hint}");
+                assert!(hint.contains("--lsp"), "{hint}");
+                assert!(!hint.contains("请安装 bin/fake-lsp"), "{hint}");
+            }
+            other => panic!("期望 lsp_missing，实际 {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn relative_command_falls_back_to_path_by_basename() {
+        let dir = std::env::temp_dir().join(format!("zedext-relpath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_script(&dir.join("fake-lsp"));
+        // 注入 PATH 而不改进程全局环境：`cargo test` 并行跑，`std::env::set_var` 会让
+        // 别的测试读到半截 PATH。
+        let path_var = dir.clone().into_os_string();
+        let resolved = resolve_command(
+            "bin/fake-lsp",
+            &dir.join("no-such-extension-dir"),
+            Some(&path_var),
+        )
+        .expect("扩展目录没有时按 basename 回退 PATH");
+        assert_eq!(resolved, dir.join("fake-lsp").to_string_lossy());
+        assert!(
+            Path::new(&resolved).is_absolute(),
+            "回退命中也要绝对路径: {resolved}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn absolute_command_is_passed_through_unchanged() {
+        let dir = std::env::temp_dir().join(format!("zedext-abscmd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_script(&dir.join("fake-lsp"));
+        let command = dir.join("fake-lsp");
+        assert_eq!(
+            resolve_command(&command.to_string_lossy(), Path::new("/nowhere"), None)
+                .expect("绝对路径原样透传"),
+            command.to_string_lossy()
+        );
+        let problem = resolve_command("/nowhere/fake-lsp", &dir, None).unwrap_err();
+        assert!(matches!(problem, CommandProblem::AbsoluteMissing { .. }));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

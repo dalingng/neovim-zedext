@@ -192,7 +192,7 @@ impl Server {
                 }
                 Err(RecvTimeoutError::Disconnected) => {
                     return Err(format!(
-                        "语言服务器 {} 已退出：检查命令能否在 PATH 里直接跑（设 ZEDEXT_MCP_DEBUG=1 看它的 stderr）",
+                        "语言服务器 {} 已退出：检查命令能否在扩展目录或 PATH 里直接跑（设 ZEDEXT_MCP_DEBUG=1 看它的 stderr）",
                         self.name
                     ));
                 }

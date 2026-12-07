@@ -11,33 +11,19 @@ neovim-zedext 把 Zed 的语言类扩展（wasm）翻译成 Neovim 的 LSP 配�
 
 ## 安装
 
-先装插件，再装 `zedext` CLI（插件不带二进制）。
+两样东西：Lua 插件 + `zedext` CLI。
 
-### 插件怎么装（任选一种，前两种不需要任何管理器）
+CLI 由插件**按自己所在的目录**去找（`lua/zedext/config.lua:62`）：`<插件目录>/bin/zedext` →
+`<插件目录>/target/release/zedext` → `PATH` 里的 `zedext`（`vim.fn.exepath`，兜底）。前两档在插件
+目录内，优先于 `PATH`，本地开发时 `target/release` 不会被系统里装过的旧版本抢走。所以装在哪、谁装的
+都行，不用手设 `bin`，除非二进制既不在插件目录、也不在 `PATH`——那就
+`require("zedext").setup({ bin = "/path/to/zedext" })`。
 
-插件只依赖 Neovim 自带的 `vim.lsp.config`，装在哪都行——CLI 是插件**按自己所在的目录**去找的：
-`<插件目录>/bin/zedext` → `<插件目录>/target/release/zedext` → `PATH` 里的 `zedext`（`vim.fn.exepath`）。
-所以不用手设 `bin`，除非二进制既不在插件目录、也不在 `PATH`。
+扩展依赖的 LSP（如 `csharp-ls`、`taplo`）**不由本插件安装**：`zedext plugin check <id>` 会列出缺哪个，
+缺时启用报 `lsp_missing`（退出码 6），用户按提示自己装一条命令（如 `cargo install taplo-cli --locked`），
+见「扩展要用的 LSP：得自己装」。
 
-**零配置就能用**：`plugin/zedext.lua` 启动时已注册 `:ZedExt` 与默认行为，`setup({})` 只是可选配置
-（改 `data_dir`、关功能、换键位）。不调它也能用；调了它就得让它赶在第一次 `FileType` 之前跑
-（别 lazy-load 到 `event = "VeryLazy"` 之后）。
-
-| 方式 | 命令 / 片段 | 插件目录 |
-|---|---|---|
-| A. 纯 clone 进 `start/` | `git clone <repo> ~/.local/share/nvim/site/pack/plugins/start/neovim-zedext` | 同上，启动即加载，`init.lua` 不用写 |
-| B. `vim.pack`（0.12+） | `vim.pack.add({ { src = "<repo>" } })` | `stdpath("data")/site/pack/core/opt/neovim-zedext` |
-| C. lazy.nvim | `{ "<repo>", config = function() require("zedext").setup({}) end }` | `~/.local/share/nvim/lazy/neovim-zedext` |
-| D. mini.deps | `MiniDeps.add({ source = "<repo>" })` | `stdpath("data")/site/pack/deps/opt/neovim-zedext` |
-| E. vim-plug | `Plug '<repo>'` | `~/.local/share/nvim/plugged/neovim-zedext` |
-| F. dein.vim | `call dein#add('<repo>')` | `~/.cache/dein/repos/github.com/dalingng/neovim-zedext` |
-
-`<repo>` = `dalingng/neovim-zedext`；每种方式的完整可复制片段见 [README「安装」](../README.md)。
-
-A 与 B 在 `tests/lua/e2e-install-methods.lua` 里真装过；C/D 的 Lua 片段解析过；E/F 的 vimscript
-是人工核对（插件与包管理器无关，`:ZedExt` 不依赖它们）。
-
-### 一键安装脚本（Linux / macOS）
+### ① 预编译二进制（推荐，Linux / macOS）
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
@@ -51,15 +37,100 @@ curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install
   **Windows 原生不支持**，Windows 用户请在 WSL 里按 Linux 装。
 - `--version <X>`（`1.2.3` / `v1.2.3` 都认）、`--bin-dir <目录>`、`--dry-run`（只打印解析结果）、
   `--help`；管道传参写成 `... | bash -s -- --version 0.1.0`。
-- **脚本只装 CLI**：Neovim 插件仍用 lazy.nvim / `vim.pack` 装（见 [README](../README.md)）。
-  默认装到 `~/.local/bin`，只要这个目录在 `PATH` 里，插件就能找到它（`PATH` 是最后一道兜底）；
+- 默认装到 `~/.local/bin`：只要这个目录在 `PATH` 里，插件就能找到它（`PATH` 是最后一道兜底）；
   想换位置就 `setup({ bin = ... })`，或者把 CLI 装进插件目录：
   `... | bash -s -- --bin-dir ~/.local/share/nvim/lazy/neovim-zedext/bin`。
 - 卸载：`rm <bin-dir>/zedext`。
 
-### 预编译包
+### ② 源码编译
 
-从本仓库 Releases 下载对应平台的包（`zedext-<version>-<target>.tar.gz`），
+需要 Rust 1.85+（`edition 2024`）：
+
+```sh
+cargo build --release -p zedext-cli
+```
+
+产物在 `<仓库>/target/release/zedext`：插件目录内的第二档直接认，不用配 `PATH`。或者让 Cargo 装进
+`~/.cargo/bin`（该目录在 `PATH` 里的话插件也能找到）：
+
+```sh
+cargo install --path crates/cli
+```
+
+### ③ 插件管理器（三选一）
+
+**lazy.nvim**（`build` 钩子顺带下二进制）：
+
+```lua
+{
+  "dalingng/neovim-zedext",
+  build = "bash install.sh --bin-dir ./bin",
+  config = function()
+    require("zedext").setup({})
+  end,
+}
+```
+
+`build` 在插件目录里执行，`./bin` 就是 `<插件目录>/bin/`，插件第一档直接命中；插件目录
+`~/.local/share/nvim/lazy/neovim-zedext`。钩子从 Releases 下包，本仓库还没打 `v*` tag 时没有产物——
+那就先按 ② 编译，或手动下包（见附录）。
+
+**vim.pack**（Neovim 0.12+，没有钩子：先做完 ① 或 ②）：
+
+```lua
+vim.pack.add({ { src = "https://github.com/dalingng/neovim-zedext" } })
+```
+
+插件目录 `stdpath("data")/site/pack/core/opt/neovim-zedext`。
+
+**vim-plug**（`do` 钩子同上）：
+
+```vim
+call plug#begin()
+Plug 'dalingng/neovim-zedext', { 'do': 'bash install.sh --bin-dir ./bin' }
+call plug#end()
+
+lua require("zedext").setup({})
+```
+
+插件目录 `~/.local/share/nvim/plugged/neovim-zedext`（`plug#begin('~/.vim/plugged')` 可改）。
+
+`setup({})` 是可选的：`plugin/zedext.lua` 启动时已注册 `:ZedExt` 与默认行为，不调它也能用；调了就要
+让它赶在第一次 `FileType` 之前跑（别 lazy-load 到 `event = "VeryLazy"` 之后），否则打开的第一个文件
+不会被自动启用。
+
+### 其他安装方式（附录）
+
+**纯 clone 进 `start/`（零配置，任何 Neovim 版本）**：
+
+```sh
+git clone https://github.com/dalingng/neovim-zedext \
+  ~/.local/share/nvim/site/pack/plugins/start/neovim-zedext
+```
+
+`site/pack/<任意名>/start/` 下的包启动时自动进 `runtimepath` 并 source 它的 `plugin/`，所以
+`init.lua` 里**什么都不用写**——装完直接开 Neovim 就有 `:ZedExt`。
+
+**mini.deps**：
+
+```lua
+local MiniDeps = require("mini.deps")
+MiniDeps.add({ source = "dalingng/neovim-zedext" })
+require("zedext").setup({})
+```
+
+插件目录 `stdpath("data")/site/pack/deps/opt/neovim-zedext`。
+
+**dein.vim**：
+
+```vim
+call dein#add('dalingng/neovim-zedext')
+```
+
+插件目录 `~/.cache/dein/repos/github.com/dalingng/neovim-zedext`；要配置就加
+`lua require("zedext").setup({})`。
+
+**离线 / 手动下预编译包**：从本仓库 Releases 下载对应平台的包（`zedext-<version>-<target>.tar.gz`），
 解出 `zedext` 放到插件的 `bin/` 目录：
 
 ```sh
@@ -68,39 +139,26 @@ tar -xzf zedext-<version>-x86_64-unknown-linux-gnu.tar.gz -C <插件目录>/bin/
 
 支持的产物：`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`x86_64-apple-darwin`、
 `aarch64-apple-darwin`。Linux 预编译包要求 glibc ≥ 2.35，macOS 包要求 macOS 11+；更老的
-发行版请走源码构建，本版不提供 musl 静态二进制。
-
-同一 release 附 `sha256sums.txt`，可先校验：
+发行版请走源码构建，本版不提供 musl 静态二进制。同一 release 附 `sha256sums.txt`，可先校验：
 
 ```sh
 sha256sum -c sha256sums.txt          # macOS：shasum -a 256 -c sha256sums.txt
 ```
 
-### 从源码构建
-
-需要 Rust 1.85+：
-
-```sh
-cargo build --release -p zedext-cli
-mkdir -p bin && cp target/release/zedext bin/
-```
-
-或者让 Cargo 装进 `~/.cargo/bin`（该目录在 `PATH` 里的话插件就能找到，见下一节）：
-
-```sh
-cargo install --path crates/cli
-```
+验证范围：纯 clone 与 `vim.pack` 在 `tests/lua/e2e-install-methods.lua` 里真装过；lazy.nvim /
+mini.deps 的 Lua 片段解析过；vim-plug / dein 的 vimscript 人工核对（插件与包管理器无关，`:ZedExt`
+不依赖它们）。
 
 ### 插件如何找到 CLI
 
-不传 `bin` 时按顺序探测（`lua/zedext/config.lua:62-75`）：
+不传 `bin` 时按顺序探测（`lua/zedext/config.lua:62`），与 README 安装段末尾的表一致：
 
-1. `<插件目录>/bin/zedext`
-2. `<插件目录>/target/release/zedext`
-3. `PATH` 里的 `zedext`（`vim.fn.exepath`，兜底）
-
-前两个是插件目录内的 binary，优先于 `PATH`，避免本地开发时的 `target/release` 被系统里装的旧版本抢走。
-装到别处、又不在 `PATH` 里，就显式指定：`require("zedext").setup({ bin = "/path/to/zedext" })`。
+| 顺序 | 位置 |
+|---|---|
+| 0 | `setup({ bin = "/path/to/zedext" })`（显式指定，优先一切） |
+| 1 | `<插件目录>/bin/zedext` |
+| 2 | `<插件目录>/target/release/zedext` |
+| 3 | `PATH` 里的 `zedext`（`vim.fn.exepath`，兜底） |
 
 ### data_dir 怎么选
 

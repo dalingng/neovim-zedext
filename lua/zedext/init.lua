@@ -3,8 +3,8 @@ local config = require("zedext.config")
 
 local M = {}
 
-local MISSING_BIN =
-  "zdext 二进制不存在：请设置 setup({ bin = ... }) 或先编译 target/release/zdext"
+local MISSING_BIN = "找不到 zdext CLI：插件目录的 bin/、target/release 和 PATH 里都没有——"
+  .. "用 install.sh 装进 PATH 里的目录（如 ~/.local/bin），或 setup({ bin = ... }) 显式指定"
 
 --- 同步调 CLI。返回 { code, stdout, stderr }；二进制缺失时 code=127。
 function M.run_cli(args, timeout_ms)

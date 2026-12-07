@@ -1728,6 +1728,49 @@ do
   zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false })
 end
 
+-- ⑭ 找不到 CLI 的报错文案：run_cli 与 health 都要说清 PATH 这条出路（#43）。
+do
+  local hint_cfg = require("zedext.config")
+  local hint_zedext = require("zedext")
+  local saved_options = hint_cfg.options
+  hint_cfg.options = { bin = nil, data_dir = vim.fn.tempname() .. "/zedext" }
+
+  local r = hint_zedext.run_cli({ "--version" })
+  check(
+    "run_cli：无 bin 时 stderr 提 PATH 与 install.sh",
+    r.code == 127
+      and r.stderr:find("PATH", 1, true) ~= nil
+      and r.stderr:find("install.sh", 1, true) ~= nil,
+    r.stderr
+  )
+
+  local health_calls = {}
+  local saved_health = vim.health
+  vim.health = {
+    start = function() end,
+    ok = function() end,
+    info = function() end,
+    warn = function() end,
+    error = function(message, advice)
+      health_calls[#health_calls + 1] = { msg = message, advice = advice }
+    end,
+  }
+  require("zedext.health").check()
+  vim.health = saved_health
+  hint_cfg.options = saved_options
+
+  local first_error = health_calls[1] or {}
+  local advice = table.concat(first_error.advice or {}, " ")
+  local text = (first_error.msg or "") .. " " .. advice
+  check(
+    "health：找不到 CLI 时提示提 PATH 与 install.sh",
+    #health_calls == 1
+      and text:find("PATH", 1, true) ~= nil
+      and text:find("install.sh", 1, true) ~= nil,
+    vim.inspect(health_calls)
+  )
+end
+
 -- 残留检查：测试脚本内所有 CLI 都是同步 wait，不应有存活 job。
 local procs = vim.system({ "pgrep", "-f", "fake-zdext" }, { text = true }):wait()
 check("无残留 fake-zdext 进程", procs.code == 1, procs.stdout)

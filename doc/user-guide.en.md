@@ -1009,6 +1009,11 @@ directory; if neither has it the preset is skipped — opening a `.vue` file deg
 error) and `:ZedExt info` says "missing typescript". An explicit
 `native = { vue_ls = { init_options = { typescript = { tsdk = "..." } } } }` wins.
 
+`vue_ls` also gets `init_options.vue.hybridMode = false`: with its default `true` the server hands
+`<script>` TypeScript features to a client-side tsserver (in VS Code, `@vue/typescript-plugin`);
+Neovim has no such mechanism, so hover / `gd` / `grr` silently come back empty. To switch it back,
+write `native = { vue_ls = { init_options = { vue = { hybridMode = true } } } }` yourself.
+
 ## Completion (on by default)
 
 LSP candidates used to stop at the "data layer": `vim.lsp.completion.enable` was never called and

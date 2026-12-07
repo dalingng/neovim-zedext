@@ -106,6 +106,14 @@ check(
   proj_cfg ~= nil and proj_cfg.root_markers == nil and proj_cfg.needs_tsdk == nil,
   proj_cfg and vim.inspect(proj_cfg)
 )
+-- #77：hybridMode 默认 true 时 vue_ls 把 <script> 里的 TS 功能转交给客户端侧 tsserver
+-- （VS Code 由 @vue/typescript-plugin 提供），Neovim 没有这个东西 → hover/definition/
+-- references 静默返回空。预设必须显式关掉它，否则 gd / grr / K 在 .vue 里全无反应。
+check(
+  "预设补上 vue.hybridMode = false",
+  proj_cfg ~= nil and vim.tbl_get(proj_cfg.init_options, "vue", "hybridMode") == false,
+  proj_cfg and vim.inspect(proj_cfg.init_options)
+)
 check(
   "注册后仍有 root_dir 回调（按 buffer 找根）",
   proj_cfg ~= nil and type(proj_cfg.root_dir) == "function"
@@ -191,6 +199,30 @@ check(
   "用户显式给了 tsdk 时仍 enable",
   #enable_calls == 1 and enable_calls[1] == "vue_ls",
   vim.inspect(enable_calls)
+)
+
+-- ④b 用户自己写 hybridMode：按用户的来（预设只是默认值），tsdk 照样注入。
+local hybrid_proj = vim.fs.joinpath(proj, "src", "Hybrid.vue")
+write_file(hybrid_proj, { "<template><div /></template>" })
+edit(hybrid_proj)
+reset_lsp_config("vue_ls")
+enable_calls = {}
+native.setup({
+  vue_ls = {
+    cmd = { "sh" },
+    init_options = { vue = { hybridMode = true } },
+  },
+})
+local hybrid_cfg = vim.lsp.config.vue_ls
+check(
+  "用户把 hybridMode 写回 true 时不被预设盖掉",
+  hybrid_cfg ~= nil and vim.tbl_get(hybrid_cfg.init_options, "vue", "hybridMode") == true,
+  hybrid_cfg and vim.inspect(hybrid_cfg.init_options)
+)
+check(
+  "用户覆盖 hybridMode 时 tsdk 仍然注入",
+  hybrid_cfg ~= nil and hybrid_cfg.init_options.typescript.tsdk == proj_tsdk,
+  hybrid_cfg and vim.inspect(hybrid_cfg.init_options)
 )
 
 -- ⑤ 其它预设没有 tsdk 这回事：照旧注册，且配置里不带 init_options。

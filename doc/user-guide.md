@@ -911,6 +911,11 @@ setup({ native = { gopls = { cmd = { "/opt/gopls" } } } }) -- 覆盖命令等字
 （不弹 init 错误），`:ZedExt info` 写「缺 typescript」。自己显式给了
 `native = { vue_ls = { init_options = { typescript = { tsdk = "..." } } } }` 的以你的为准。
 
+`vue_ls` 还被设 `init_options.vue.hybridMode = false`：它默认 `true` 时服务器把 `<script>` 里的 TS
+功能转交给客户端侧 tsserver（VS Code 由 `@vue/typescript-plugin` 提供），Neovim 没有这个机制，
+hover / `gd` / `grr` 就静默返回空。想改回来自己写
+`native = { vue_ls = { init_options = { vue = { hybridMode = true } } } }`。
+
 ## 补全（默认开）
 
 LSP 的候选原来只到「数据层」：`vim.lsp.completion.enable` 没被调用、0.12 的 `'autocomplete'`

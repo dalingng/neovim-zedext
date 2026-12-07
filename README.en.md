@@ -503,6 +503,10 @@ require("zedext").setup({
   `vue-language-server` directory; if neither has it, the preset is skipped (opening a `.vue` file
   degrades quietly, no init error) and `:ZedExt info` says "missing typescript". An explicit `tsdk`
   you pass wins.
+- `vue_ls` also gets `init_options.vue.hybridMode = false`: with its default `true` the server hands
+  `<script>` TypeScript features to a client-side tsserver (in VS Code, `@vue/typescript-plugin`);
+  Neovim has no such mechanism, so hover / `gd` / `grr` silently come back empty. To switch it back,
+  write `native = { vue_ls = { init_options = { vue = { hybridMode = true } } } }` yourself.
 - If you already configured a client with the same name in `vim.lsp.config` (your own `gopls`, say), it is
   **not overridden**; the two do not fight.
 - `root_dir` uses a function: project markers → file directory → cwd, so even a single file (no `go.mod`)

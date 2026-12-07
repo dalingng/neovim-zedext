@@ -33,6 +33,11 @@ M.PRESETS = {
     cmd = { "vue-language-server", "--stdio" },
     filetypes = { "vue" },
     root_markers = { "package.json", ".git" },
+    -- hybridMode 默认 true：服务器把 <script> 里的 TS 功能转交给客户端侧 tsserver
+    -- （VS Code 里由 @vue/typescript-plugin 提供）；Neovim 没有加载 TS plugin 的机制，
+    -- 于是 hover / definition / references 静默返回空，gd / grr / K 看着就是「没反应」。
+    -- 关掉后服务器自己扛 script 级语义；用户自己在 init_options 里改回来照样优先。
+    init_options = { vue = { hybridMode = false } },
     -- @vue/language-server 2.x 在 initialize 里无条件读
     -- initializationOptions.typescript.tsdk，不给就在 initialize 阶段抛
     -- "Cannot read properties of undefined (reading 'typescript')"。

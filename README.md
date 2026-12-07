@@ -448,6 +448,10 @@ require("zedext").setup({
   `initializationOptions.typescript.tsdk`。插件从当前 buffer / cwd 向上找 `node_modules/typescript`，
   再从 `vue-language-server` 所在目录向上找；两处都找不到就跳过这个预设（打开 `.vue` 安静降级、
   不弹 init 错误），`:ZedExt info` 写「缺 typescript」。自己显式给了 `tsdk` 的以你的为准。
+- `vue_ls` 还被设 `init_options.vue.hybridMode = false`：它默认 `true` 时服务器把 `<script>` 里的
+  TS 功能转交给客户端侧 tsserver（VS Code 由 `@vue/typescript-plugin` 提供），Neovim 没有这个机制，
+  hover / `gd` / `grr` 就静默返回空。想改回来自己写
+  `native = { vue_ls = { init_options = { vue = { hybridMode = true } } } }`。
 - 你已经在 `vim.lsp.config` 里配过同名客户端（比如自己调的 `gopls`）就**不覆盖**，两边不打架。
 - `root_dir` 用函数找根：项目标记 → 文件所在目录 → cwd，单文件（没有 `go.mod`）也能起。
 - 两套路径互不干扰：`.toml` 仍由 `zedext-toml` 接管，`.go` 由原生预设接管。

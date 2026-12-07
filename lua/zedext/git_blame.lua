@@ -192,12 +192,14 @@ function M.setup(opts)
     end,
   })
   -- #83 的 git 模块算完缓存后广播这个事件：缓存变了要立刻重画，不等下次移动。
+  -- 广播可能不带 buffer（args.buf == 0 = 当前缓冲区），那就画当前这个。
   vim.api.nvim_create_autocmd("User", {
     group = group,
     pattern = "ZedextGitUpdate",
     callback = function(args)
-      if vim.api.nvim_buf_is_valid(args.buf) and args.buf ~= 0 then
-        M.render(args.buf)
+      local target = args.buf ~= 0 and args.buf or vim.api.nvim_get_current_buf()
+      if vim.api.nvim_buf_is_valid(target) then
+        M.render(target)
       end
     end,
   })

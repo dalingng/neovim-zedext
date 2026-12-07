@@ -284,6 +284,26 @@ if not using_stub then
   )
 end
 
+-- #83 算完缓存会广播 User ZedextGitUpdate：缓存一变 UI 就得跟上（事件不带 buffer 也要画当前 buffer）。
+move_to(bufnr, 2)
+local real_blame_fn = git.blame
+git.blame = function()
+  return { [2] = { author = "Carol", time = os.time() - 2 * 3600, summary = "x", sha = "c0ffee" } }
+end
+vim.api.nvim_exec_autocmds("User", { pattern = "ZedextGitUpdate" })
+local refreshed = blame_text(bufnr)
+check(
+  "②i User ZedextGitUpdate 后立刻重画",
+  type(refreshed) == "string" and refreshed:find("Carol") ~= nil,
+  refreshed
+)
+check(
+  "②j 重画后的相对时间",
+  type(refreshed) == "string" and refreshed:find("2 小时前") ~= nil,
+  refreshed
+)
+git.blame = real_blame_fn
+
 ---------------------------------------------------------------- ③ 关闭开关
 
 notify_calls = {}

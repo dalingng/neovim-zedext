@@ -1,11 +1,11 @@
 NOTICE
 ======
 
-zdext
+neovim-zedext
 
-Copyright 2026 zdext contributors
+Copyright 2026 neovim-zedext contributors
 
-本项目 zdext 以 MIT 或 Apache-2.0 双许可发布，与 `Cargo.toml` 里的
+本项目 neovim-zedext 以 MIT 或 Apache-2.0 双许可发布，与 `Cargo.toml` 里的
 `license = "MIT OR Apache-2.0"` 一致。两个许可的全文分别在根目录
 `LICENSE-MIT` 与 `LICENSE-APACHE`。
 

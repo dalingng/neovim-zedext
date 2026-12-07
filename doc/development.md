@@ -1,4 +1,4 @@
-# zdext 开发文档
+# neovim-zedext 开发文档
 
 面向要改这个仓库的人：目录结构、扩展执行链路、新增白名单扩展、测试、调试、发布与改动规矩。
 用户向的安装与使用见 [user-guide.md](user-guide.md)。

@@ -1,6 +1,6 @@
-# zdext 用户指南
+# neovim-zedext 用户指南
 
-zdext 把 Zed 的语言类扩展（wasm）翻译成 Neovim 的 LSP 配置：下载扩展、在 wasmtime 里实例化、
+neovim-zedext 把 Zed 的语言类扩展（wasm）翻译成 Neovim 的 LSP 配置：下载扩展、在 wasmtime 里实例化、
 调用扩展导出的 `language-server-command`，再把结果写进 `vim.lsp.config("zedext-<id>")`。
 它只管 marketplace 里的**非原生**长尾语言扩展；Rust / Go / Python / TS 这类 Zed 内置语言
 没有扩展，请用 nvim-lspconfig，或本插件内置的原生语言预设（见「原生语言预设」）。

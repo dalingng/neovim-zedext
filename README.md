@@ -1,4 +1,4 @@
-# zedext.nvim
+# neovim-zedext
 
 用 Neovim 当 UI、把 [Zed](https://zed.dev) 的**语言类扩展**翻译成 Neovim 原生 LSP 配置的插件。
 配套一个 CLI `zdext`：下载扩展、校验、解包、用自研 wasmtime 宿主解析出 LSP 启动命令；
@@ -19,7 +19,7 @@
 
 ```lua
 return {
-  "you/zedext.nvim",          -- 换成实际仓库地址
+  "you/neovim-zedext",        -- 换成实际仓库地址
   -- lazy.nvim 默认延迟加载；本插件要在 FileType 上生效，别用 event = "VeryLazy" 之外的花活
   config = function()
     require("zedext").setup({})
@@ -27,13 +27,13 @@ return {
 }
 ```
 
-重启 nvim，`:Lazy` 里能看到 `zedext.nvim` 就装好了（`:Lazy sync` 手动同步）。
+重启 nvim，`:Lazy` 里能看到 `neovim-zedext` 就装好了（`:Lazy sync` 手动同步）。
 
 **2. 装 `zdext` CLI**（插件本身不带二进制，得单独放一个）：
 
 ```sh
 # lazy.nvim 的插件目录（vim.pack / packer 等换成各自路径）
-PLUGIN=~/.local/share/nvim/lazy/zedext.nvim
+PLUGIN=~/.local/share/nvim/lazy/neovim-zedext
 mkdir -p "$PLUGIN/bin"
 
 # <version> 是 tag 去掉 v，<target> 见下面的对照表
@@ -234,7 +234,7 @@ mini.deps、packer 都行——本插件只依赖 Neovim 自带的 `vim.lsp.conf
 用 `vim.pack`（Neovim 0.12+）的话：
 
 ```lua
-vim.pack.add({ { src = "https://github.com/you/zedext.nvim" } })
+vim.pack.add({ { src = "https://github.com/you/neovim-zedext" } })
 require("zedext").setup({})
 ```
 
@@ -252,7 +252,7 @@ require("zedext").setup({})
 
 ```sh
 # 以 x86_64 Linux + lazy.nvim 为例（<version> 是 tag 去掉 v）
-PLUGIN=~/.local/share/nvim/lazy/zedext.nvim
+PLUGIN=~/.local/share/nvim/lazy/neovim-zedext
 cd /tmp
 curl -fsSLO https://github.com/<owner>/<repo>/releases/download/v<version>/zdext-<version>-x86_64-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/<owner>/<repo>/releases/download/v<version>/sha256sums.txt

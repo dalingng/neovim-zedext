@@ -1,5 +1,7 @@
 # neovim-zedext 开发文档
 
+[中文](development.md) · [English](development.en.md)
+
 面向要改这个仓库的人：目录结构、扩展执行链路、新增白名单扩展、测试、调试模块、发布与改动规矩。
 用户向的安装与使用见 [user-guide.md](user-guide.md)。
 

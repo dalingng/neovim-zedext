@@ -694,10 +694,7 @@ impl Sessions {
                 extension.id, extension.status
             ));
         }
-        let data_dir = self
-            .data_dir
-            .clone()
-            .unwrap_or_else(crate::commands::default_data_dir);
+        let data_dir = crate::commands::resolve_data_dir(self.data_dir.as_deref());
         let wasm_path = installed_wasm_path(&data_dir, &extension.id, &extension.version);
         if !wasm_path.is_file() {
             return Err(missing_extension_message(

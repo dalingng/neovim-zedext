@@ -313,9 +313,7 @@ fn cmd_list(as_json: bool, data_dir: Option<&Path>) -> i32 {
             return EXIT_USAGE;
         }
     };
-    let data_dir = data_dir
-        .map(Path::to_path_buf)
-        .unwrap_or_else(default_data_dir);
+    let data_dir = resolve_data_dir(data_dir);
     if as_json {
         let items: Vec<Value> = list
             .extension
@@ -406,9 +404,7 @@ fn cmd_install(id: &str, data_dir: Option<&Path>) -> i32 {
         eprintln!("错误: 扩展 {id} 不在白名单 support.toml 中");
         return EXIT_USAGE;
     };
-    let data_dir = data_dir
-        .map(Path::to_path_buf)
-        .unwrap_or_else(default_data_dir);
+    let data_dir = resolve_data_dir(data_dir);
     eprintln!("下载 {}", download::download_url(id));
     let bytes = match download::fetch_archive(id, Duration::from_secs(180)) {
         Ok(bytes) => bytes,
@@ -496,9 +492,7 @@ fn cmd_resolve(
         eprintln!("错误: 扩展 {id} 不在白名单 support.toml 中");
         return EXIT_USAGE;
     };
-    let data_dir = data_dir
-        .map(Path::to_path_buf)
-        .unwrap_or_else(default_data_dir);
+    let data_dir = resolve_data_dir(data_dir);
     let Some(language_server) = ext.language_servers.first() else {
         eprintln!(
             "错误: 扩展 {} 在 support.toml 里没有 language_servers",
@@ -577,9 +571,7 @@ fn cmd_verify(id: &str, worktree: Option<&Path>, data_dir: Option<&Path>) -> i32
         eprintln!("错误: 扩展 {id} 不在白名单 support.toml 中");
         return EXIT_USAGE;
     };
-    let data_dir = data_dir
-        .map(Path::to_path_buf)
-        .unwrap_or_else(default_data_dir);
+    let data_dir = resolve_data_dir(data_dir);
     let worktree = worktree.unwrap_or_else(|| Path::new("."));
     if let Some(binary) = &ext.needs_lsp_binary
         && let Err(err) = ensure_lsp_available(binary)
@@ -647,9 +639,7 @@ fn cmd_dap(
         eprintln!("错误: 扩展 {id} 不在白名单 support.toml 中");
         return EXIT_USAGE;
     };
-    let data_dir = data_dir
-        .map(Path::to_path_buf)
-        .unwrap_or_else(default_data_dir);
+    let data_dir = resolve_data_dir(data_dir);
     let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
     if !wasm_path.is_file() {
         eprintln!(
@@ -851,6 +841,58 @@ pub(crate) fn default_data_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     home.join(".local").join("share").join("zedext")
+}
+
+/// 插件侧（Neovim）的 zdext 数据目录，等价于 `stdpath("data")/zedext`（`lua/zedext/config.lua:100`）：
+/// 跟 `default_data_dir` 同一套 XDG 规则，只把基准目录换成 Neovim 的 data 目录
+/// （Windows 上是 `LOCALAPPDATA/nvim-data`）。
+fn neovim_data_dir() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(local).join("nvim-data").join("zedext");
+    }
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+        return PathBuf::from(xdg).join("nvim").join("zedext");
+    }
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    home.join(".local")
+        .join("share")
+        .join("nvim")
+        .join("zedext")
+}
+
+/// 缺省 data-dir 的回落顺序：显式 `--data-dir` → CLI 缺省 → Neovim 侧 → CLI 缺省。
+/// 第二项表示这次是否用了 Neovim 侧（提示交给调用方打，纯函数才好测）。
+fn pick_data_dir(explicit: Option<&Path>, cli_default: &Path, neovim: &Path) -> (PathBuf, bool) {
+    if let Some(dir) = explicit {
+        return (dir.to_path_buf(), false);
+    }
+    if cli_default.join("extensions").is_dir() {
+        return (cli_default.to_path_buf(), false);
+    }
+    if neovim.join("extensions").is_dir() {
+        return (neovim.to_path_buf(), true);
+    }
+    (cli_default.to_path_buf(), false)
+}
+
+/// `--data-dir` 没给时按 `pick_data_dir` 选目录；走到 Neovim 侧就在 stderr 说一句
+/// （`zdext mcp` 这种长驻进程只提醒一次）。只决定读写哪个目录，不创建、不迁移、不删除任何已装扩展。
+pub(crate) fn resolve_data_dir(explicit: Option<&Path>) -> PathBuf {
+    let (data_dir, from_neovim) = pick_data_dir(explicit, &default_data_dir(), &neovim_data_dir());
+    if from_neovim {
+        static NEOVIM_HINT: std::sync::Once = std::sync::Once::new();
+        NEOVIM_HINT.call_once(|| {
+            eprintln!(
+                "提示: 未指定 --data-dir，改用 Neovim 侧的扩展目录 {}（插件装的扩展在这里）",
+                data_dir.display()
+            );
+        });
+    }
+    data_dir
 }
 
 #[cfg(test)]
@@ -1226,6 +1268,61 @@ mod tests {
         let zig = list.find("zig").unwrap();
         assert_eq!(installed_version(&data_dir, zig).as_deref(), Some("0.9.0"));
         std::fs::remove_dir_all(&data_dir).ok();
+    }
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("zdext-data-dir-{tag}-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn explicit_data_dir_wins_and_does_not_probe() {
+        let root = temp_root("explicit");
+        let explicit = root.join("explicit");
+        // 两边缺省目录都“有扩展”，显式值仍然原样胜出，且不算探测。
+        std::fs::create_dir_all(root.join("cli/extensions")).unwrap();
+        std::fs::create_dir_all(root.join("nvim/extensions")).unwrap();
+        let (picked, probed) =
+            pick_data_dir(Some(&explicit), &root.join("cli"), &root.join("nvim"));
+        assert_eq!(picked, explicit);
+        assert!(!probed);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn cli_default_wins_when_it_already_has_extensions() {
+        let root = temp_root("cli");
+        std::fs::create_dir_all(root.join("cli/extensions/csharp/1.3.0")).unwrap();
+        std::fs::create_dir_all(root.join("nvim/extensions")).unwrap();
+        let (picked, probed) = pick_data_dir(None, &root.join("cli"), &root.join("nvim"));
+        assert_eq!(picked, root.join("cli"));
+        assert!(!probed);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn neovim_side_is_used_when_cli_default_is_empty() {
+        let root = temp_root("nvim");
+        std::fs::create_dir_all(root.join("cli")).unwrap();
+        std::fs::create_dir_all(root.join("nvim/extensions/csharp/1.3.0")).unwrap();
+        let (picked, probed) = pick_data_dir(None, &root.join("cli"), &root.join("nvim"));
+        assert_eq!(picked, root.join("nvim"));
+        assert!(probed);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn falls_back_to_cli_default_when_neither_side_has_extensions() {
+        let root = temp_root("none");
+        std::fs::create_dir_all(root.join("cli")).unwrap();
+        std::fs::create_dir_all(root.join("nvim")).unwrap();
+        let (picked, probed) = pick_data_dir(None, &root.join("cli"), &root.join("nvim"));
+        assert_eq!(picked, root.join("cli"));
+        assert!(!probed);
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

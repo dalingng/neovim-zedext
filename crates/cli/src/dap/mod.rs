@@ -16,7 +16,7 @@ use zedext_host::{DapRequest, WasmtimeHost, installed_wasm_path};
 use zedext_registry::SupportList;
 
 use crate::commands::{
-    EXIT_OK, EXIT_STOPPED, default_data_dir, discover_adapters, install_dest, parse_dap_config,
+    EXIT_OK, EXIT_STOPPED, discover_adapters, install_dest, parse_dap_config, resolve_data_dir,
 };
 use client::{DapError, RunPlan, Session, StdioTransport, StopOutcome};
 
@@ -184,7 +184,7 @@ fn adapter_command(options: &Options) -> Result<(String, Vec<String>), DapError>
             "扩展 {id} 不在白名单 support.toml 中"
         )));
     };
-    let data_dir = options.data_dir.clone().unwrap_or_else(default_data_dir);
+    let data_dir = resolve_data_dir(options.data_dir.as_deref());
     let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
     if !wasm_path.is_file() {
         return Err(DapError::AdapterUnavailable(format!(

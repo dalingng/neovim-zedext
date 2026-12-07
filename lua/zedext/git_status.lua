@@ -79,6 +79,15 @@ function M.open()
     mod.status_cache[root] = nil
   end
   local entries = mod.status(root)
+  if entries == nil then
+    -- nil 有两种来源：git 集成被关（git.enabled = false / setup({ git = false })）或本机没装 git。
+    -- 绝不能把它当成「工作区干净」——那是硬错话术。
+    vim.notify(
+      "zedext: 读不到 git 状态——git 集成已关闭（setup({ git = false })）或本机没有 git",
+      vim.log.levels.WARN
+    )
+    return nil
+  end
   local items = M.items(entries, root)
   if #items == 0 then
     vim.notify("zedext: 工作区干净，没有变更文件", vim.log.levels.INFO)

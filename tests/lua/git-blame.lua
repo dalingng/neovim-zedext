@@ -20,8 +20,9 @@ end
 
 ---------------------------------------------------------------- 夹具：真 git 仓库
 
-local scratch = vim.fs.joinpath(root, ".agent", "tmp", "git-blame-fixture")
-vim.fn.delete(scratch, "rf")
+-- 每次跑用全新目录：`.agent/tmp` 里的固定路径反复跑会累积上一次的 head/index，
+-- 让「首个提交」「已暂存」这类夹具断言变得不可复现（踩过）。
+local scratch = vim.fn.tempname()
 local repo = vim.fs.joinpath(scratch, "repo")
 vim.fn.mkdir(repo, "p")
 
@@ -324,6 +325,21 @@ check(
 if reopened ~= nil and reopened.handle ~= nil then
   reopened.handle.cancel()
 end
+
+-- git 集成关闭时，：ZedExt git status 不能把「关掉了」说成「工作区干净」。
+git.setup(false)
+notify_calls = {}
+local closed = status.open()
+check("⑥g git=false 时 open 返回 nil", closed == nil, tostring(closed))
+check("⑥h git=false 时给了一条提示", #notify_calls == 1, vim.inspect(notify_calls))
+check(
+  "⑥i 文案不说「工作区干净」且指向开关",
+  #notify_calls == 1
+    and not notify_calls[1].message:find("工作区干净", 1, true)
+    and notify_calls[1].message:find("git", 1, true) ~= nil,
+  #notify_calls == 1 and notify_calls[1].message or ""
+)
+git.setup(nil)
 
 ---------------------------------------------------------------- ⑦ git_branch()
 

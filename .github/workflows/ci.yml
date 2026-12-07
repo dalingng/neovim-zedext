@@ -10,7 +10,7 @@ jobs:
       # 两个平台都要看到结果，红的也照跑，不因一个失败取消其余。
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14]
+        os: [ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -52,7 +52,7 @@ jobs:
       - run: luacheck lua plugin tests/lua
       - run: stylua --check lua plugin tests/lua
       - run: nvim --headless -u NONE -l tests/lua/run.lua
-      # 没有 ZDEXT_BIN / 已装扩展时脚本自行 SKIP 并以 0 退出，CI 只验证 skip 路径。
+      # 没有 ZEDEXT_BIN / 已装扩展时脚本自行 SKIP 并以 0 退出，CI 只验证 skip 路径。
       - run: nvim --headless -u NONE -l tests/lua/e2e-real.lua
       - run: nvim --headless -u NONE -l tests/lua/e2e-admission.lua
       - run: nvim --headless -u NONE -l tests/lua/e2e-admission-php.lua

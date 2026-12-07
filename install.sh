@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# zdext CLI 安装脚本（Linux / macOS，bash 3.2 起）。
+# zedext CLI 安装脚本（Linux / macOS，bash 3.2 起）。
 #
 # 用法：
 #   curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
 #   ./install.sh [--version <X>] [--bin-dir <目录>] [--dry-run] [--help]
 #
-# 做什么：探测 OS / 架构 → 从 GitHub Release 下 zdext-<版本>-<target>.tar.gz →
-# 用同目录的 sha256sums.txt 校验 → 把 zdext 放到 <bin-dir>（缺省 ~/.local/bin）。
+# 做什么：探测 OS / 架构 → 从 GitHub Release 下 zedext-<版本>-<target>.tar.gz →
+# 用同目录的 sha256sums.txt 校验 → 把 zedext 放到 <bin-dir>（缺省 ~/.local/bin）。
 # 不 sudo、不写系统目录、不改 shell 配置文件（PATH 提示只打印，不落盘）。
 #
 # 支持的平台（与 .github/workflows/release.yml 的产物一一对应）：
@@ -15,7 +15,7 @@
 #   macOS Intel         -> x86_64-apple-darwin
 #   macOS Apple Silicon -> aarch64-apple-darwin
 #
-# 卸载：rm <bin-dir>/zdext
+# 卸载：rm <bin-dir>/zedext
 # 装完 CLI 还要装 Neovim 插件（本脚本只管 CLI）：插件用 lazy.nvim / vim.pack 装，
 # 仓库地址 https://github.com/dalingng/neovim-zedext
 
@@ -30,12 +30,12 @@ die() {
 
 usage() {
   cat <<'EOF'
-zdext CLI 安装脚本（Linux / macOS）
+zedext CLI 安装脚本（Linux / macOS）
 
 用法:
   install.sh                       装最新 release
   install.sh --version <X>         装指定版本（1.2.3 或 v1.2.3 都认）
-  install.sh --bin-dir <目录>      装到哪，缺省 ${ZDEXT_BIN_DIR:-$HOME/.local/bin}
+  install.sh --bin-dir <目录>      装到哪，缺省 ${ZEDEXT_BIN_DIR:-$HOME/.local/bin}
   install.sh --dry-run             只打印解析结果，不下载二进制、不写盘
   install.sh --help                看这页
 
@@ -57,16 +57,16 @@ zdext CLI 安装脚本（Linux / macOS）
   下载优先 curl，没有就用 wget；包先落到临时目录，校验通过才挪进 <bin-dir>。
 
 卸载:
-  rm <bin-dir>/zdext
+  rm <bin-dir>/zedext
 
 装完 CLI 之后:
   Neovim 插件不在本脚本范围，用 lazy.nvim / vim.pack 装
   https://github.com/dalingng/neovim-zedext
 
 测试用（不是用户功能，别写进自己的脚本）:
-  ZDEXT_OS       覆盖 uname -s 的探测结果（如 Linux / Darwin）
-  ZDEXT_ARCH     覆盖 uname -m 的探测结果（如 x86_64 / arm64）
-  ZDEXT_BASE_URL 覆盖下载基址（本地夹具可给 file:///path/to/fixture）
+  ZEDEXT_OS       覆盖 uname -s 的探测结果（如 Linux / Darwin）
+  ZEDEXT_ARCH     覆盖 uname -m 的探测结果（如 x86_64 / arm64）
+  ZEDEXT_BASE_URL 覆盖下载基址（本地夹具可给 file:///path/to/fixture）
 EOF
 }
 
@@ -153,10 +153,10 @@ expected_sum() {
   printf '%s\n' "$1" | awk -v f="$2" '($2 == f || $2 == "*" f) { print $1; exit }'
 }
 
-# $1=sums 文本 $2=target；按 `zdext-<版本>-<target>.tar.gz` 找资产名，找不到输出空。
+# $1=sums 文本 $2=target；按 `zedext-<版本>-<target>.tar.gz` 找资产名，找不到输出空。
 asset_for_target() {
   printf '%s\n' "$1" | awk -v suffix="-$2.tar.gz" '
-    index($2, "zdext-") == 1 && substr($2, length($2) - length(suffix) + 1) == suffix {
+    index($2, "zedext-") == 1 && substr($2, length($2) - length(suffix) + 1) == suffix {
       print $2
       exit
     }'
@@ -165,7 +165,7 @@ asset_for_target() {
 # ---- 主流程 ---------------------------------------------------------------
 
 version=''
-bin_dir="${ZDEXT_BIN_DIR:-$HOME/.local/bin}"
+bin_dir="${ZEDEXT_BIN_DIR:-$HOME/.local/bin}"
 dry_run=0
 
 while [ $# -gt 0 ]; do
@@ -205,20 +205,20 @@ done
 # 1.2.3 与 v1.2.3 都认。
 version=${version#v}
 
-os="${ZDEXT_OS:-$(uname -s)}"
-arch="${ZDEXT_ARCH:-$(uname -m)}"
+os="${ZEDEXT_OS:-$(uname -s)}"
+arch="${ZEDEXT_ARCH:-$(uname -m)}"
 target=$(target_for "$os" "$arch") || {
   printf 'install.sh: 错误：不支持的平台 %s/%s；只支持：\n' "$os" "$arch" >&2
   supported_platforms >&2
   exit 1
 }
 
-base_url="${ZDEXT_BASE_URL:-$DEFAULT_BASE_URL}"
+base_url="${ZEDEXT_BASE_URL:-$DEFAULT_BASE_URL}"
 base_url=${base_url%/}
 
 if [ -n "$version" ]; then
   release_base="$base_url/releases/download/v$version"
-  asset="zdext-$version-$target.tar.gz"
+  asset="zedext-$version-$target.tar.gz"
 else
   release_base="$base_url/releases/latest/download"
   asset=''
@@ -234,7 +234,7 @@ if [ -z "$asset" ]; then
     supported_platforms >&2
     exit 1
   fi
-  version=${asset#zdext-}
+  version=${asset#zedext-}
   version=${version%"-"$target".tar.gz"}
 fi
 
@@ -249,13 +249,13 @@ if [ "$dry_run" -eq 1 ]; then
   printf 'asset:    %s\n' "$asset"
   printf 'url:      %s\n' "$asset_url"
   printf 'bin-dir:  %s\n' "$bin_dir"
-  printf 'binary:   %s\n' "$bin_dir/zdext"
+  printf 'binary:   %s\n' "$bin_dir/zedext"
   exit 0
 fi
 
 require_sha256_tool
 
-tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/zdext-install.XXXXXX")
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/zedext-install.XXXXXX")
 cleanup() {
   [ -n "${tmpdir:-}" ] && rm -rf "$tmpdir"
 }
@@ -293,15 +293,15 @@ fi
 
 tar -xzf "$tmpdir/$asset" -C "$tmpdir" ||
   die "解包失败：$asset（不是有效的 tar.gz？）"
-[ -f "$tmpdir/zdext" ] || die "包里没有 zdext 可执行文件：$asset"
+[ -f "$tmpdir/zedext" ] || die "包里没有 zedext 可执行文件：$asset"
 
 mkdir -p "$bin_dir"
-staged="$bin_dir/.zdext.$$"
-cp "$tmpdir/zdext" "$staged"
+staged="$bin_dir/.zedext.$$"
+cp "$tmpdir/zedext" "$staged"
 chmod +x "$staged"
-mv -f "$staged" "$bin_dir/zdext"
+mv -f "$staged" "$bin_dir/zedext"
 
-printf '已安装：%s（zdext %s，target=%s）\n' "$bin_dir/zdext" "$version" "$target"
+printf '已安装：%s（zedext %s，target=%s）\n' "$bin_dir/zedext" "$version" "$target"
 
 in_path=0
 case ":$PATH:" in
@@ -313,7 +313,7 @@ case ":$PATH:" in
 esac
 
 printf '\n下一步：装 Neovim 插件（本脚本只装 CLI）\n'
-printf '插件依次找 <插件目录>/bin/zdext、<插件目录>/target/release/zdext，最后才是 PATH 里的 zdext：\n'
+printf '插件依次找 <插件目录>/bin/zedext、<插件目录>/target/release/zedext，最后才是 PATH 里的 zedext：\n'
 if [ "$in_path" = 1 ]; then
   printf '  %s 已在 PATH 里，插件自己就能找到，setup() 就够：\n' "$bin_dir"
   printf '    { "dalingng/neovim-zedext", config = function() require("zedext").setup() end }\n'
@@ -321,7 +321,7 @@ else
   printf '  %s 不在 PATH 里，插件找不到它——三选一：\n' "$bin_dir"
   printf '    1) 把上面那行 export 写进 shell 配置，重开 shell\n'
   printf '    2) 显式指定：config = function() require("zedext").setup({ bin = "%s" }) end\n' \
-    "$bin_dir/zdext"
+    "$bin_dir/zedext"
   printf '    3) 装进插件目录：install.sh --bin-dir <插件目录>/bin\n'
 fi
 printf '  文档: https://github.com/dalingng/neovim-zedext\n'

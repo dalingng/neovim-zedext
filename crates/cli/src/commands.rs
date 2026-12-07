@@ -24,12 +24,12 @@ pub const EXIT_REQUIRES_DOWNLOAD: i32 = 5;
 pub const EXIT_LSP_MISSING: i32 = 6;
 /// 调试适配器解析不出来（扩展报错 / 适配器不存在 / 命令不在 PATH）。
 pub const EXIT_DAP: i32 = 7;
-/// `zdext dap run` 结束时程序仍停在断点上，有快照可看。
+/// `zedext dap run` 结束时程序仍停在断点上，有快照可看。
 pub const EXIT_STOPPED: i32 = 10;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "zdext",
+    name = "zedext",
     version,
     about = "Zed 扩展宿主：下载扩展并把语言类扩展翻译成 Neovim LSP 配置"
 )]
@@ -40,7 +40,7 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// 管理语言支持：看白名单、装扩展、自检（`zdext plugin list|install|check`）
+    /// 管理语言支持：看白名单、装扩展、自检（`zedext plugin list|install|check`）
     Plugin {
         #[command(subcommand)]
         command: PluginCommand,
@@ -71,14 +71,14 @@ pub enum Command {
         #[arg(long)]
         settings: Option<String>,
     },
-    /// 调试：`zdext dap run` 一条命令跑完一次调试；`zdext dap <id>` 只解析适配器命令
+    /// 调试：`zedext dap run` 一条命令跑完一次调试；`zedext dap <id>` 只解析适配器命令
     #[command(args_conflicts_with_subcommands = true)]
     Dap {
         #[command(subcommand)]
         command: Option<Box<DapCommand>>,
         /// 扩展 id：只解析它声明的适配器启动命令，不启动进程
         id: Option<String>,
-        /// 项目根（`zdext dap <id>` 必填）
+        /// 项目根（`zedext dap <id>` 必填）
         #[arg(long)]
         worktree: Option<PathBuf>,
         /// 适配器名（`[debug_adapters.<name>]`），缺省取扩展声明的第一个
@@ -96,14 +96,14 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// 旧名，等价 `zdext plugin list`（保留到 1.0）
+    /// 旧名，等价 `zedext plugin list`（保留到 1.0）
     #[command(hide = true)]
     List {
         /// 输出 JSON（Lua 插件与脚本使用）
         #[arg(long)]
         json: bool,
     },
-    /// 旧名，等价 `zdext plugin install`（保留到 1.0）
+    /// 旧名，等价 `zedext plugin install`（保留到 1.0）
     #[command(hide = true)]
     Install {
         id: String,
@@ -111,7 +111,7 @@ pub enum Command {
         #[arg(long)]
         data_dir: Option<PathBuf>,
     },
-    /// 旧名，等价 `zdext plugin check`（保留到 1.0）
+    /// 旧名，等价 `zedext plugin check`（保留到 1.0）
     #[command(hide = true)]
     Verify {
         id: String,
@@ -253,12 +253,12 @@ pub fn run(cli: Cli) -> i32 {
             None => {
                 let Some(id) = id else {
                     eprintln!(
-                        "错误: `zdext dap <扩展 id> --worktree <项目根>` 只解析适配器命令；要走一次调试用 `zdext dap run`"
+                        "错误: `zedext dap <扩展 id> --worktree <项目根>` 只解析适配器命令；要走一次调试用 `zedext dap run`"
                     );
                     return EXIT_USAGE;
                 };
                 let Some(worktree) = worktree else {
-                    eprintln!("错误: `zdext dap <扩展 id>` 需要 --worktree <项目根>");
+                    eprintln!("错误: `zedext dap <扩展 id>` 需要 --worktree <项目根>");
                     return EXIT_USAGE;
                 };
                 cmd_dap(
@@ -301,9 +301,10 @@ pub fn run(cli: Cli) -> i32 {
     }
 }
 
-const MIGRATED_LIST: &str = "提示: 已迁移到 `zdext plugin list`（旧名 `list` 保留到 1.0）";
-const MIGRATED_INSTALL: &str = "提示: 已迁移到 `zdext plugin install`（旧名 `install` 保留到 1.0）";
-const MIGRATED_CHECK: &str = "提示: 已迁移到 `zdext plugin check`（旧名 `verify` 保留到 1.0）";
+const MIGRATED_LIST: &str = "提示: 已迁移到 `zedext plugin list`（旧名 `list` 保留到 1.0）";
+const MIGRATED_INSTALL: &str =
+    "提示: 已迁移到 `zedext plugin install`（旧名 `install` 保留到 1.0）";
+const MIGRATED_CHECK: &str = "提示: 已迁移到 `zedext plugin check`（旧名 `verify` 保留到 1.0）";
 
 fn cmd_list(as_json: bool, data_dir: Option<&Path>) -> i32 {
     let list = match SupportList::embedded() {
@@ -466,7 +467,7 @@ fn print_lsp_status(ext: &Extension, data_dir: &Path) {
         None => {
             println!("LSP {binary}: ✗ 不在 PATH");
             println!(
-                "缺少 LSP 二进制 {binary}；装好后用 `zdext plugin check {} --data-dir {}` 复核（安装方式见 README「管理语言支持」）",
+                "缺少 LSP 二进制 {binary}；装好后用 `zedext plugin check {} --data-dir {}` 复核（安装方式见 README「管理语言支持」）",
                 ext.id,
                 data_dir.display()
             );
@@ -503,7 +504,7 @@ fn cmd_resolve(
     let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
     if !wasm_path.is_file() {
         eprintln!(
-            "错误: 扩展未安装（缺少 {}），先跑 `zdext plugin install {}`",
+            "错误: 扩展未安装（缺少 {}），先跑 `zedext plugin install {}`",
             wasm_path.display(),
             ext.id
         );
@@ -643,7 +644,7 @@ fn cmd_dap(
     let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
     if !wasm_path.is_file() {
         eprintln!(
-            "错误: 扩展未安装（缺少 {}），先跑 `zdext plugin install {}`",
+            "错误: 扩展未安装（缺少 {}），先跑 `zedext plugin install {}`",
             wasm_path.display(),
             ext.id
         );
@@ -843,7 +844,7 @@ pub(crate) fn default_data_dir() -> PathBuf {
     home.join(".local").join("share").join("zedext")
 }
 
-/// 插件侧（Neovim）的 zdext 数据目录，等价于 `stdpath("data")/zedext`（`lua/zedext/config.lua:100`）：
+/// 插件侧（Neovim）的 zedext 数据目录，等价于 `stdpath("data")/zedext`（`lua/zedext/config.lua:100`）：
 /// 跟 `default_data_dir` 同一套 XDG 规则，只把基准目录换成 Neovim 的 data 目录
 /// （Windows 上是 `LOCALAPPDATA/nvim-data`）。
 fn neovim_data_dir() -> PathBuf {
@@ -880,7 +881,7 @@ fn pick_data_dir(explicit: Option<&Path>, cli_default: &Path, neovim: &Path) -> 
 }
 
 /// `--data-dir` 没给时按 `pick_data_dir` 选目录；走到 Neovim 侧就在 stderr 说一句
-/// （`zdext mcp` 这种长驻进程只提醒一次）。只决定读写哪个目录，不创建、不迁移、不删除任何已装扩展。
+/// （`zedext mcp` 这种长驻进程只提醒一次）。只决定读写哪个目录，不创建、不迁移、不删除任何已装扩展。
 pub(crate) fn resolve_data_dir(explicit: Option<&Path>) -> PathBuf {
     let (data_dir, from_neovim) = pick_data_dir(explicit, &default_data_dir(), &neovim_data_dir());
     if from_neovim {
@@ -902,7 +903,7 @@ mod tests {
 
     #[test]
     fn parses_plugin_list_and_json_flag() {
-        let cli = Cli::try_parse_from(["zdext", "plugin", "list"]).unwrap();
+        let cli = Cli::try_parse_from(["zedext", "plugin", "list"]).unwrap();
         let Command::Plugin {
             command: PluginCommand::List { json, data_dir },
         } = cli.command
@@ -912,7 +913,7 @@ mod tests {
         assert!(!json);
         assert!(data_dir.is_none());
 
-        let cli = Cli::try_parse_from(["zdext", "plugin", "list", "--json"]).unwrap();
+        let cli = Cli::try_parse_from(["zedext", "plugin", "list", "--json"]).unwrap();
         let Command::Plugin {
             command: PluginCommand::List { json, .. },
         } = cli.command
@@ -922,7 +923,7 @@ mod tests {
         assert!(json);
 
         // 旧名仍然可解析（隐藏别名）。
-        let cli = Cli::try_parse_from(["zdext", "list", "--json"]).unwrap();
+        let cli = Cli::try_parse_from(["zedext", "list", "--json"]).unwrap();
         assert!(matches!(cli.command, Command::List { json: true }));
     }
 
@@ -945,10 +946,10 @@ mod tests {
 
     #[test]
     fn resolve_requires_worktree() {
-        let err = Cli::try_parse_from(["zdext", "resolve", "emmylua"]).unwrap_err();
+        let err = Cli::try_parse_from(["zedext", "resolve", "emmylua"]).unwrap_err();
         assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
         let cli = Cli::try_parse_from([
-            "zdext",
+            "zedext",
             "resolve",
             "emmylua",
             "--worktree",
@@ -962,7 +963,7 @@ mod tests {
     #[test]
     fn parses_plugin_install_and_check() {
         let cli =
-            Cli::try_parse_from(["zdext", "plugin", "install", "zig", "--data-dir", "/tmp/x"])
+            Cli::try_parse_from(["zedext", "plugin", "install", "zig", "--data-dir", "/tmp/x"])
                 .unwrap();
         assert!(matches!(
             cli.command,
@@ -970,8 +971,8 @@ mod tests {
                 command: PluginCommand::Install { .. }
             }
         ));
-        let cli =
-            Cli::try_parse_from(["zdext", "plugin", "check", "zig", "--worktree", "/tmp"]).unwrap();
+        let cli = Cli::try_parse_from(["zedext", "plugin", "check", "zig", "--worktree", "/tmp"])
+            .unwrap();
         let Command::Plugin {
             command: PluginCommand::Check { id, worktree, .. },
         } = cli.command
@@ -983,13 +984,13 @@ mod tests {
 
         // 旧名仍可解析。
         assert!(matches!(
-            Cli::try_parse_from(["zdext", "install", "zig"])
+            Cli::try_parse_from(["zedext", "install", "zig"])
                 .unwrap()
                 .command,
             Command::Install { .. }
         ));
         assert!(matches!(
-            Cli::try_parse_from(["zdext", "verify", "zig"])
+            Cli::try_parse_from(["zedext", "verify", "zig"])
                 .unwrap()
                 .command,
             Command::Verify { .. }
@@ -999,7 +1000,7 @@ mod tests {
     #[test]
     fn resolve_accepts_settings_flag() {
         let cli = Cli::try_parse_from([
-            "zdext",
+            "zedext",
             "resolve",
             "php",
             "--worktree",
@@ -1030,7 +1031,8 @@ mod tests {
 
     #[test]
     fn parse_settings_reads_at_file() {
-        let path = std::env::temp_dir().join(format!("zdext-settings-{}.json", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("zedext-settings-{}.json", std::process::id()));
         std::fs::write(&path, r#"{"demo":{"x":1}}"#).unwrap();
         let settings = parse_settings(Some(&format!("@{}", path.display()))).unwrap();
         assert_eq!(settings, json!({ "demo": { "x": 1 } }));
@@ -1080,7 +1082,7 @@ mod tests {
     #[test]
     fn parses_dap_subcommand() {
         let cli = Cli::try_parse_from([
-            "zdext",
+            "zedext",
             "dap",
             "csharp",
             "--worktree",
@@ -1111,7 +1113,7 @@ mod tests {
         assert!(json);
 
         // 旧的「只解析」用法仍可解析；--worktree 改在运行前校验，好让 run 子命令共用 dap。
-        let cli = Cli::try_parse_from(["zdext", "dap", "csharp"]).unwrap();
+        let cli = Cli::try_parse_from(["zedext", "dap", "csharp"]).unwrap();
         let Command::Dap {
             command: None,
             id,
@@ -1126,7 +1128,7 @@ mod tests {
 
         // 新子命令：run 的参数与旧用法互不冲突。
         let cli = Cli::try_parse_from([
-            "zdext",
+            "zedext",
             "dap",
             "run",
             "csharp",
@@ -1160,7 +1162,7 @@ mod tests {
 
     #[test]
     fn discover_adapters_prefers_manifest_then_schemas() {
-        let dir = std::env::temp_dir().join(format!("zdext-dap-adapters-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zedext-dap-adapters-{}", std::process::id()));
         let schema_dir = dir.join("debug_adapter_schemas");
         std::fs::create_dir_all(&schema_dir).unwrap();
 
@@ -1217,7 +1219,7 @@ mod tests {
     fn plugin_list_text_has_header_and_rows() {
         let list = SupportList::embedded().unwrap();
         let data_dir =
-            std::env::temp_dir().join(format!("zdext-plugin-list-{}", std::process::id()));
+            std::env::temp_dir().join(format!("zedext-plugin-list-{}", std::process::id()));
         std::fs::create_dir_all(&data_dir).unwrap();
         let text = render_plugin_list_text(&list.extension, &data_dir);
         assert!(
@@ -1238,7 +1240,7 @@ mod tests {
     fn plugin_list_json_appends_installed_and_lsp() {
         let list = SupportList::embedded().unwrap();
         let data_dir =
-            std::env::temp_dir().join(format!("zdext-plugin-json-{}", std::process::id()));
+            std::env::temp_dir().join(format!("zedext-plugin-json-{}", std::process::id()));
         std::fs::create_dir_all(&data_dir).unwrap();
         let ext = list.find("csharp").unwrap();
         let value = extension_json(ext, &data_dir);
@@ -1272,7 +1274,7 @@ mod tests {
 
     fn temp_root(tag: &str) -> PathBuf {
         let root =
-            std::env::temp_dir().join(format!("zdext-data-dir-{tag}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("zedext-data-dir-{tag}-{}", std::process::id()));
         std::fs::remove_dir_all(&root).ok();
         std::fs::create_dir_all(&root).unwrap();
         root

@@ -121,7 +121,7 @@ impl Server {
             .unwrap_or_else(|| self.root.display().to_string());
         let mut params = json!({
             "processId": std::process::id(),
-            "clientInfo": { "name": "zdext", "version": env!("CARGO_PKG_VERSION") },
+            "clientInfo": { "name": "zedext", "version": env!("CARGO_PKG_VERSION") },
             "rootUri": root_uri,
             "workspaceFolders": [{ "uri": root_uri, "name": name }],
             "capabilities": {

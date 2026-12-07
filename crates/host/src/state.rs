@@ -98,7 +98,7 @@ fn current_env() -> Vec<(String, String)> {
         .collect()
 }
 
-/// 在 PATH 里找可执行文件；语义与 `zdext plugin check` 的检查一致。
+/// 在 PATH 里找可执行文件；语义与 `zedext plugin check` 的检查一致。
 pub fn which_in(binary: &str, path: Option<&OsString>) -> Option<PathBuf> {
     let path = match path {
         Some(path) => path.clone(),
@@ -444,7 +444,7 @@ mod tests {
 
     #[test]
     fn which_in_honours_injected_path() {
-        let dir = std::env::temp_dir().join(format!("zdext-which-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zedext-which-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("fake_ls");
         std::fs::write(&exe, "#!/bin/sh\n").unwrap();
@@ -561,7 +561,7 @@ mod tests {
 
     #[test]
     fn read_within_root_rejects_escape() {
-        let dir = std::env::temp_dir().join(format!("zdext-read-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zedext-read-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("sub/file.txt"), "hello").unwrap();
         assert_eq!(read_within_root(&dir, "sub/file.txt").unwrap(), "hello");

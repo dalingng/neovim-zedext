@@ -1,4 +1,4 @@
-//! `zdext dap run`：把一次调试压成一条一次性命令——设断点、跑到停下、打印栈与变量、退出。
+//! `zedext dap run`：把一次调试压成一条一次性命令——设断点、跑到停下、打印栈与变量、退出。
 //!
 //! 设计上只有「一次运行」，没有跨命令的状态：agent 的调试循环是「改代码 → 跑 → 停在断点
 //! 看变量 → 改」，不是人的「停下 → 反复单步」。所以这里起适配器、设断点、跑、打印、退出
@@ -174,7 +174,7 @@ fn adapter_command(options: &Options) -> Result<(String, Vec<String>), DapError>
     }
     let id = options.id.as_deref().ok_or_else(|| {
         DapError::Usage(
-            "缺扩展 id：`zdext dap run <id>`，或用 --adapter-cmd 直接指定调试适配器".into(),
+            "缺扩展 id：`zedext dap run <id>`，或用 --adapter-cmd 直接指定调试适配器".into(),
         )
     })?;
     let list = SupportList::embedded()
@@ -188,7 +188,7 @@ fn adapter_command(options: &Options) -> Result<(String, Vec<String>), DapError>
     let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
     if !wasm_path.is_file() {
         return Err(DapError::AdapterUnavailable(format!(
-            "扩展 {} 未安装（缺少 {}），先跑 `zdext plugin install {}`；或直接用 --adapter-cmd 指定适配器",
+            "扩展 {} 未安装（缺少 {}），先跑 `zedext plugin install {}`；或直接用 --adapter-cmd 指定适配器",
             ext.id,
             wasm_path.display(),
             ext.id

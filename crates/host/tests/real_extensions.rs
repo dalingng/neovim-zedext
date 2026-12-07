@@ -1,6 +1,6 @@
 //! 真实扩展的集成测试：用本机已 `install` 的扩展 wasm 跑完整宿主流程。
 //!
-//! 需要 `ZDEXT_TEST_DATA_DIR` 指向 `zdext plugin install --data-dir` 用的目录（例如
+//! 需要 `ZEDEXT_TEST_DATA_DIR` 指向 `zedext plugin install --data-dir` 用的目录（例如
 //! `/tmp/ze-test2`），且扩展已装好；未设置或缺文件时整组跳过，CI 无网络也能跑。
 //! 测试会用临时目录伪造 LSP 可执行文件并前置到 PATH，断言 resolve 真的解析到了它。
 
@@ -13,7 +13,7 @@ use serde_json::json;
 use zedext_host::{DapRequest, Host, HostError, ResolveRequest, WasmtimeHost};
 
 fn data_dir() -> Option<PathBuf> {
-    std::env::var_os("ZDEXT_TEST_DATA_DIR").map(PathBuf::from)
+    std::env::var_os("ZEDEXT_TEST_DATA_DIR").map(PathBuf::from)
 }
 
 fn wasm_path(data_dir: &Path, id: &str, version: &str) -> PathBuf {
@@ -80,7 +80,7 @@ fn dap_request<'a>(
 #[test]
 fn real_extensions_end_to_end() {
     let Some(data_dir) = data_dir() else {
-        eprintln!("skip: 未设置 ZDEXT_TEST_DATA_DIR");
+        eprintln!("skip: 未设置 ZEDEXT_TEST_DATA_DIR");
         return;
     };
     let emmylua = wasm_path(&data_dir, "emmylua", "0.20.2");
@@ -96,11 +96,11 @@ fn real_extensions_end_to_end() {
         let fake_zls = fake_lsp(bin_dir.path(), "zls");
 
         let old_path = std::env::var_os("PATH");
-        let old_marker = std::env::var_os("ZDEXT_MARKER");
+        let old_marker = std::env::var_os("ZEDEXT_MARKER");
         // SAFETY: 整个测试函数独占进程环境（只有一个 #[test]）。
         unsafe {
             std::env::set_var("PATH", path_with(bin_dir.path()));
-            std::env::set_var("ZDEXT_MARKER", "hello-from-test");
+            std::env::set_var("ZEDEXT_MARKER", "hello-from-test");
         }
 
         let config = host
@@ -113,7 +113,7 @@ fn real_extensions_end_to_end() {
             config
                 .env
                 .iter()
-                .any(|(k, v)| k == "ZDEXT_MARKER" && v == "hello-from-test"),
+                .any(|(k, v)| k == "ZEDEXT_MARKER" && v == "hello-from-test"),
             "env 里应能看到注入的标记变量"
         );
 
@@ -141,8 +141,8 @@ fn real_extensions_end_to_end() {
                 None => std::env::remove_var("PATH"),
             }
             match old_marker {
-                Some(value) => std::env::set_var("ZDEXT_MARKER", value),
-                None => std::env::remove_var("ZDEXT_MARKER"),
+                Some(value) => std::env::set_var("ZEDEXT_MARKER", value),
+                None => std::env::remove_var("ZEDEXT_MARKER"),
             }
         }
     } else {

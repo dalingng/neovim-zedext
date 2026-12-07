@@ -1,7 +1,7 @@
-//! `zdext mcp` 的 stdio 端到端测试：起真实子进程，按 JSON-lines 说话。
+//! `zedext mcp` 的 stdio 端到端测试：起真实子进程，按 JSON-lines 说话。
 //!
 //! 只覆盖不需要语言服务器的部分（握手、工具列表、参数校验、EOF 退出）；
-//! 四个工具的真实语义留给 `zdext mcp --lsp` 的手工探针，CI 里不拉 LSP。
+//! 四个工具的真实语义留给 `zedext mcp --lsp` 的手工探针，CI 里不拉 LSP。
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -20,14 +20,14 @@ impl Mcp {
     }
 
     fn start_with(args: &[&str]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_zdext"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_zedext"))
             .arg("mcp")
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .expect("起 zdext mcp");
+            .expect("起 zedext mcp");
         let stdin = child.stdin.take().expect("stdin");
         let stdout = BufReader::new(child.stdout.take().expect("stdout"));
         Self {
@@ -65,7 +65,7 @@ fn handshake_lists_tools_and_exits_cleanly_on_eof() {
     let reply = mcp.call(1, "initialize", json!({ "protocolVersion": "2025-06-18" }));
     assert_eq!(reply["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(reply["result"]["capabilities"]["tools"], json!({}));
-    assert_eq!(reply["result"]["serverInfo"]["name"], "zdext");
+    assert_eq!(reply["result"]["serverInfo"]["name"], "zedext");
 
     let reply = mcp.call(2, "tools/list", json!({}));
     let names: Vec<&str> = reply["result"]["tools"]
@@ -102,10 +102,10 @@ fn missing_extension_error_names_both_ways_out() {
         .expect("text");
     // 两条出路都要能被直接复制：装到这里的命令、指到 Neovim 侧的 --data-dir。
     assert!(
-        text.contains("zdext plugin install csharp --data-dir"),
+        text.contains("zedext plugin install csharp --data-dir"),
         "{text}"
     );
-    assert!(text.contains("zdext mcp --data-dir"), "{text}");
+    assert!(text.contains("zedext mcp --data-dir"), "{text}");
     assert_eq!(mcp.close(), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }

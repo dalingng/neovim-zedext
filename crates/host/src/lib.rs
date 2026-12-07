@@ -83,7 +83,7 @@ pub struct DapRequest<'a> {
     pub worktree_root: &'a Path,
 }
 
-/// 扩展 `get-dap-binary` 的结果，字段即 `zdext dap --json` 的 schema。
+/// 扩展 `get-dap-binary` 的结果，字段即 `zedext dap --json` 的 schema。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedDapBinary {
     /// 已解析成绝对路径的调试适配器命令。
@@ -650,9 +650,9 @@ mod tests {
 
     #[test]
     fn dap_command_missing_maps_to_dap_unavailable() {
-        let err = resolve_dap_command("netcoredbg", "zdext-definitely-missing-dap").unwrap_err();
+        let err = resolve_dap_command("netcoredbg", "zedext-definitely-missing-dap").unwrap_err();
         assert!(
-            matches!(&err, HostError::DapUnavailable { message } if message.contains("zdext-definitely-missing-dap") && message.contains("PATH")),
+            matches!(&err, HostError::DapUnavailable { message } if message.contains("zedext-definitely-missing-dap") && message.contains("PATH")),
             "期望 dap_unavailable 并带上命令名，实际 {err:?}"
         );
         let err = resolve_dap_command("x", "/nonexistent/netcoredbg").unwrap_err();

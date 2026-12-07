@@ -1,4 +1,4 @@
-//! `zdext mcp`：stdio MCP server，把语言服务器的语义能力交给 agent。
+//! `zedext mcp`：stdio MCP server，把语言服务器的语义能力交给 agent。
 //!
 //! 帧格式是 MCP 规范的 stdio transport：**每行一个 JSON**（JSON-lines），
 //! 不是 LSP 的 `Content-Length` 头。读的时候两种都接受（防手脚），写只写 JSON-lines。
@@ -6,7 +6,7 @@
 //! 工具四个：`definition` / `references` / `hover` / `diagnostics`，
 //! 参数 `{ file, line, column }`（1-based，column 按字节）。
 //!
-//! LSP 命令来自 Zed 扩展解析（`zedext-host::resolve_extension`，也就是 `zdext resolve`
+//! LSP 命令来自 Zed 扩展解析（`zedext-host::resolve_extension`，也就是 `zedext resolve`
 //! 那条路），`--lsp` 可手动覆盖；进程按「客户端名 + 项目根」懒启动并复用。
 
 mod lsp;
@@ -149,10 +149,10 @@ fn initialize_result(params: &Value) -> Value {
     json!({
         "protocolVersion": requested.unwrap_or("2024-11-05"),
         "capabilities": { "tools": {} },
-        "serverInfo": { "name": "zdext", "version": env!("CARGO_PKG_VERSION") },
+        "serverInfo": { "name": "zedext", "version": env!("CARGO_PKG_VERSION") },
         "instructions": "语义能力来自本机语言服务器（由 Zed 扩展解析出命令）。\
     file 传绝对路径，line/column 从 1 开始；diagnostics 只传 file。\
-    调试不在本服务内：用 shell 跑 `zdext dap run`，一条命令跑完一次调试。",
+    调试不在本服务内：用 shell 跑 `zedext dap run`，一条命令跑完一次调试。",
     })
 }
 
@@ -755,8 +755,8 @@ fn missing_extension_message(id: &str, version: &str, wasm_path: &Path, data_dir
         .unwrap_or_else(|| PathBuf::from("nvim-data/zedext"));
     format!(
         "扩展 {id} 未安装（缺少 {}）。两条出路：\n\
-         - 装到这个数据目录：`zdext plugin install {id} --data-dir {}`\n\
-         - 扩展已装在 Neovim 侧{marker}：加 `--data-dir {}`，即 `zdext mcp --data-dir {}`",
+         - 装到这个数据目录：`zedext plugin install {id} --data-dir {}`\n\
+         - 扩展已装在 Neovim 侧{marker}：加 `--data-dir {}`，即 `zedext mcp --data-dir {}`",
         wasm_path.display(),
         data_dir.display(),
         neovim_dir.display(),
@@ -1035,10 +1035,10 @@ mod tests {
             Path::new("/data"),
         );
         assert!(
-            message.contains("zdext plugin install csharp --data-dir /data"),
+            message.contains("zedext plugin install csharp --data-dir /data"),
             "{message}"
         );
-        assert!(message.contains("zdext mcp --data-dir"), "{message}");
+        assert!(message.contains("zedext mcp --data-dir"), "{message}");
         // 指向 Neovim 侧时要给算出来的绝对路径，不能只写 `~`。
         assert!(!message.contains("~/"), "{message}");
     }

@@ -1,17 +1,17 @@
-//! `zdext plugin …` 的子进程级测试：`--json` 字段只增不改、旧名仍可用并提示迁移。
+//! `zedext plugin …` 的子进程级测试：`--json` 字段只增不改、旧名仍可用并提示迁移。
 
 use std::process::Command;
 
-fn zdext(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_zdext"))
+fn zedext(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_zedext"))
         .args(args)
         .output()
-        .expect("跑 zdext")
+        .expect("跑 zedext")
 }
 
 #[test]
 fn plugin_list_json_appends_fields_and_keeps_old_ones() {
-    let out = zdext(&["plugin", "list", "--json"]);
+    let out = zedext(&["plugin", "list", "--json"]);
     assert!(
         out.status.success(),
         "{}",
@@ -41,7 +41,7 @@ fn plugin_list_json_appends_fields_and_keeps_old_ones() {
 
 #[test]
 fn plugin_list_text_has_six_columns() {
-    let out = zdext(&["plugin", "list"]);
+    let out = zedext(&["plugin", "list"]);
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
     let header = stdout.lines().next().expect("有表头");
@@ -53,11 +53,11 @@ fn plugin_list_text_has_six_columns() {
 
 #[test]
 fn legacy_list_still_works_and_prints_migration_notice() {
-    let out = zdext(&["list", "--json"]);
+    let out = zedext(&["list", "--json"]);
     assert!(out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("已迁移到 `zdext plugin list`"),
+        stderr.contains("已迁移到 `zedext plugin list`"),
         "旧名要提示迁移: {stderr}"
     );
     let value: serde_json::Value = serde_json::from_slice(&out.stdout).expect("stdout 是 JSON");

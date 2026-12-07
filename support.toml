@@ -1,10 +1,10 @@
-# zdext 白名单：只收我们逐个测过、满足准入判据的语言类扩展。
+# zedext 白名单：只收我们逐个测过、满足准入判据的语言类扩展。
 # 范围：只收 marketplace 里的**非原生**语言扩展；Zed 原生语言（Rust / Go / Python / TS / C / C++ /
 # Bash / YAML / JSON / Markdown 等，见 zed.dev/docs/languages 里带 * 的条目）不在本文件范围内。
 # 准入门槛见 design thread（LSP 能起、补全/诊断有响应、filetype 映射正确、退出无残留）。
 # status = "pending" 表示尚未跑完准入，不得对外称"已支持"；"supported" 表示已用真 LSP
 # 跑通补全 + 诊断闭环（证据见 README「准入」与 tests/lua/e2e-admission.lua）。
-# archive_sha256 留空时 `zdext plugin install <id>` 只打印实测 sha256 并以 0 退出，回填后重跑才会解包。
+# archive_sha256 留空时 `zedext plugin install <id>` 只打印实测 sha256 并以 0 退出，回填后重跑才会解包。
 
 [[extension]]
 id = "emmylua"

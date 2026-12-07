@@ -375,9 +375,9 @@ pub fn run_to_first_stop<T: Transport>(
     let seq = session.request(
         "initialize",
         Some(serde_json::json!({
-            "clientID": "zdext",
-            "clientName": "zdext",
-            "adapterID": "zdext",
+            "clientID": "zedext",
+            "clientName": "zedext",
+            "adapterID": "zedext",
             "pathFormat": "path",
             "linesStartAt1": true,
             "columnsStartAt1": true,

@@ -59,3 +59,12 @@ jobs:
       - run: nvim --headless -u NONE -l tests/lua/e2e-admission-ruby.lua
       - run: nvim --headless -u NONE -l tests/lua/e2e-admission-csharp.lua
       - run: nvim --headless -u NONE -l tests/lua/e2e-csharp-pull.lua
+      - run: nvim --headless -u NONE -l tests/lua/e2e-install-window.lua
+      - run: nvim --headless -u NONE -l tests/lua/e2e-install-window-keys.lua
+
+  # install.sh 的端到端测试：纯离线（file:// 夹具），不需要 Neovim 或 Lua 工具链。
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/shell/install_test.sh

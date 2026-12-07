@@ -373,6 +373,38 @@ pub fn resolve_dap_extension(
     })
 }
 
+/// 准备注入扩展进程的环境变量。
+///
+/// 跳两类：`PWD`（下面统一设成扩展目录，宿主的 cwd 会让扩展拼错绝对路径）和
+/// 非 UTF-8 的键值（`WasiCtxBuilder` 的 `inherit_env` 会对它 `unwrap` panic，
+/// 丢掉一个怪变量比整个 `resolve` 崩掉好）。
+fn inherited_env<I>(vars: I) -> Vec<(String, String)>
+where
+    I: IntoIterator<Item = (OsString, OsString)>,
+{
+    vars.into_iter()
+        .filter(|(key, _)| key != "PWD")
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
+}
+
+/// 扩展目录的 WASI preopen 列表：`(宿主目录, guest 路径)`。
+///
+/// 扩展在 guest 里可能用相对路径（`.` 覆盖）或**绝对路径**读自己的目录，所以 Zed
+/// 会挂两条（`zed/crates/extension_host/src/wasm_host.rs`）。绝对路径那条必须是 guest
+/// 眼里的真路径，`wasm_path.parent()` 为相对路径时先 `canonicalize`；拿不到绝对路径
+/// 就只留 `.` 一条——少挂一条不该让解析整个失败。
+fn preopen_dirs(install_dir: &Path) -> Vec<(PathBuf, String)> {
+    let absolute = install_dir
+        .canonicalize()
+        .unwrap_or_else(|_| install_dir.to_path_buf());
+    let mut preopens = vec![(absolute.clone(), ".".to_string())];
+    if absolute.is_absolute() {
+        preopens.push((absolute.clone(), absolute.to_string_lossy().into_owned()));
+    }
+    preopens
+}
+
 /// LSP 与 DAP 两条路径共用的 wasm 实例化：读 wasm、验 ABI、建 engine/linker/组件、
 /// 装 WASI 上下文、`init-extension`。
 fn instantiate_extension(
@@ -419,13 +451,17 @@ fn instantiate_extension(
 
     let mut wasi = WasiCtxBuilder::new();
     // 扩展要读 shell 环境（`worktree.shell-env` 之外，有些扩展直接看 WASI 环境）。
-    wasi.inherit_env();
+    for (key, value) in inherited_env(std::env::vars_os()) {
+        wasi.env(key, value);
+    }
     if let Some(ext_dir) = wasm_path.parent() {
         // Zed 会设 PWD 指向扩展目录，有些扩展（如 zig）在 init 里读它，缺了就 panic。
         wasi.env("PWD", ext_dir.to_string_lossy().as_ref());
         wasi.env("RUST_BACKTRACE", "full");
-        // 扩展目录只读挂载；失败不致命（扩展很少直接读文件）。
-        let _ = wasi.preopened_dir(ext_dir, ".", wasmtime_wasi::FsPerms::ReadOnly);
+        // 没实现 download-file 之前一律只读；挂载失败不致命（扩展很少直接读文件）。
+        for (dir, guest_path) in preopen_dirs(ext_dir) {
+            let _ = wasi.preopened_dir(dir, guest_path, wasmtime_wasi::FsPerms::ReadOnly);
+        }
     }
     let wasi = wasi.build();
 
@@ -872,6 +908,61 @@ mod tests {
             "相对路径缺失要说清来由与出路，实际 {err:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extension_dir_is_preopened_relative_and_absolute() {
+        let dir = std::env::temp_dir().join(format!("zedext-preopen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let absolute = dir.canonicalize().unwrap();
+
+        let preopens = preopen_dirs(&dir);
+        assert_eq!(
+            preopens.len(),
+            2,
+            "Zed 挂两条：`.` 与扩展目录绝对路径，实际 {preopens:?}"
+        );
+        assert_eq!(preopens[0], (absolute.clone(), ".".to_string()));
+        assert_eq!(
+            preopens[1],
+            (absolute.clone(), absolute.to_string_lossy().into_owned()),
+            "第二条要挂在扩展目录的绝对路径上"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inherited_env_skips_pwd_and_non_utf8() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let vars = vec![
+            (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),
+            (OsString::from("PWD"), OsString::from("/home/someone")),
+            (
+                OsString::from_vec(b"\xff\xfe_bad".to_vec()),
+                OsString::from("1"),
+            ),
+            (
+                OsString::from("BAD_VALUE"),
+                OsString::from_vec(b"\xff".to_vec()),
+            ),
+        ];
+        assert_eq!(
+            inherited_env(vars),
+            vec![("PATH".to_string(), "/usr/bin:/bin".to_string())],
+            "只保留 UTF-8 且不是 PWD 的变量"
+        );
+    }
+
+    #[test]
+    fn preopen_falls_back_to_dot_when_dir_is_missing() {
+        // 扩展目录解析不出来时（例如已被删掉），只挂 `.` 一条，别让解析整个失败。
+        let missing = Path::new("zedext-definitely-missing-ext-dir");
+        assert_eq!(
+            preopen_dirs(missing),
+            vec![(missing.to_path_buf(), ".".to_string())]
+        );
     }
 
     /// 造一个临时目录里的可执行脚本（权限 0755）。

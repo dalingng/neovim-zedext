@@ -305,12 +305,15 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-**现状**：本仓库还没有 remote（`git remote` 为空），CI 与 Release 都未端到端跑过；上述流程是
-workflow 文件的实际逻辑，首次推送打 tag 后才会得到真实验证。
+**现状**：远端 `origin = git@github.com:dalingng/neovim-zedext.git`（2026-12-07 起），有 `main`
+与 `develop` 两条分支。CI 已真跑 4 次：ubuntu 侧三次全绿；`develop@e28eb1e` 那轮的 macOS job 因
+GitHub 2026-11-02 下线 `macos-14` 镜像被取消（零步骤），CI 已换 `macos-15`，新矩阵
+`ubuntu + macos-15` 还没真跑，macOS 侧仍无证据。release 端到端仍未验：还没打过 `v*` tag（打 tag
+是公开动作，由 Human 决定）。
 
 ## 8. 改动时的规矩
 
-- 分支模型：`master` 发布线（只由 Human 推进）← `develop` 集成线 ← `feat/<任务>`；
+- 分支模型：`main` 发布线（只由 Human 推进）← `develop` 集成线 ← `feat/<任务>`；
   `develop` 不直接开发，任务分支验收后由 lead 用 `git merge --ff-only` 合入。
 - 一个任务 = 一个分支 = 一个 worktree，worktree 放
   `/home/dng/work/neovim-plugins/.worktrees/<分支名去掉 feat/>`（已在 `.gitignore` 的

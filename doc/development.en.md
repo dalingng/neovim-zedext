@@ -341,13 +341,17 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-**Current state**: this repository has no remote yet (`git remote` is empty), and neither CI nor
-release has been run end to end; the flow above is what the workflow files actually do, and it will
-only be verified for real after the first pushed tag.
+**Current state**: the remote is `origin = git@github.com:dalingng/neovim-zedext.git` (since
+2026-12-07), with the `main` and `develop` branches. CI has actually run 4 times: three of them green
+on the ubuntu side; the macOS job in the `develop@e28eb1e` round was cancelled with zero steps
+because GitHub retired the `macos-14` image on 2026-11-02. CI now uses `macos-15`, but the new
+`ubuntu + macos-15` matrix has not run yet, so there is still no macOS evidence. Release has not
+been verified end to end either: no `v*` tag has been pushed yet, and tagging is a public action the
+Human decides on.
 
 ## 8. Rules when making changes
 
-- Branch model: `master` is the release line (advanced only by the Human) ← `develop` is the
+- Branch model: `main` is the release line (advanced only by the Human) ← `develop` is the
   integration line ← `feat/<task>`; `develop` is never developed on directly, and once a task branch
   is accepted the lead merges it with `git merge --ff-only`.
 - One task = one branch = one worktree, with worktrees under

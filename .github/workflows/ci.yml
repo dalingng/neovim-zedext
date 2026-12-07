@@ -22,6 +22,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      # mcp_stdio 的文档同步测试用 `tests/fixtures/fake_lsp.js` 当语言服务器（runner 镜像自带 node）。
+      - run: node --version
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace

@@ -195,6 +195,9 @@ fn tools() -> Value {
 }
 
 fn tools_call(params: &Value, sessions: &mut Sessions) -> Value {
+    // 打开过但已被删除的文件：先让服务端 `didClose`，否则它会拿旧文本答这次请求；
+    // 工具参数校验也会先撞上「文件不存在」，那是另一条更早的错误。
+    sessions.close_gone_documents();
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
     let outcome: ToolResult = match name {
@@ -728,6 +731,13 @@ impl Sessions {
             .ok_or_else(|| "会话表状态异常".to_string())?;
         let uri = server.ensure_open(file, &language_id)?;
         Ok((server, uri))
+    }
+
+    /// 打开过、但磁盘上已经没有的文件：通知服务端关掉（见 `Server::close_gone_documents`）。
+    fn close_gone_documents(&mut self) {
+        for server in self.servers.values_mut() {
+            server.close_gone_documents();
+        }
     }
 
     /// `--lsp` 优先，否则按扩展的 filetypes 找扩展并解析出命令。

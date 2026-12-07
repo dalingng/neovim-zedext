@@ -1,9 +1,12 @@
 //! `zedext mcp` 的 stdio 端到端测试：起真实子进程，按 JSON-lines 说话。
 //!
-//! 只覆盖不需要语言服务器的部分（握手、工具列表、参数校验、EOF 退出）；
-//! 四个工具的真实语义留给 `zedext mcp --lsp` 的手工探针，CI 里不拉 LSP。
+//! 大半不需要语言服务器（握手、工具列表、参数校验、EOF 退出）；文档同步
+//! （`didOpen` / `didChange` / `didClose`）用 `tests/fixtures/fake_lsp.js` 当服务端，
+//! 它把收到的每条帧按行记进日志文件，测试断言帧序列与文本长度。语言服务器的真实
+//! 语义仍留给 `zedext mcp --lsp` 的手工探针。
 
 use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde_json::{Value, json};
@@ -57,6 +60,82 @@ impl Mcp {
         drop(self.stdin);
         self.child.wait().expect("等退出").code().unwrap_or(-1)
     }
+}
+
+/// 假语言服务器脚本（Node，CI 的 runner 自带）。
+fn fake_lsp_script() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_lsp.js")
+}
+
+/// `--lsp` 只按空白切分命令行，路径里不能有空格；工作区路径带空格时直接说清楚。
+fn fake_lsp_cmd(log: &Path) -> String {
+    let script = fake_lsp_script();
+    assert!(script.is_file(), "找不到假语言服务器：{}", script.display());
+    for path in [&script, log] {
+        assert!(
+            !path.to_string_lossy().contains(char::is_whitespace),
+            "--lsp 按空白切分，路径里不能有空格：{}",
+            path.display()
+        );
+    }
+    format!("node {} {}", script.display(), log.display())
+}
+
+fn workdir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("zedext-mcp-{tag}-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).expect("建临时目录");
+    dir
+}
+
+fn log_lines(log: &Path) -> Vec<String> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// 日志里只留文档同步帧（`didOpen` / `didChange` / `didClose`）。
+fn sync_frames(log: &Path) -> Vec<String> {
+    log_lines(log)
+        .into_iter()
+        .filter(|line| {
+            line.starts_with("didOpen")
+                || line.starts_with("didChange")
+                || line.starts_with("didClose")
+        })
+        .collect()
+}
+
+/// 等某一行出现在日志里（`didClose` 是通知，服务端没有回执，只能等它落盘）。
+fn wait_for_line(log: &Path, needle: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while std::time::Instant::now() < deadline {
+        if log_lines(log).iter().any(|line| line == needle) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("等不到日志行 {needle}: {:?}", log_lines(log));
+}
+
+fn query_requests(log: &Path) -> Vec<String> {
+    log_lines(log)
+        .into_iter()
+        .filter(|line| line.starts_with("request textDocument/"))
+        .collect()
+}
+
+fn tool_call(mcp: &mut Mcp, id: u64, name: &str, file: &Path) -> Value {
+    mcp.call(
+        id,
+        "tools/call",
+        json!({
+            "name": name,
+            "arguments": { "file": file.to_str().expect("路径"), "line": 1, "column": 1 },
+        }),
+    )
 }
 
 #[test]
@@ -189,4 +268,110 @@ fn diagnostics_requires_only_file() {
         .expect("text");
     assert!(text.contains("缺少 file"), "{text}");
     assert_eq!(mcp.close(), 0);
+}
+
+#[test]
+fn didchange_follows_content_for_every_tool() {
+    let dir = workdir("didchange");
+    let file = dir.join("main.rs");
+    // 13 字节：length 变了才说明发出去的是新文本，不是打开时那份。
+    std::fs::write(&file, "fn main() {}\n").expect("写源文件");
+    let log = dir.join("lsp.log");
+    let mut mcp = Mcp::start_with(&["--lsp", &fake_lsp_cmd(&log)]);
+    mcp.call(1, "initialize", json!({ "protocolVersion": "2025-06-18" }));
+
+    let reply = tool_call(&mut mcp, 2, "definition", &file);
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    assert_eq!(
+        sync_frames(&log),
+        ["didOpen version=1 length=13"],
+        "第一次查询只该发 didOpen"
+    );
+
+    // 内容没变：不许再发 didChange（每次调用都无脑发会让服务端反复重算）。
+    let reply = tool_call(&mut mcp, 3, "definition", &file);
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    assert_eq!(
+        sync_frames(&log),
+        ["didOpen version=1 length=13"],
+        "{:?}",
+        sync_frames(&log)
+    );
+
+    // 四个工具走同一条 ensure_open 路径：每改一次内容，version 加一、长度跟着变。
+    let mut expected = vec!["didOpen version=1 length=13".to_string()];
+    for (index, name) in ["definition", "references", "hover", "diagnostics"]
+        .iter()
+        .enumerate()
+    {
+        let text = format!("fn main() {{}}\n// {name}\n");
+        std::fs::write(&file, &text).expect("改源文件");
+        let reply = tool_call(&mut mcp, 10 + index as u64, name, &file);
+        assert_eq!(reply["result"]["isError"], false, "{name}: {reply}");
+        expected.push(format!(
+            "didChange version={} length={}",
+            index + 2,
+            text.len()
+        ));
+        assert_eq!(sync_frames(&log), expected, "{name} 的帧序列不对");
+    }
+    assert_eq!(mcp.close(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn deleted_file_is_closed_and_not_queried() {
+    let dir = workdir("didchange-deleted");
+    let file = dir.join("main.rs");
+    std::fs::write(&file, "fn main() {}\n").expect("写源文件");
+    let log = dir.join("lsp.log");
+    let mut mcp = Mcp::start_with(&["--lsp", &fake_lsp_cmd(&log)]);
+    mcp.call(1, "initialize", json!({ "protocolVersion": "2025-06-18" }));
+
+    let reply = tool_call(&mut mcp, 2, "hover", &file);
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    assert_eq!(sync_frames(&log), ["didOpen version=1 length=13"]);
+    let queried_before_deletion = query_requests(&log).len();
+
+    std::fs::remove_file(&file).expect("删文件");
+    let reply = tool_call(&mut mcp, 3, "definition", &file);
+    assert_eq!(
+        reply["result"]["isError"], true,
+        "删掉的文件不能拿旧文本去查: {reply}"
+    );
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .expect("text");
+    assert!(
+        text.contains(file.to_str().expect("路径")),
+        "错误里要带路径，人能直接去查: {text}"
+    );
+    wait_for_line(&log, "didClose");
+    let expected = ["didOpen version=1 length=13", "didClose"];
+    assert_eq!(
+        sync_frames(&log),
+        expected,
+        "删除后要发 didClose，且只发一次"
+    );
+    assert_eq!(
+        query_requests(&log).len(),
+        queried_before_deletion,
+        "已删文件不该再发查询: {:?}",
+        query_requests(&log)
+    );
+
+    // 再问一次：doc 已经关掉，不重复 didClose，也不去查。
+    let reply = tool_call(&mut mcp, 4, "definition", &file);
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    // didClose 没有回执，给一拍确认没有第二条在路上。
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(sync_frames(&log), expected, "{:?}", sync_frames(&log));
+    assert_eq!(
+        query_requests(&log).len(),
+        queried_before_deletion,
+        "已删文件不该再发查询: {:?}",
+        query_requests(&log)
+    );
+    assert_eq!(mcp.close(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
 }

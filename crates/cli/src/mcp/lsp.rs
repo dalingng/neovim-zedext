@@ -4,7 +4,8 @@
 //! 串行足够，省掉一整个 async 运行时栈。唯一并发的是「读线程收消息」——
 //! 响应转给请求方，通知（`publishDiagnostics`）进缓存，服务端发来的请求就地回。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -32,6 +33,20 @@ pub struct LspCommand {
     pub workspace_configuration: Option<Value>,
 }
 
+/// 已 `didOpen` 的一个文档：只留版本与内容指纹，正文不常驻。
+struct OpenedDoc {
+    path: PathBuf,
+    version: i64,
+    hash: u64,
+}
+
+/// 正文指纹。跨进程稳定不是需求（只在一次 MCP 会话里比前后两次读），用标准库即可。
+fn content_hash(text: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
 /// 一个常驻的语言服务器进程。
 pub struct Server {
     pub name: String,
@@ -40,7 +55,7 @@ pub struct Server {
     stdin: Arc<Mutex<ChildStdin>>,
     rx: Receiver<Value>,
     diagnostics: Arc<Mutex<HashMap<String, Vec<Value>>>>,
-    opened: HashSet<String>,
+    opened: HashMap<String, OpenedDoc>,
     next_id: i64,
     /// 本会话还没发过查询类请求（definition / references / hover）。索引没建完时服务端
     /// 静默回空，所以第一次查询要允许重试，之后不再等。
@@ -98,7 +113,7 @@ impl Server {
             stdin,
             rx,
             diagnostics,
-            opened: HashSet::new(),
+            opened: HashMap::new(),
             next_id: 0,
             cold_query_pending: true,
             capabilities: Value::Null,
@@ -198,26 +213,99 @@ impl Server {
         write_frame(&mut *stdin, message).map_err(|err| format!("写语言服务器失败: {err}"))
     }
 
-    /// 保证文件对服务端是打开的（每个 uri 只发一次 `didOpen`）。
+    /// 保证服务端手里的这份文件是最新的。
+    ///
+    /// 按**内容**判变化（不按 mtime：同一秒内的写入、`touch` 都不可靠）：
+    /// 没打开就 `didOpen`，内容变了就 `didChange` 且版本加一，没变一个字节都不发
+    /// ——每次工具调用都无脑 `didChange` 会让服务端反复重算，等于刷屏。
+    /// 正文读完即弃，只留内容指纹（hash）与版本，别把整份文件常驻内存。
     pub fn ensure_open(&mut self, path: &Path, language_id: &str) -> Result<String, String> {
         let uri = crate::mcp::file_uri(path);
-        if !self.opened.contains(&uri) {
-            let text = std::fs::read_to_string(path)
-                .map_err(|err| format!("读文件 {} 失败: {err}", path.display()))?;
-            self.notify(
-                "textDocument/didOpen",
-                json!({
-                    "textDocument": {
-                        "uri": uri,
-                        "languageId": language_id,
-                        "version": 1,
-                        "text": text,
-                    }
-                }),
-            )?;
-            self.opened.insert(uri.clone());
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) => {
+                // 打开之后被删/改名：先让服务端关掉，别拿旧文本继续答。
+                if self.close(&uri) {
+                    return Err(format!(
+                        "读不到 {}：{err}（这个文件在打开后被删除或改名，已通知语言服务器关闭它；文件恢复后再查）",
+                        path.display()
+                    ));
+                }
+                return Err(format!("读文件 {} 失败: {err}", path.display()));
+            }
+        };
+        let hash = content_hash(&text);
+        let previous = self.opened.get(&uri).map(|doc| (doc.hash, doc.version));
+        match previous {
+            // 内容没变：什么都不发。
+            Some((old_hash, _)) if old_hash == hash => Ok(uri),
+            Some((_, old_version)) => {
+                let version = old_version + 1;
+                self.notify(
+                    "textDocument/didChange",
+                    json!({
+                        "textDocument": { "uri": uri, "version": version },
+                        // 整份文本（Full sync）：不改增量算 range，省掉一份常驻正文。
+                        "contentChanges": [{ "text": text }],
+                    }),
+                )?;
+                if let Some(doc) = self.opened.get_mut(&uri) {
+                    doc.version = version;
+                    doc.hash = hash;
+                }
+                Ok(uri)
+            }
+            None => {
+                self.notify(
+                    "textDocument/didOpen",
+                    json!({
+                        "textDocument": {
+                            "uri": uri,
+                            "languageId": language_id,
+                            "version": 1,
+                            "text": text,
+                        }
+                    }),
+                )?;
+                self.opened.insert(
+                    uri.clone(),
+                    OpenedDoc {
+                        path: path.to_path_buf(),
+                        version: 1,
+                        hash,
+                    },
+                );
+                Ok(uri)
+            }
         }
-        Ok(uri)
+    }
+
+    /// 打开过但磁盘上已经没有的文件：发 `didClose` 并忘掉它。
+    ///
+    /// 工具入口在别处就会先报「文件不存在」，那时服务端还不知道，会继续拿旧文本
+    /// 答下一次请求；所以每次工具调用前扫一遍已打开的文档。
+    pub fn close_gone_documents(&mut self) {
+        let gone: Vec<String> = self
+            .opened
+            .iter()
+            .filter(|(_, doc)| !doc.path.is_file())
+            .map(|(uri, _)| uri.clone())
+            .collect();
+        for uri in gone {
+            self.close(&uri);
+        }
+    }
+
+    /// 给服务端发 `didClose` 并从打开集合里移除；没打开过就返回 false。
+    fn close(&mut self, uri: &str) -> bool {
+        if self.opened.remove(uri).is_none() {
+            return false;
+        }
+        let _ = self.notify(
+            "textDocument/didClose",
+            json!({ "textDocument": { "uri": uri } }),
+        );
+        true
     }
 
     /// push 型服务端送来的诊断（`publishDiagnostics`）。

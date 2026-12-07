@@ -232,7 +232,12 @@ $ zdext mcp --data-dir ~/.local/share/nvim/zedext
 `--lsp` 是**调试脚注**：跳过扩展解析，直接把命令交给这个 MCP 进程
 （`zdext mcp --lsp "csharp-ls"`），只影响这一次进程，不是安装方式。
 
-## DAP：只解析启动命令
+## 调试（DAP）
+
+`zdext dap` 有两个入口：`zdext dap <id>` 只解析扩展声明的适配器启动命令（不起进程），
+`zdext dap run` 真的跑一次调试。两者都不是交互式调试界面。
+
+### 只解析适配器命令：`zdext dap <id>`
 
 `zdext dap` 解析扩展声明的调试适配器（`[debug_adapters.*]`，退化到
 `debug_adapter_schemas/*.json` 的文件名），**只解析、不启动进程、不建连接**。
@@ -254,6 +259,218 @@ zdext dap <id> --worktree <root> \
 ```sh
 zdext dap csharp --worktree . --adapter netcoredbg --adapter-path ~/.local/bin/netcoredbg --json
 ```
+
+### 跑一次调试：`zdext dap run`
+
+适用场景是**一次性批处理**：设断点 → 跑到断点 → 打印调用栈与局部变量 → 退出，用退出码说明
+「有没有快照」。它服务的是 agent 那种循环（改代码 → 跑 → 停在断点看变量 → 再改），不是给人
+反复单步的界面：会话不跨命令保留，没有 continue / step-in / 断点增删。交互式调试请用
+nvim-dap，本插件不提供。
+
+#### 参数
+
+| 参数 | 为什么需要 |
+|---|---|
+| `--break <文件>:<行>` | 断点必须在会话开始前给齐（适配器发 `initialized` 事件后才允许设断点），一次运行不再交互加断点；可重复，相对路径按 `--worktree` 解析 |
+| `--steps <N>` | 停在断点后自动单步 N 次再取快照，省掉「停一次、再跑一次」的循环；N 步内程序结束就是正常退出（`state: running`） |
+| `--print <表达式>` | 变量列表只有一层，看不到 `len(values)` 这类表达式结果；可重复，每条形如一次 REPL 求值 |
+| `--adapter-cmd <命令>` | 直接用现成适配器：给了它就不走扩展解析、不要求扩展已安装（`zdext dap run <id>` 那条路要求先 `zdext plugin install`）；按 shell 习惯切分，成对引号可用 |
+| `--config <JSON>` | 需要 `attach` 或额外 launch 参数（`cwd`、`args`、`env`…）时用；`request` 字段决定 launch/attach，其余字段原样交给适配器 |
+| `--program <路径>` | 覆盖 `--config` 里的 `program`；`launch` 必须有被调试程序，缺了报用法错（退出码 2） |
+| `--timeout <秒>` | 整个会话的总超时（默认 30），到点杀掉适配器；给启动慢的程序留余量，也是 agent 侧防挂死的兜底 |
+| `--json` | 结构化输出，脚本/agent 直接解析：`state` + `adapter` + `stop` / `stack` / `variables` / `prints` |
+
+#### 例 1：文本模式（停在断点）
+
+先准备一个可调试的程序和 debugpy（`python -m venv <venv> && <venv>/bin/pip install debugpy`）：
+
+```python
+# sample.py
+def add(a, b):
+    total = a + b
+    return total
+
+
+def main():
+    values = [1, 2, 3]
+    total = sum(values)
+    result = add(total, 5)
+    print("result:", result)
+
+
+main()
+```
+
+```console
+$ cd /tmp/dap-demo
+$ zdext dap run --adapter-cmd "$VENV/bin/python -m debugpy.adapter" \
+    --program sample.py --break sample.py:2 --worktree .
+适配器: /home/dng/.cache/zedext-dap-probe/venv/bin/python -m debugpy.adapter
+停在 /tmp/dap-demo/sample.py:2（breakpoint）
+栈:
+  #0 add  /tmp/dap-demo/sample.py:2
+  #1 main  /tmp/dap-demo/sample.py:9
+  #2 <module>  /tmp/dap-demo/sample.py:13
+局部变量:
+  a = 6 (int)
+  b = 5 (int)
+$ echo $?
+10
+```
+
+`$VENV` 换成自己的 venv 路径。输出里的路径是适配器回报的绝对路径。
+
+#### 例 2：`--json`（同一次运行，结构化）
+
+```console
+$ zdext dap run --adapter-cmd "$VENV/bin/python -m debugpy.adapter" \
+    --program sample.py --break sample.py:2 --worktree . --json
+{
+  "adapter": {
+    "command": "/home/dng/.cache/zedext-dap-probe/venv/bin/python -m debugpy.adapter"
+  },
+  "stack": [
+    {
+      "file": "/tmp/dap-demo/sample.py",
+      "function": "add",
+      "line": 2
+    },
+    {
+      "file": "/tmp/dap-demo/sample.py",
+      "function": "main",
+      "line": 9
+    },
+    {
+      "file": "/tmp/dap-demo/sample.py",
+      "function": "<module>",
+      "line": 13
+    }
+  ],
+  "state": "stopped",
+  "stop": {
+    "file": "/tmp/dap-demo/sample.py",
+    "function": "add",
+    "line": 2,
+    "reason": "breakpoint"
+  },
+  "variables": [
+    {
+      "name": "a",
+      "type": "int",
+      "value": "6"
+    },
+    {
+      "name": "b",
+      "type": "int",
+      "value": "5"
+    }
+  ]
+}
+$ echo $?
+10
+```
+
+`stopped` 时 `stack` / `variables` 才出现；`prints` 只在给了 `--print` 时出现。
+
+#### 例 3：`--steps` + `--print`（单步两步再求值）
+
+在 `sample.py:7` 停下（此时 `values` 还没赋值），单步 2 次到第 9 行，再求值：
+
+```console
+$ zdext dap run --adapter-cmd "$VENV/bin/python -m debugpy.adapter" \
+    --program sample.py --break sample.py:7 --steps 2 \
+    --print 'values' --print 'total' --print 'len(values)' --print 'values[9]' \
+    --worktree .
+适配器: /home/dng/.cache/zedext-dap-probe/venv/bin/python -m debugpy.adapter
+停在 /tmp/dap-demo/sample.py:9（breakpoint）
+栈:
+  #0 main  /tmp/dap-demo/sample.py:9
+  #1 <module>  /tmp/dap-demo/sample.py:13
+局部变量:
+  total = 6 (int)
+  values = [1, 2, 3] (list)
+values = [1, 2, 3] (list)
+total = 6 (int)
+len(values) = 3 (int)
+values[9] = 求值失败: Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+IndexError: list index out of range
+（13）
+$ echo $?
+10
+```
+
+两个可见行为：`values` 作为列表只给一行摘要（不展开元素）；`values[9]` 求值失败**不影响**
+退出码与前三条 print——错误只落在这一条上（`--json` 里是 `prints[].error`）。
+
+不给断点、或 `--steps` 把程序走完时，没有快照但也不是错误：
+
+```console
+$ zdext dap run --adapter-cmd "$VENV/bin/python -m debugpy.adapter" --program sample.py --worktree .
+适配器: /home/dng/.cache/zedext-dap-probe/venv/bin/python -m debugpy.adapter
+程序已结束，没有停在断点
+$ echo $?
+0
+
+$ zdext dap run --adapter-cmd "$VENV/bin/python -m debugpy.adapter" \
+    --program sample.py --break sample.py:13 --steps 1 --worktree . --json
+{
+  "adapter": {
+    "command": "/home/dng/.cache/zedext-dap-probe/venv/bin/python -m debugpy.adapter"
+  },
+  "state": "running"
+}
+$ echo $?
+0
+```
+
+#### 退出码
+
+| 码 | 含义 | agent 该怎么处理 |
+|---|---|---|
+| 0 | 程序已结束：跑完（`state: exited`）或 `--steps` 走完（`state: running`） | 没有快照可看；要变量就加断点或加大 `--steps` 重跑 |
+| 10 | 仍停在断点，`state: stopped` 带栈与变量 | 读 `stop` / `stack` / `variables` / `prints`，改代码后重跑 |
+| 7 | 适配器不可用：命令起不来、扩展未装、扩展没声明 `debug_adapters` | 装适配器或改 `--adapter-cmd`；同一条命令重试没有意义 |
+| 3 | 超时，或协议帧/响应错误（适配器回 `success: false`） | 超时加大 `--timeout`；协议错先看 stderr 尾部的「适配器 stderr」 |
+| 2 | 参数错：`--break` 不是 `<文件>:<行>`、`--config` 不是 JSON 对象、`request` 不是 launch/attach、缺 `program` | 改参数重跑 |
+
+#### 语义三条（容易踩的）
+
+- **`--steps` 先执行，`--print` 后执行**：先按 N 次 `next` 走到新位置，再取快照并在那一帧上求值；
+  所以 print 看到的是单步之后的状态。
+- **`--print` 的表达式原样交给适配器解释**：debugpy 按 Python 语法、dlv 按 Go 语法，CLI 不做任何
+  翻译或改写。求值失败不致命：错误进 `prints[].error`（文本模式打「求值失败: …」），其它 print
+  与退出码不受影响。
+- **`variables` 只取一层**：作用域按「名字是 `Locals`」→「`presentationHint` 是 `locals`」→「第一个」
+  依次挑一个，只把它那一层的变量列出来：值串是适配器给的摘要（`[1, 2, 3]`），后面的 `(list)` 是
+  DAP 的 `type` 字段；不递归展开成员——避免输出从 2 KB 涨到 8 KB。
+
+#### 怎么让某个语言能调试
+
+| 语言 | 适配器 | 安装 | `--adapter-cmd` |
+|---|---|---|---|
+| C# | netcoredbg | 从 [netcoredbg releases](https://github.com/Samsung/netcoredbg/releases) 解压进 `PATH` | `netcoredbg --interpreter=vscode` |
+| Rust / C / C++ | lldb-dap | 随 LLVM 工具链（`lldb-dap`）；或 codelldb 扩展自带的 `lldb-dap` | `lldb-dap` |
+| Go | dlv | `go install github.com/go-delve/delve/cmd/dlv@latest` | 见下 |
+| Python | debugpy | `python -m venv <venv> && <venv>/bin/pip install debugpy` | `<venv>/bin/python -m debugpy.adapter` |
+
+- 传输只有 **stdio**：适配器必须在 stdin/stdout 上收发 `Content-Length` 帧。dlv 的 `dap` 子命令
+  默认监听 TCP 端口（不是 stdio），直接给 `--adapter-cmd "dlv dap"` 拿不到帧、最终超时；本版
+  未实现 TCP 传输。
+- 本机只真验过 debugpy（1.8.22 / Python 3.14），其余三行是各自文档的用法，**未在本机跑过**。
+- `--adapter-cmd` 给了就不要求扩展已安装。走扩展解析（`zdext dap run <id>`）时，扩展要求适配器
+  在 `PATH` 里（`worktree.which`）或在扩展 schema 里声明；否则它会转去 GitHub 下载，宿主不支持，
+  结果是退出码 7。
+
+#### 已知限制
+
+- 会话不跨命令：一次 `dap run` 起一个适配器进程，结束就退出（`disconnect` 后关 stdin，2 s 内不
+  退就 kill）。没有 continue、step-in、断点增删、变量展开，这些要交互式前端。
+- `zdext dap run <id>` 不带 `--data-dir` 时用的是 CLI 缺省目录 `~/.local/share/zedext`，而插件装
+  扩展用的是 `~/.local/share/nvim/zedext`——两边不是同一个目录（另一张卡在修，这里别当已修）。
+  当前要么显式 `--data-dir ~/.local/share/nvim/zedext`，要么直接用 `--adapter-cmd` 绕开扩展。
+- `--steps` 之后 `stop.reason` 仍是**首次**停下的原因（示例里是 `breakpoint`），不随单步更新；
+  `stop.file` / `stop.line` / `stack` 是当前帧。
 
 ## 主题：Zed → Neovim 配色
 
@@ -452,6 +669,8 @@ zdext plugin install <id> [--data-dir P]
 zdext plugin check <id> [--worktree P] [--data-dir P]
 zdext resolve <id> --worktree <root> [--json] [--settings J]
 zdext dap <id> --worktree <root> [--adapter N] [--config J] [--adapter-path P] [--json]
+zdext dap run [--break F:L]… [--steps N] [--print E]… [--adapter-cmd CMD] \
+              [--program P] [--config J] [--timeout S] [--json] [ID]
 zdext mcp [--data-dir P] [--lsp CMD] [--settings J]
 ```
 
@@ -466,6 +685,7 @@ zdext mcp [--data-dir P] [--lsp CMD] [--settings J]
 | 5 | 扩展要求宿主自动下载 LSP（第一版不支持） |
 | 6 | LSP 二进制不在 `PATH` |
 | 7 | 调试适配器解析不出来 |
+| 10 | `zdext dap run` 结束时仍停在断点（有快照） |
 
 ## 故障排查
 
@@ -491,6 +711,7 @@ zdext mcp [--data-dir P] [--lsp CMD] [--settings J]
 - 只支持扩展声明 ABI `0.6.0–0.7.0`（0.0.x 与 0.8.0 直接拒绝）；
 - 只支持“`PATH` 里已有 LSP”：扩展要求自动下载时返回 `requires_download`；
 - 不下载 LSP；不跑 grammar（Zed 归档里是 tree-sitter wasm）；不用 nodejs 包装的扩展；
-  不用 context server / slash command；DAP 只解析启动命令，不起进程；
+  不用 context server / slash command；DAP 的 `dap <id>` 只解析启动命令，`dap run` 为一次
+  调试起一个适配器进程、结束即退出，不常驻；
 - 不读 Zed 自己的设置文件；settings 只回显用户传入的 JSON（`resolve --settings` /
   `enable(id, { settings = … })`）。

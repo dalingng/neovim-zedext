@@ -203,7 +203,7 @@ Zed 扩展 manifest 能声明的类别（`zed/crates/extension/src/extension_man
 | `languages` + `grammars` | 语言定义与 tree-sitter grammar（高亮） | 未做（Neovim 要编译好的 parser，见上节用 nvim-treesitter） |
 | `themes` / `icon_themes` | 编辑器配色 / 文件图标 | 配色**做了**（Zed 主题 JSON → highlight，见「配色」）；图标未做 |
 | `snippets` | 代码片段 | 未做（可转 `vim.snippet` / LuaSnip，暂不做） |
-| `debug_adapters` / `debug_locators` | 调试适配器（DAP） | **能解析**启动命令（`zdext dap`）；Neovim 侧要 nvim-dap，待接 |
+| `debug_adapters` / `debug_locators` | 调试适配器（DAP） | **做了**：`zdext dap <id>` 解析启动命令，`zdext dap run` 跑一次（断点/单步/求值）；交互式前端（nvim-dap）未接 |
 | `context_servers` | MCP 上下文服务器 | 未做（Zed 助手侧协议，无对应物） |
 | `slash_commands` | 助手斜杠命令 | 未做（无 Neovim 对应物） |
 | `language_model_providers` | AI 模型提供方 | 未做（无对应物） |
@@ -565,6 +565,8 @@ zdext plugin check <id> [--worktree P] [--data-dir P] # 准入自检：LSP 二�
 zdext resolve <id> --worktree <root> [--json] [--settings J]  # 真实实例化扩展，取 LSP 命令
 zdext dap <id> --worktree <root> [--adapter N] [--config J] [--adapter-path P] [--json]
                                                       # 解析调试适配器启动命令（不启动进程）
+zdext dap run [--break F:L]... [--steps N] [--print E]... [--adapter-cmd CMD] [--program P]
+                                                      # 跑一次调试：断点/单步/求值，退出码带「有无快照」
 zdext mcp [--data-dir P] [--lsp CMD] [--settings J]   # stdio MCP server（见「给 agent 用」）
 ```
 
@@ -589,7 +591,8 @@ zdext mcp [--data-dir P] [--lsp CMD] [--settings J]   # stdio MCP server（见�
 里取值，缺 key 回 `{}`。Lua 侧 `enable(id, { settings = … })` 走同一条路，并把用户 settings 深合并
 覆盖扩展模板。
 
-`dap` 把扩展声明的调试适配器（`[debug_adapters.<name>]`）翻译成启动命令，**只解析、不启动进程**：
+`zdext dap <id>` 把扩展声明的调试适配器（`[debug_adapters.<name>]`）翻译成启动命令，**只解析、
+不启动进程**（要真跑一次调试用 `zdext dap run`，见用户指南「调试（DAP）」）：
 
 ```json
 {
@@ -621,6 +624,7 @@ zdext mcp [--data-dir P] [--lsp CMD] [--settings J]   # stdio MCP server（见�
 | 5 | 扩展要求宿主自动下载 LSP（第一版不支持） |
 | 6 | LSP 二进制不在 PATH |
 | 7 | 调试适配器解析不出来（扩展报错 / 适配器不存在 / 命令不在 PATH） |
+| 10 | `zdext dap run` 结束时仍停在断点，有快照可看 |
 
 ### resolve 的 JSON schema
 

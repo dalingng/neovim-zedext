@@ -8,7 +8,7 @@
 本文件只保留 `:h zedext` 入口（Neovim help 只索引 doc/*.txt）。按主题找：
 *zedext-install* *zedext-setup* *zedext-config*  安装 / 快速上手 / 配置 → doc/user-guide.md
 *zedext-plugin* *zedext-cli*                     语言支持与 CLI → doc/user-guide.md
-*zedext-mcp* *zedext-dap*                        MCP / DAP → doc/user-guide.md
+*zedext-mcp* *zedext-dap* *zedext-dap-run*      MCP / DAP（含 `dap run`）→ doc/user-guide.md
 *zedext-colors* *zedext-keymaps*                 主题 / 键位 → doc/user-guide.md
 *zedext-troubleshooting*                         故障排查 → doc/user-guide.md
 *zedext-development*                             开发文档 → doc/development.md

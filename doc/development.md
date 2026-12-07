@@ -1,6 +1,6 @@
 # neovim-zedext 开发文档
 
-面向要改这个仓库的人：目录结构、扩展执行链路、新增白名单扩展、测试、调试、发布与改动规矩。
+面向要改这个仓库的人：目录结构、扩展执行链路、新增白名单扩展、测试、调试模块、发布与改动规矩。
 用户向的安装与使用见 [user-guide.md](user-guide.md)。
 
 ## 1. 项目结构
@@ -9,7 +9,7 @@ Cargo workspace（`Cargo.toml`：edition 2024、`rust-version = "1.85"`）：
 
 | 路径 | 作用 |
 |---|---|
-| `crates/cli` | `zdext` 二进制（包名 `zedext-cli`），子命令 `plugin` / `resolve` / `mcp` / `dap`；入口 `crates/cli/src/main.rs`，命令实现在 `crates/cli/src/commands.rs`，MCP 在 `crates/cli/src/mcp/` |
+| `crates/cli` | `zdext` 二进制（包名 `zedext-cli`），子命令 `plugin` / `resolve` / `mcp` / `dap`；入口 `crates/cli/src/main.rs`，命令实现在 `crates/cli/src/commands.rs`，MCP 在 `crates/cli/src/mcp/`，DAP 在 `crates/cli/src/dap/`（`mod.rs` 编排、`client.rs` 传输与状态机） |
 | `crates/host` | `zedext-host`：wasmtime 组件宿主 + Zed ABI 绑定；`crates/host/src/bindings.rs` 生成绑定，`crates/host/src/lib.rs` 负责实例化与解析，`crates/host/src/state.rs` 实现 host imports，`crates/host/src/abi.rs` 读 `zed:api-version` 自定义段 |
 | `crates/registry` | `zedext-registry`：`support.toml` 模型（`model.rs`，编译期 `include_str!` 嵌入）、下载（`download.rs`，`https://api.zed.dev/extensions/<id>/download`）、解包（`unpack.rs`） |
 | `crates/host/wit/` | 从 Zed `crates/extension_api/wit/since_v0.6.0/` 复制的 WIT（Apache-2.0，见同目录 `LICENSE-APACHE`）；`extension.wit` 定义 `world extension` |
@@ -126,17 +126,18 @@ Demo = "demo"
 覆盖三个 crate 的单测与集成测试：
 
 - `crates/cli/tests/plugin_cli.rs`、`crates/cli/tests/mcp_stdio.rs`：CLI 解析、白名单输出、MCP 帧；
+- `crates/cli/src/dap/`：假适配器测两种 `initialized` 顺序、`--adapter-cmd` 切分、断点分组、`--config` 解析、退出码映射；
 - `crates/host/tests/abi_rejection.rs`：合成了一个声明 `0.0.6` 的最小 wasm，断言被拒绝；
 - `crates/host/tests/real_extensions.rs`：用本机已装扩展跑真实 wasm；未设 `ZDEXT_TEST_DATA_DIR`
   或扩展缺失时整组跳过，CI 无网络也能跑；
 - `crates/registry`：`support.toml` 解析与字段约束（`supported` 必须有 sha256 等）。
 
-本机实跑（2026-12-07，`82ac60b` 的仓库根；文档改动不影响测试）：
+本机实跑（2026-12-07，`6daca37` 的仓库根；文档改动不影响测试）：
 
 ```console
 $ cargo test --workspace
 ...
-test result: ok. 32 passed; 0 failed; 0 ignored; ...  # zedext-cli 单测
+test result: ok. 40 passed; 0 failed; 0 ignored; ...  # zedext-cli 单测（含 dap）
 test result: ok. 5 passed; 0 failed; ...              # mcp_stdio
 test result: ok. 3 passed; 0 failed; ...              # plugin_cli
 test result: ok. 24 passed; 0 failed; ...             # zedext-host 单测
@@ -145,7 +146,7 @@ test result: ok. 1 passed; 0 failed; ...              # real_extensions（未设
 test result: ok. 13 passed; 0 failed; ...             # zedext-registry
 ```
 
-7 个测试目标共 79 个测试通过。
+7 个测试目标共 87 个测试通过。
 
 ### Lua：`tests/lua/run.lua`（自写 runner，不引 plenary/busted）
 
@@ -201,7 +202,60 @@ luacheck lua plugin tests/lua      # 配置在 .luacheckrc：std = "lua51"
 stylua --check lua plugin tests/lua
 ```
 
-## 5. 调试与已知坑
+## 5. 调试模块：`zdext dap run`
+
+两个文件分工：`crates/cli/src/dap/mod.rs` 管一次运行的编排（参数 → 适配器命令 → 会话 → 快照 →
+退出码，外加文本/JSON 两套渲染），`crates/cli/src/dap/client.rs` 只做传输与状态机（帧读写、请求
+seq 记账、`run_to_first_stop` / `step_once` / `wait_stop`），不认 CLI 参数、不打印，所以能用假
+适配器整段测。
+
+`mod.rs` 的一轮流程：
+
+| 步骤 | 函数 | 做什么 |
+|---|---|---|
+| 适配器 | `adapter_command()` | `--adapter-cmd` 直接切分；否则读白名单、查已装 wasm、`discover_adapters`、`WasmtimeHost::resolve_dap` 取命令 |
+| 配置 | `launch_config()` | 从 `--config` 抠出 `request`（launch/attach），其余字段原样作为 DAP 参数；`--program` 覆盖 `program` |
+| 断点 | `breakpoint_groups()` | `--break` 按文件分组（`BTreeMap`），相对路径按 `--worktree` 解析 |
+| 建会话 | `StdioTransport::spawn` + `Session::new` | 起适配器进程，stdout 由读线程按帧送 channel，stderr 留最后 4 KiB |
+| 跑到停 | `run_to_first_stop` | `initialize` 等响应 → 发 launch → 进 `wait_stop` |
+| 单步 | `step_once` | 发 `next` 再回 `wait_stop`，最多 `--steps` 次 |
+| 快照 | `collect_snapshot()` | `stackTrace` → `scopes` → `variables`，`Locals` 只取一层 |
+| 求值 | `evaluate_prints()` | 每条 `--print` 发一次 `evaluate`（`context: repl`），失败收进 `error` |
+| 收尾 | `disconnect()` + `StdioTransport::shutdown` | `disconnect` 的响应能读就读；关 stdin，2 s 不退就 kill |
+
+**为什么是事件驱动状态机**：`initialized` 的位置是适配器方言。DAP 规范在 `initialize` 响应后
+立刻发；debugpy 要等 `launch` 之后才发，而且把 `launch` 的响应压到 `configurationDone` 之后。
+所以 `run_to_first_stop` 只做「`initialize` 等响应 → 发 `launch` → 进事件循环」，不阻塞等任何
+事件；`wait_stop` 按事件分派：
+
+- `initialized` → 设断点 + `configurationDone`（靠 `configured` 标记只做一次）；
+- `stopped` → 收口，返回线程号与原因；
+- `terminated` → 程序结束（`StopOutcome::Exited`）；
+- `output` / `module` / `thread` / `process` 等一律忽略；
+- 中途收到 `success: false` 的响应 → 协议错（退出码 3）。
+
+谁想把状态机「简化」成顺序写法（「先发 launch 再阻塞等 initialized」），只对 debugpy 的方言成立：
+规范顺序的适配器在 `launch` 响应前就把 `initialized` 发出来了，阻塞写法必然超时。`client.rs` 里的
+两个假适配器测试 `standard_order_initialized_before_launch` / `debugpy_order_initialized_after_launch`
+就是在保这条：改坏了这两条会红，不是可以顺手删的测试。
+
+**帧格式**：`Content-Length: N\r\n\r\n{...}`，N 是 JSON 的 UTF-8 **字节数**（`read_frame`，
+`crates/cli/src/dap/client.rs:240-272`）。这和 MCP 的 JSON-lines（`crates/cli/src/mcp/mod.rs`）
+是两套协议，别混：往 DAP 适配器写 JSON-lines 会直接卡住。
+
+**退出码从哪来**：`EXIT_STOPPED = 10` 定义在 `crates/cli/src/commands.rs:28`，只在「停在断点上、
+有快照」时返回；`0` 是两个结束态（`exited` / `running`）；`DapError` 的四类映射到 `2`（Usage）、
+`7`（AdapterUnavailable）、`3`（Protocol / Timeout）（`crates/cli/src/dap/client.rs:39-45`）。
+
+本机验证（debugpy 1.8.22 / Python 3.14，样例与输出见用户指南「调试（DAP）」）：
+
+```sh
+python -m venv /tmp/dap-venv && /tmp/dap-venv/bin/pip install debugpy
+target/release/zdext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy.adapter" \
+  --program sample.py --break sample.py:2 --worktree /tmp/dap-demo ; echo "exit=$?"
+```
+
+## 6. 调试与已知坑
 
 - `nvim --headless -u NONE -l <脚本>` 不会替你跑 filetype 探测：`:edit foo.py` 后
   `vim.bo.filetype` 还是空，测试里要显式赋值或手动 `nvim_exec_autocmds("FileType")`
@@ -212,17 +266,17 @@ stylua --check lua plugin tests/lua
   JSON-lines，读取两种都接受（`crates/cli/src/mcp/mod.rs:1-4`）。
 - DAP 扩展只认 `user-installed-path` 给的适配器路径，不给就去 GitHub 下载（宿主不支持）；
   CLI 缺省按适配器名在 `PATH` 找一次，或由 `--adapter-path` 显式指定
-  （`crates/cli/src/commands.rs:616-621`）。
+  （`crates/cli/src/commands.rs:704-707`）。
 - Neovim 的 highlight 只认 `#rrggbb`，Zed 主题里的 `#rrggbbaa` 会被截掉 alpha
   （`lua/zedext/colors.lua:228-235`）。
 - 宿主不下载 LSP：扩展要求自动下载时返回 `requires_download`（退出码 5），先自己装好
   `needs_lsp_binary`。
-- data_dir 有两套默认：CLI 是 `XDG_DATA_HOME/zedext`（`crates/cli/src/commands.rs:759-768`），
+- data_dir 有两套默认：CLI 是 `XDG_DATA_HOME/zedext`（`crates/cli/src/commands.rs:845-854`），
   插件是 `stdpath("data")/zedext`；共用一份就显式传 `--data-dir`。
 - `support.toml` 编译期嵌入：改白名单后必须 `cargo build --release -p zedext-cli`，否则
   `zdext` 还是旧列表。
 
-## 6. 发布流程
+## 7. 发布流程
 
 `.github/workflows/release.yml` 由 tag `v*` 触发（`on.push.tags`）。矩阵五个目标：
 
@@ -249,7 +303,7 @@ git push origin v0.1.0
 **现状**：本仓库还没有 remote（`git remote` 为空），CI 与 Release 都未端到端跑过；上述流程是
 workflow 文件的实际逻辑，首次推送打 tag 后才会得到真实验证。
 
-## 7. 改动时的规矩
+## 8. 改动时的规矩
 
 - 分支模型：`master` 发布线（只由 Human 推进）← `develop` 集成线 ← `feat/<任务>`；
   `develop` 不直接开发，任务分支验收后由 lead 用 `git merge --ff-only` 合入。

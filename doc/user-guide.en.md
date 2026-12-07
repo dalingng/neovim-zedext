@@ -1190,6 +1190,7 @@ setup({
 
 The data layer and the gutter signs live in the "git change markers" section; both actions only have
 content inside a repository and for tracked files.
+
 ## Pull diagnostics
 
 Some LSPs only do pull diagnostics (e.g. `csharp-ls`): the server dynamically registers

@@ -1068,6 +1068,7 @@ setup({
 ```
 
 数据层与侧栏标记见「git 变更标记」一节；两个动作都只在仓库里、文件已跟踪时才有内容。
+
 ## pull 诊断
 
 有些 LSP 只做 pull 诊断（如 `csharp-ls`）：服务端动态注册 `textDocument/diagnostic`，客户端

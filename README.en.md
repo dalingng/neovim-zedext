@@ -653,8 +653,9 @@ setup({
 })
 ```
 
-The data layer (`zedext.git`) and the gutter signs are described in the previous section; both actions
-only have content inside a repository and for tracked files.
+The data layer and the gutter signs live in the "Git gutter" section; both actions only have content
+inside a repository and for tracked files.
+
 ### Pull diagnostics (off by default)
 
 Some LSPs only do **pull diagnostics**: the server declares `textDocument/diagnostic` via dynamic

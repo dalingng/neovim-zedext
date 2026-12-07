@@ -5,12 +5,17 @@
 # resolve 收到的 `--settings` 原样内容（测试据此断言 Lua 把 settings 传下来了）；
 # FAKE_RESOLVE_COMMAND 覆盖解析出的 LSP 命令（测试用真进程验证 buffer attach）；
 # FAKE_CALL_LOG 指向的文件会追加每次调用（`<command> <args...>`，每行一次），测试据此
-# 断言自动启用只 resolve 了该解析的扩展；FAKE_LIST_JSON 覆盖 `list --json` 的输出
+# 断言自动启用只 resolve 了该解析的扩展；FAKE_LIST_JSON 覆盖 `plugin list --json` 的输出
 # （模拟更多 supported 扩展，不影响默认的两条夹具）。
 set -u
 
 if [ -n "${FAKE_CALL_LOG:-}" ]; then
   printf '%s\n' "$*" >> "$FAKE_CALL_LOG"
+fi
+
+# 新入口是 `zdext plugin list|install|check`；旧名（list/install/verify）照旧认。
+if [ "${1:-}" = "plugin" ]; then
+  shift
 fi
 
 case "${1:-}" in
@@ -116,6 +121,10 @@ JSON
   install)
     echo "sha256 deadbeef"
     exit "${FAKE_INSTALL_EXIT:-0}"
+    ;;
+  check | verify)
+    echo '{"id": "demo", "ok": true, "command": "/usr/local/bin/demo_ls"}'
+    exit "${FAKE_CHECK_EXIT:-0}"
     ;;
   --version)
     echo "zdext 0.1.0-fake"

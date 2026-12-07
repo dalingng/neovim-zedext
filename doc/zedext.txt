@@ -17,7 +17,7 @@ pending（见 README「未准入：lua 0.1.11」）。
 - 只支持扩展声明 ABI 0.6.0–0.7.0（0.0.x 与 0.8.0 直接拒绝）。
 - 只支持“PATH 里已有 LSP”：扩展要求自动下载时返回 requires_download。
 - 不下载 LSP；不跑 grammar（Zed 归档里是 tree-sitter wasm）；不用 nodejs
-  包装的扩展；不用 context server / DAP / slash command。
+  包装的扩展；不用 context server / slash command；DAP 只解析启动命令，不起进程。
 - 不读 Zed 自己的设置文件；settings 只回显用户传入的 JSON（`resolve --settings` /
   `enable(id, { settings = … })`，按扩展的 get-settings 回成 Zed LspSettings 形状）。
 
@@ -207,17 +207,45 @@ enable() 会拼成 cmd = {command, args...}，env 转 map，
 workspace_configuration 映射到 settings。
 
 CLI ~
-zdext list [--json]
-zdext install <id> [--data-dir P]
+zdext plugin list [--json] [--data-dir P]
+zdext plugin install <id> [--data-dir P]
+zdext plugin check <id> [--worktree P] [--data-dir P]
 zdext resolve <id> --worktree <root> [--json]
-zdext verify <id> [--worktree P] [--data-dir P]
+zdext dap <id> --worktree <root> [--adapter N] [--config J] [--json]
 zdext mcp [--data-dir P] [--lsp CMD] [--settings J]
 
 `zdext mcp` 起一个 stdio MCP server（给 agent 用，不需要 Neovim）：
 工具 definition / references / hover / diagnostics，参数
 { file, line, column }（1-based）；diagnostics 只要 file。语言服务器按
 「扩展 + 项目根」懒启动并复用，stdin EOF 时全部关掉再退出；--lsp 跳过
-扩展解析直接给命令。详见 README 的「给 agent 用：MCP」。
+扩展解析直接给命令（调试用，只影响这一次进程，不是安装方式）。扩展没装时它会给出两条
+出路：装到当前 --data-dir，或把 --data-dir 指到 Neovim 侧的 stdpath("data")/zedext；
+definition / references / hover 冷启动首查为空时最多等 3 s 重试。详见 README 的
+「给 agent 用：MCP」。
+
+zdext plugin ~
+zdext plugin list [--json] [--data-dir P]
+  白名单全量：id / name / status / installed（该 data-dir 里实际装着的版本，没装
+  是 -）/ needs_lsp_binary / 本机（PATH 里解析到的绝对路径，没有是 ✗）。--json
+  在原 list --json 的字段上追加 installed 与 lsp = { binary, path }，原有字段不变。
+zdext plugin install <id> [--data-dir P]
+  下载 + sha256 校验 + 解包；装完报它需要的 LSP 状态（缺了只提示，退出码不变）。
+  archive_sha256 为空时只打印实测值并以 0 退出，回填后重跑才解包。
+zdext plugin check <id> [--worktree P] [--data-dir P]
+  准入自检：LSP 二进制 + 宿主解析。等价旧版的 verify；旧名 list / install /
+  verify 保留到 1.0，执行时在 stderr 提示一次迁移，--help 里只出现 plugin。
+--data-dir 缺省是 XDG data 下的 zedext；插件默认数据目录是 stdpath("data")/zedext
+（Linux 上是 ~/.local/share/nvim/zedext），想跟插件共用一份就显式传 --data-dir。
+LSP 二进制都要自己装，扩展 -> LSP 对照表见 README「管理语言支持」。
+
+zdext dap ~
+zdext dap <id> --worktree <root> [--adapter N] [--config J] [--adapter-path P]
+  解析扩展声明的调试适配器（[debug_adapters.*]，退化到 debug_adapter_schemas/
+  的文件名），只解析启动命令、不启动进程。--adapter 缺省取声明里第一个；
+  --config 缺省 {"request":"launch","program":"","args":[],"cwd":"<worktree>"}。
+  扩展在 get-dap-binary 里只认 user-installed-path 给的适配器路径，不给就会去
+  GitHub 下载（宿主不支持），所以缺省按适配器名在 PATH 里找一次，或用
+  --adapter-path 显式指定；解析不出来是 dap_unavailable（退出码 7）。
 
 退出码 ~
 0 成功
@@ -226,5 +254,6 @@ zdext mcp [--data-dir P] [--lsp CMD] [--settings J]
 4 下载、校验、解包失败
 5 需要宿主自动下载 LSP（第一版不支持）
 6 LSP 二进制不在 PATH
+7 调试适配器解析不出来（扩展报错 / 适配器不存在 / 命令不在 PATH）
 
 vim:tw=78:ts=8:noet:ft=help:norl:

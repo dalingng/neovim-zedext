@@ -38,13 +38,13 @@ end
 
 --- 白名单条目（来自 CLI 的 support.toml），失败返回 nil, err。
 function M.list_extensions()
-  local r = M.run_cli({ "list", "--json" })
+  local r = M.run_cli({ "plugin", "list", "--json", "--data-dir", config.ensure().data_dir })
   if r.code ~= 0 then
     return nil, tail(r.stderr)
   end
   local ok, data = pcall(vim.json.decode, r.stdout)
   if not ok or type(data) ~= "table" then
-    return nil, "解析 `zdext list --json` 输出失败"
+    return nil, "解析 `zdext plugin list --json` 输出失败"
   end
   return data
 end
@@ -183,7 +183,7 @@ function M.explain_error(err, ext)
 end
 
 function M.install(id)
-  local r = M.run_cli({ "install", id, "--data-dir", config.ensure().data_dir }, 180000)
+  local r = M.run_cli({ "plugin", "install", id, "--data-dir", config.ensure().data_dir }, 180000)
   if r.code ~= 0 then
     notify(
       ("安装 %s 失败（退出码 %d）：%s"):format(id, r.code, tail(r.stderr)),

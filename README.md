@@ -54,10 +54,85 @@ nvim --headless "+lua print(vim.inspect(require('zedext.config').find_bin()))" +
 输入 `php` 之类关键字过滤）→ `<CR>` 选扩展 → 选「安装 / 更新」→ 装完再呼出一次选「启用」。
 之后打开 `.php` 文件就有补全与诊断（LSP 二进制要自己先装好，见「使用」里的说明）。
 
+## 管理语言支持（`zdext plugin`）
+
+语言支持（扩展 / 它要用的 LSP 二进制 / 准入自检）全归 `zdext plugin` 管，跟 MCP、DAP 没关系。
+CLI 默认数据目录是 `~/.local/share/zedext`，插件默认 `stdpath("data")/zedext`（Linux 上是
+`~/.local/share/nvim/zedext`）：想跟插件共用一份，就给命令带 `--data-dir`。
+
+### `zdext plugin list`：白名单 + 已装版本 + 本机 LSP
+
+```console
+$ zdext plugin list --data-dir ~/.local/share/nvim/zedext
+id             name             status     installed  needs LSP             本机
+emmylua        EmmyLua          pending    -          emmylua_ls            ✗
+zig            Zig              pending    -          zls                   ✗
+toml           TOML             supported  1.1.0      taplo                 /home/dng/.local/bin/taplo
+php            PHP              supported  0.5.4      intelephense          /home/dng/.local/bin/intelephense
+ruby           Ruby             supported  0.16.22    ruby-lsp              /home/dng/.local/bin/ruby-lsp
+csharp         C#               supported  1.3.0      csharp-ls             /home/dng/.local/bin/csharp-ls
+lua            Lua              pending    -          lua-language-server   /home/dng/.local/bin/lua-language-server
+```
+
+- `installed` 是**这个 data-dir 里**实际装着的版本，`-` 表示没装；
+- `needs LSP` 来自 `support.toml` 的 `needs_lsp_binary`，`本机` 是 `PATH` 里解析到的绝对路径，
+  `✗` 表示没找到（这条命令不下载任何东西）；
+- `--json` 给插件和脚本用：在原 `list --json` 的字段上**追加** `installed`（版本字符串或
+  `null`）与 `lsp: { binary, path }`，原有字段一个不改。
+
+### `zdext plugin install <id>`：装扩展，顺手交代 LSP 缺什么
+
+```console
+$ zdext plugin install csharp --data-dir ~/.local/share/nvim/zedext
+installed /home/dng/.local/share/nvim/zedext/extensions/csharp/1.3.0
+LSP csharp-ls: /home/dng/.local/bin/csharp-ls
+```
+
+LSP 不在 `PATH` 时不升级成失败（扩展确实装好了，退出码仍是 0），只把缺的二进制和复核命令打出来：
+
+```console
+$ zdext plugin install zig --data-dir /tmp/zedext-readme-30
+installed /tmp/zedext-readme-30/extensions/zig/0.4.2
+LSP zls: ✗ 不在 PATH
+缺少 LSP 二进制 zls；装好后用 `zdext plugin check zig --data-dir /tmp/zedext-readme-30` 复核（安装方式见下表）
+```
+
+`archive_sha256` 为空时只打印实测 sha256 并以 0 退出（供回填），回填后重跑才会解包到
+`<data_dir>/extensions/<id>/<version>/`。
+
+### `zdext plugin check <id>`：准入自检
+
+等价于旧版的 `verify`（旧名保留到 1.0），输出与 JSON 结构完全不变（LSP 在不在、扩展能不能解析出命令）：
+
+```console
+$ zdext plugin check csharp --data-dir ~/.local/share/nvim/zedext
+{"command":"/home/dng/.local/bin/csharp-ls","id":"csharp","ok":true}
+```
+
+### 扩展要用的 LSP：得自己装
+
+`support.toml` 每条都有 `needs_lsp_binary`，本仓库**不代下载**（没有稳定的下载来源表）：
+
+| 扩展 | 状态 | 需要装好的 LSP |
+|---|---|---|
+| `toml` | supported | `taplo`（`cargo install taplo-cli` / npm / 发行版包） |
+| `php` | supported | `intelephense`（`npm i -g intelephense`） |
+| `ruby` | supported | `ruby-lsp`（`gem install ruby-lsp`） |
+| `csharp` | supported | `csharp-ls`（`dotnet tool install -g csharp-ls`）+ .NET SDK；诊断要开 `diagnostics = { pull = { "csharp" } }` |
+| `emmylua` | pending | 需自备 `emmylua_ls`（扩展支持在 PATH 缺失时自动下载 LSP，第一版不支持） |
+| `zig` | pending | 需自备 `zls`（同上） |
+| `lua` | pending | 需自备 `lua-language-server`；扩展取 LSP 时必然请求 `github.latest-github-release`，第一版宿主不实现该 import，暂不可用 |
+
+旧名 `zdext list` / `zdext install` / `zdext verify` 保留到 1.0，执行时在 stderr 提示一次迁移；
+`zdext --help` 里只出现 `plugin`。
+
 ## 给 agent 用：MCP（`zdext mcp`）
 
 `zdext mcp` 起一个 stdio MCP server，把语言服务器的语义能力（定义 / 引用 / 悬浮 / 诊断）
 交给 agent。**agent 不需要 Neovim**：它和插件共用同一个 `zdext` 与同一份扩展安装目录。
+
+前置条件只有一条：先按上一节把扩展装好、`zdext plugin check <id>` 通过（LSP 二进制在 `PATH`
+里、扩展能解析出命令）；`--data-dir` 指向装着扩展的那份目录。
 
 ### 1. 装 `zdext`
 
@@ -66,18 +141,7 @@ cargo install --path crates/cli    # 需要 Rust 1.85+；或下 release 预编�
 zdext mcp --help                   # 装好的自检
 ```
 
-### 2. 装语言扩展（扩展是 LSP 命令的来源）
-
-```sh
-zdext install csharp --data-dir ~/.local/share/zedext
-```
-
-`zdext mcp` 默认读 `~/.local/share/zedext`，而插件默认读 `stdpath("data")/zedext`
-（Linux 上是 `~/.local/share/nvim/zedext`）：两边不是同一个目录，想共用一份就显式传
-`--data-dir`（见下面「CLI」一节）。扩展没装时工具调用会把这两条路直接写在报错里——
-装到当前数据目录的命令，以及已经装在 Neovim 侧时该传的 `--data-dir`（都是算好的绝对路径）。
-
-### 3. 配 MCP 客户端
+### 2. 配 MCP 客户端
 
 ```json
 {
@@ -99,18 +163,15 @@ zdext install csharp --data-dir ~/.local/share/zedext
 | `hover` | `textDocument/hover` |
 | `diagnostics` | `textDocument/diagnostic`（主动 pull；push 型服务端读已送达的缓存） |
 
-语言不在白名单、或者没装扩展时，用 `--lsp` 直接给命令：
-
-```sh
-zdext mcp --lsp "csharp-ls"
-```
-
 **帧格式**：MCP 的 stdio transport 是**每行一个 JSON**（JSON-lines），不是 LSP 的
 `Content-Length` 头——写入只按 JSON-lines，读取两种都接受（见「MCP 实测记录」）。
 
 语言服务器按「客户端 + 项目根」懒启动并复用：同一个项目里连问十个文件只起一个进程；
 项目根按 `*.csproj` / `composer.json` / `Cargo.toml` / `package.json` / `go.mod` /
 `pyproject.toml` / `Gemfile` / `.git` 向上找。stdin EOF 时关掉所有子进程再退出。
+
+**调试脚注**：`--lsp` 跳过扩展解析、直接把命令交给这个 MCP 进程（`zdext mcp --lsp "csharp-ls"`），
+只影响这一次进程，**不是安装方式**——装扩展、装 LSP 走上一节的 `zdext plugin`。
 
 ## 能覆盖哪些语言，覆盖不了哪些
 
@@ -241,14 +302,8 @@ require("zedext").setup({
 4) 打开对应文件                  → 客户端 attach，补全/诊断来自扩展声明的那个 LSP
 ```
 
-有的扩展依赖的 LSP 需要你自己先装（白名单里会标 `needs_lsp_binary`）：
-
-| 扩展 | 需要装好的 LSP |
-|---|---|
-| `toml` | `taplo`（`cargo install taplo-cli` / npm / 发行版包） |
-| `php` | `intelephense`（`npm i -g intelephense`） |
-| `ruby` | `ruby-lsp`（`gem install ruby-lsp`） |
-| `csharp` | `csharp-ls`（`dotnet tool install -g csharp-ls`）+ .NET SDK；诊断要开 `diagnostics = { pull = { "csharp" } }` |
+有的扩展依赖的 LSP 需要你自己先装（白名单里会标 `needs_lsp_binary`）：扩展 → LSP 的完整
+对照表见「管理语言支持（`zdext plugin`）」一节。
 
 LSP 不在 PATH 时 `enable` 会报 `lsp_missing`（退出码 6）并给出缺哪个二进制。装好后
 `:ZedExt refresh` 清一次解析缓存，或重启 nvim。
@@ -480,10 +535,10 @@ require("zedext").setup({
 ## CLI
 
 ```text
-zdext list [--json]                                   # 白名单（id/name/version/status）
-zdext install <id> [--data-dir P]                     # 下载 + sha256 校验 + 解包
+zdext plugin list [--json] [--data-dir P]             # 白名单 + 已装版本 + 本机 LSP 状态
+zdext plugin install <id> [--data-dir P]              # 下载 + sha256 校验 + 解包，装完报 LSP 状态
+zdext plugin check <id> [--worktree P] [--data-dir P] # 准入自检：LSP 二进制 + 宿主解析
 zdext resolve <id> --worktree <root> [--json] [--settings J]  # 真实实例化扩展，取 LSP 命令
-zdext verify <id> [--worktree P] [--data-dir P]       # 准入自检：LSP 二进制 + 宿主解析
 zdext dap <id> --worktree <root> [--adapter N] [--config J] [--adapter-path P] [--json]
                                                       # 解析调试适配器启动命令（不启动进程）
 zdext mcp [--data-dir P] [--lsp CMD] [--settings J]   # stdio MCP server（见「给 agent 用」）
@@ -493,12 +548,13 @@ zdext mcp [--data-dir P] [--lsp CMD] [--settings J]   # stdio MCP server（见�
 （`--lsp "csharp-ls"`），`--settings` 同时当扩展的 LSP settings 与 `--lsp` 的
 `initializationOptions`。`find_bin()` 之外它不读 Neovim 的任何状态，所以 agent 侧不需要 nvim。
 
-`install` 时若 `support.toml` 的 `archive_sha256` 为空，只打印实测 sha256 并以 0 退出（供回填），
-回填后重跑才会解包到 `<data_dir>/extensions/<id>/<version>/`。
+`plugin install` 时若 `support.toml` 的 `archive_sha256` 为空，只打印实测 sha256 并以 0 退出
+（供回填），回填后重跑才会解包到 `<data_dir>/extensions/<id>/<version>/`；装完会报它需要的 LSP
+状态（缺了只提示，退出码不变）。
 
 > `--data-dir` 不给时 CLI 用自己的默认（`~/.local/share/zedext`，见 `dirs::data_dir()`），
 > **插件调 CLI 时一律显式传 `--data-dir`**（默认 `stdpath("data")/zedext`，即
-> `~/.local/share/nvim/zedext`）。两边不是同一个目录：手动 `zdext install` 想装进插件能看见的地方，
+> `~/.local/share/nvim/zedext`）。两边不是同一个目录：手动 `zdext plugin install` 想装进插件能看见的地方，
 > 要带 `--data-dir ~/.local/share/nvim/zedext`（Linux；macOS 是 `~/Library/Application Support/nvim/zedext`），
 > 或者干脆在 `:ZedExt` 里装。
 
@@ -632,7 +688,7 @@ Lua 侧把 `command + args` 拼成 `vim.lsp.config.cmd`，`env` 列表转成 map
 ## 白名单
 
 `support.toml` 由仓库维护，不跟随上游 registry 自动收。字段与准入门槛见设计文档。
-准入必须同时满足：`zdext verify` 通过、LSP 能起、补全/诊断有真实响应、filetype 映射正确、退出无残留。
+准入必须同时满足：`zdext plugin check` 通过、LSP 能起、补全/诊断有真实响应、filetype 映射正确、退出无残留。
 第一版只收语言类扩展；主题、grammar、DAP、MCP/slash command 一律不收。
 
 `status` 取值：`pending`（待准入）、`supported`（已用真 LSP 跑通闭环，见下节）、
@@ -642,7 +698,7 @@ Lua 侧把 `command + args` 拼成 `vim.lsp.config.cmd`，`env` 列表转成 map
 
 ## 准入记录
 
-判据五条，缺一条只能留在 `pending`：`zdext verify` 通过、LSP 能起、**补全有真实候选**、
+判据五条，缺一条只能留在 `pending`：`zdext plugin check` 通过、LSP 能起、**补全有真实候选**、
 **诊断真实送达**、退出无残留进程。
 
 ### 已准入：toml 1.1.0
@@ -651,7 +707,7 @@ Lua 侧把 `command + args` 拼成 `vim.lsp.config.cmd`，`env` 列表转成 map
 
 | 项 | 证据 |
 |---|---|
-| `zdext verify toml` | `{"command":"…/taplo","id":"toml","ok":true}` |
+| `zdext plugin check toml` | `{"command":"…/taplo","id":"toml","ok":true}` |
 | 解析出的 LSP 命令 | `/home/dng/.local/bin/taplo lsp stdio` |
 | 补全（真实候选） | `port`、`host`（来自文档 `#:schema` 指向的 JSON Schema） |
 | 诊断（真实送达 Neovim） | `expected "]"` @ 1:8（语法错误文件） |
@@ -660,7 +716,7 @@ Lua 侧把 `command + args` 拼成 `vim.lsp.config.cmd`，`env` 列表转成 map
 复现（先 `cargo install taplo-cli --locked`，再装扩展）：
 
 ```sh
-target/release/zdext install toml --data-dir "$XDG_DATA_HOME/zedext"
+target/release/zdext plugin install toml --data-dir "$XDG_DATA_HOME/zedext"
 target/release/zdext resolve toml --worktree . --data-dir "$XDG_DATA_HOME/zedext"
 ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-admission.lua
@@ -672,7 +728,7 @@ ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
 
 | 指标 | 数值 |
 |---|---|
-| `zdext install toml`（从零，下载 141 KB 归档 + 解包 424 KB） | 14–20 s |
+| `zdext plugin install toml`（从零，下载 141 KB 归档 + 解包 424 KB） | 14–20 s |
 | `zdext resolve toml`（含 wasm 实例化） | 0.28–0.29 s，峰值 RSS ~26 MB |
 | Neovim 内 `enable`（含 resolve 子进程） | 0.3–0.6 s |
 | 开 buffer → taplo 客户端 attach | 5–11 s（taplo 启动时会拉 schemastore catalog，受限网络下更久） |
@@ -701,7 +757,7 @@ resolve 所用的同一个 worktree 根。
 复现（先 `npm i -g intelephense`，再装扩展）：
 
 ```sh
-target/release/zdext install php --data-dir "$XDG_DATA_HOME/zedext"
+target/release/zdext plugin install php --data-dir "$XDG_DATA_HOME/zedext"
 target/release/zdext resolve php --worktree . --data-dir "$XDG_DATA_HOME/zedext"
 ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-admission-php.lua
@@ -752,7 +808,7 @@ rubocop / ruby-lsp / solargraph / sorbet / steep），白名单只选 `ruby-lsp`
 复现（先 `gem install ruby-lsp`，再装扩展）：
 
 ```sh
-target/release/zdext install ruby --data-dir "$XDG_DATA_HOME/zedext"
+target/release/zdext plugin install ruby --data-dir "$XDG_DATA_HOME/zedext"
 target/release/zdext resolve ruby --worktree . --data-dir "$XDG_DATA_HOME/zedext"
 ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-admission-ruby.lua
@@ -790,7 +846,7 @@ ruby-lsp 建索引，后续毫秒级）。
 `diagnostics.pull = { "csharp" }`，找不到诊断就 FAILED）：
 
 ```sh
-target/release/zdext install csharp --data-dir "$XDG_DATA_HOME/zedext"
+target/release/zdext plugin install csharp --data-dir "$XDG_DATA_HOME/zedext"
 target/release/zdext resolve csharp --worktree . --data-dir "$XDG_DATA_HOME/zedext"
 ZDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZDEXT_BIN=target/release/zdext \
   nvim --headless -u NONE -l tests/lua/e2e-admission-csharp.lua
@@ -854,7 +910,7 @@ latest_github_release(LuaLS/lua-language-server) called      ← 紧随其后，
 
 把 `unwrap_or` 换成 `unwrap_or_else` 就能短路，这是扩展的写法问题，不是宿主缺能力。第一版不实现
 `github.*` 与 `download-file`，所以 lua 只能留在 `pending`：`install` 可装、`resolve` 必报
-`requires_download`（退出码 5），`zdext list` 显示「（未准入）」。要真正支持，得先开一张实现
+`requires_download`（退出码 5），`zdext plugin list` 里它是 `pending`、`installed` 是 `-`。要真正支持，得先开一张实现
 `github.latest-github-release` 的卡（GitHub API 在本机可达，`api.github.com` 实测 200）。
 
 ## 已知限制（第一版）

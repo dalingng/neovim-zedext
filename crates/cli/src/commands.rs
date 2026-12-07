@@ -38,18 +38,10 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// 列出白名单条目
-    List {
-        /// 输出 JSON（Lua 插件与脚本使用）
-        #[arg(long)]
-        json: bool,
-    },
-    /// 下载并安装白名单扩展
-    Install {
-        id: String,
-        /// 扩展安装根目录，默认 XDG data 目录下的 zedext
-        #[arg(long)]
-        data_dir: Option<PathBuf>,
+    /// 管理语言支持：看白名单、装扩展、自检（`zdext plugin list|install|check`）
+    Plugin {
+        #[command(subcommand)]
+        command: PluginCommand,
     },
     /// 实例化扩展 wasm，解析出 LSP 启动命令（ABI 0.6.0–0.7.0）
     Resolve {
@@ -77,15 +69,6 @@ pub enum Command {
         #[arg(long)]
         settings: Option<String>,
     },
-    /// 准入自检：LSP 二进制 + 宿主解析
-    Verify {
-        id: String,
-        /// 项目根，默认当前目录
-        #[arg(long)]
-        worktree: Option<PathBuf>,
-        #[arg(long)]
-        data_dir: Option<PathBuf>,
-    },
     /// 解析扩展声明的调试适配器（DAP）启动命令，不启动进程
     Dap {
         id: String,
@@ -106,12 +89,73 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// 旧名，等价 `zdext plugin list`（保留到 1.0）
+    #[command(hide = true)]
+    List {
+        /// 输出 JSON（Lua 插件与脚本使用）
+        #[arg(long)]
+        json: bool,
+    },
+    /// 旧名，等价 `zdext plugin install`（保留到 1.0）
+    #[command(hide = true)]
+    Install {
+        id: String,
+        /// 扩展安装根目录，默认 XDG data 目录下的 zedext
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+    },
+    /// 旧名，等价 `zdext plugin check`（保留到 1.0）
+    #[command(hide = true)]
+    Verify {
+        id: String,
+        /// 项目根，默认当前目录
+        #[arg(long)]
+        worktree: Option<PathBuf>,
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PluginCommand {
+    /// 列出白名单：已装版本与本机 LSP 状态
+    List {
+        /// 输出 JSON（Lua 插件与脚本使用；在 `list` 的字段上追加 installed / lsp）
+        #[arg(long)]
+        json: bool,
+        /// 扩展安装根目录，默认 XDG data 目录下的 zedext
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+    },
+    /// 下载并安装白名单扩展，装完报它需要的 LSP 状态
+    Install {
+        id: String,
+        /// 扩展安装根目录，默认 XDG data 目录下的 zedext
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+    },
+    /// 准入自检：LSP 二进制 + 宿主解析（等价原来的 `zdext verify`）
+    Check {
+        id: String,
+        /// 项目根，默认当前目录
+        #[arg(long)]
+        worktree: Option<PathBuf>,
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+    },
 }
 
 pub fn run(cli: Cli) -> i32 {
     match cli.command {
-        Command::List { json } => cmd_list(json),
-        Command::Install { id, data_dir } => cmd_install(&id, data_dir.as_deref()),
+        Command::Plugin { command } => match command {
+            PluginCommand::List { json, data_dir } => cmd_list(json, data_dir.as_deref()),
+            PluginCommand::Install { id, data_dir } => cmd_install(&id, data_dir.as_deref()),
+            PluginCommand::Check {
+                id,
+                worktree,
+                data_dir,
+            } => cmd_verify(&id, worktree.as_deref(), data_dir.as_deref()),
+        },
         Command::Resolve {
             id,
             worktree,
@@ -125,11 +169,6 @@ pub fn run(cli: Cli) -> i32 {
             settings.as_deref(),
             json,
         ),
-        Command::Verify {
-            id,
-            worktree,
-            data_dir,
-        } => cmd_verify(&id, worktree.as_deref(), data_dir.as_deref()),
         Command::Dap {
             id,
             worktree,
@@ -156,10 +195,31 @@ pub fn run(cli: Cli) -> i32 {
             lsp,
             settings,
         }),
+        // 旧名：行为完全不变，只在真正执行时提醒一次迁移。
+        Command::List { json } => {
+            eprintln!("{MIGRATED_LIST}");
+            cmd_list(json, None)
+        }
+        Command::Install { id, data_dir } => {
+            eprintln!("{MIGRATED_INSTALL}");
+            cmd_install(&id, data_dir.as_deref())
+        }
+        Command::Verify {
+            id,
+            worktree,
+            data_dir,
+        } => {
+            eprintln!("{MIGRATED_CHECK}");
+            cmd_verify(&id, worktree.as_deref(), data_dir.as_deref())
+        }
     }
 }
 
-fn cmd_list(as_json: bool) -> i32 {
+const MIGRATED_LIST: &str = "提示: 已迁移到 `zdext plugin list`（旧名 `list` 保留到 1.0）";
+const MIGRATED_INSTALL: &str = "提示: 已迁移到 `zdext plugin install`（旧名 `install` 保留到 1.0）";
+const MIGRATED_CHECK: &str = "提示: 已迁移到 `zdext plugin check`（旧名 `verify` 保留到 1.0）";
+
+fn cmd_list(as_json: bool, data_dir: Option<&Path>) -> i32 {
     let list = match SupportList::embedded() {
         Ok(list) => list,
         Err(err) => {
@@ -167,8 +227,16 @@ fn cmd_list(as_json: bool) -> i32 {
             return EXIT_USAGE;
         }
     };
+    let data_dir = data_dir
+        .map(Path::to_path_buf)
+        .unwrap_or_else(default_data_dir);
     if as_json {
-        match serde_json::to_string_pretty(&list.extension) {
+        let items: Vec<Value> = list
+            .extension
+            .iter()
+            .map(|ext| extension_json(ext, &data_dir))
+            .collect();
+        match serde_json::to_string_pretty(&items) {
             Ok(out) => println!("{out}"),
             Err(err) => {
                 eprintln!("错误: 序列化白名单失败: {err}");
@@ -176,20 +244,65 @@ fn cmd_list(as_json: bool) -> i32 {
             }
         }
     } else {
-        print!("{}", render_list_text(&list.extension));
+        print!("{}", render_plugin_list_text(&list.extension, &data_dir));
     }
     EXIT_OK
 }
 
-fn render_list_text(extensions: &[Extension]) -> String {
+/// 白名单条目 + `installed` / `lsp` 两个附加字段；`list` 原有的字段一个不改。
+fn extension_json(ext: &Extension, data_dir: &Path) -> Value {
+    let mut value = serde_json::to_value(ext).expect("Extension 序列化不应失败");
+    let installed = installed_version(data_dir, ext)
+        .map(Value::from)
+        .unwrap_or(Value::Null);
+    let path = ext
+        .needs_lsp_binary
+        .as_deref()
+        .and_then(|binary| which_in(binary, None))
+        .map(|path| Value::from(path.to_string_lossy().into_owned()))
+        .unwrap_or(Value::Null);
+    let object = value.as_object_mut().expect("Extension 序列化成对象");
+    object.insert("installed".into(), installed);
+    object.insert(
+        "lsp".into(),
+        json!({ "binary": ext.needs_lsp_binary, "path": path }),
+    );
+    value
+}
+
+/// data-dir 下这个扩展实际装了哪个版本：白名单版本优先，否则取目录里最高的那个。
+fn installed_version(data_dir: &Path, ext: &Extension) -> Option<String> {
+    let id_dir = data_dir.join("extensions").join(&ext.id);
+    if installed_wasm_path(data_dir, &ext.id, &ext.version).is_file() {
+        return Some(ext.version.clone());
+    }
+    let mut versions: Vec<String> = std::fs::read_dir(&id_dir)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+        .collect();
+    versions.sort();
+    versions.pop()
+}
+
+fn render_plugin_list_text(extensions: &[Extension], data_dir: &Path) -> String {
     let mut out = format!(
-        "{:<14} {:<16} {:<10} {}\n",
-        "id", "name", "version", "status"
+        "{:<14} {:<16} {:<10} {:<10} {:<21} {}\n",
+        "id", "name", "status", "installed", "needs LSP", "本机"
     );
     for ext in extensions {
+        let installed = installed_version(data_dir, ext).unwrap_or_else(|| "-".to_string());
+        let needs = ext.needs_lsp_binary.as_deref().unwrap_or("-");
+        let path = ext
+            .needs_lsp_binary
+            .as_deref()
+            .and_then(|binary| which_in(binary, None))
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "✗".to_string());
         out.push_str(&format!(
-            "{:<14} {:<16} {:<10} {}\n",
-            ext.id, ext.name, ext.version, ext.status
+            "{:<14} {:<16} {:<10} {:<10} {:<21} {}\n",
+            ext.id, ext.name, ext.status, installed, needs, path
         ));
     }
     out
@@ -257,7 +370,26 @@ fn cmd_install(id: &str, data_dir: Option<&Path>) -> i32 {
         }
     }
     println!("installed {}", dest.display());
+    print_lsp_status(ext, &data_dir);
     EXIT_OK
+}
+
+/// 装完扩展报它需要的 LSP 状态：缺了只提示，退出码不变（扩展确实装成功了）。
+fn print_lsp_status(ext: &Extension, data_dir: &Path) {
+    let Some(binary) = ext.needs_lsp_binary.as_deref() else {
+        return;
+    };
+    match which_in(binary, None) {
+        Some(path) => println!("LSP {binary}: {}", path.display()),
+        None => {
+            println!("LSP {binary}: ✗ 不在 PATH");
+            println!(
+                "缺少 LSP 二进制 {binary}；装好后用 `zdext plugin check {} --data-dir {}` 复核（安装方式见 README「管理语言支持」）",
+                ext.id,
+                data_dir.display()
+            );
+        }
+    }
 }
 
 fn cmd_resolve(
@@ -291,7 +423,7 @@ fn cmd_resolve(
     let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
     if !wasm_path.is_file() {
         eprintln!(
-            "错误: 扩展未安装（缺少 {}），先跑 `zdext install {}`",
+            "错误: 扩展未安装（缺少 {}），先跑 `zdext plugin install {}`",
             wasm_path.display(),
             ext.id
         );
@@ -435,7 +567,7 @@ fn cmd_dap(
     let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
     if !wasm_path.is_file() {
         eprintln!(
-            "错误: 扩展未安装（缺少 {}），先跑 `zdext install {}`",
+            "错误: 扩展未安装（缺少 {}），先跑 `zdext plugin install {}`",
             wasm_path.display(),
             ext.id
         );
@@ -641,11 +773,46 @@ mod tests {
     use clap::Parser;
 
     #[test]
-    fn parses_list_and_json_flag() {
-        let cli = Cli::try_parse_from(["zdext", "list"]).unwrap();
-        assert!(matches!(cli.command, Command::List { json: false }));
+    fn parses_plugin_list_and_json_flag() {
+        let cli = Cli::try_parse_from(["zdext", "plugin", "list"]).unwrap();
+        let Command::Plugin {
+            command: PluginCommand::List { json, data_dir },
+        } = cli.command
+        else {
+            panic!("应解析成 plugin list");
+        };
+        assert!(!json);
+        assert!(data_dir.is_none());
+
+        let cli = Cli::try_parse_from(["zdext", "plugin", "list", "--json"]).unwrap();
+        let Command::Plugin {
+            command: PluginCommand::List { json, .. },
+        } = cli.command
+        else {
+            panic!("应解析成 plugin list");
+        };
+        assert!(json);
+
+        // 旧名仍然可解析（隐藏别名）。
         let cli = Cli::try_parse_from(["zdext", "list", "--json"]).unwrap();
         assert!(matches!(cli.command, Command::List { json: true }));
+    }
+
+    #[test]
+    fn plugin_subcommands_are_not_visible_in_help() {
+        use clap::CommandFactory;
+        let help = Cli::command().render_help().to_string();
+        assert!(help.contains("plugin"), "{help}");
+        assert!(help.contains("resolve"), "{help}");
+        assert!(help.contains("mcp"), "{help}");
+        assert!(help.contains("dap"), "{help}");
+        // 旧名是隐藏别名：不出现在命令列表（描述文字里提到它们不算）。
+        for old in ["list", "install", "verify"] {
+            let listed = help
+                .lines()
+                .any(|line| line.trim_start().starts_with(&format!("{old} ")));
+            assert!(!listed, "`{old}` 不该出现在 --help 的命令列表里:\n{help}");
+        }
     }
 
     #[test]
@@ -665,11 +832,40 @@ mod tests {
     }
 
     #[test]
-    fn parses_install_and_verify() {
-        let cli = Cli::try_parse_from(["zdext", "install", "zig", "--data-dir", "/tmp/x"]).unwrap();
-        assert!(matches!(cli.command, Command::Install { .. }));
-        let cli = Cli::try_parse_from(["zdext", "verify", "zig"]).unwrap();
-        assert!(matches!(cli.command, Command::Verify { .. }));
+    fn parses_plugin_install_and_check() {
+        let cli =
+            Cli::try_parse_from(["zdext", "plugin", "install", "zig", "--data-dir", "/tmp/x"])
+                .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Plugin {
+                command: PluginCommand::Install { .. }
+            }
+        ));
+        let cli =
+            Cli::try_parse_from(["zdext", "plugin", "check", "zig", "--worktree", "/tmp"]).unwrap();
+        let Command::Plugin {
+            command: PluginCommand::Check { id, worktree, .. },
+        } = cli.command
+        else {
+            panic!("应解析成 plugin check");
+        };
+        assert_eq!(id, "zig");
+        assert_eq!(worktree.as_deref(), Some(Path::new("/tmp")));
+
+        // 旧名仍可解析。
+        assert!(matches!(
+            Cli::try_parse_from(["zdext", "install", "zig"])
+                .unwrap()
+                .command,
+            Command::Install { .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["zdext", "verify", "zig"])
+                .unwrap()
+                .command,
+            Command::Verify { .. }
+        ));
     }
 
     #[test]
@@ -847,12 +1043,60 @@ mod tests {
     }
 
     #[test]
-    fn render_list_text_has_header_and_rows() {
+    fn plugin_list_text_has_header_and_rows() {
         let list = SupportList::embedded().unwrap();
-        let text = render_list_text(&list.extension);
-        assert!(text.starts_with("id             name             version    status\n"));
-        assert!(text.contains("emmylua"));
-        assert!(text.contains("pending"));
+        let data_dir =
+            std::env::temp_dir().join(format!("zdext-plugin-list-{}", std::process::id()));
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let text = render_plugin_list_text(&list.extension, &data_dir);
+        assert!(
+            text.starts_with("id             name             status"),
+            "{text}"
+        );
+        for column in ["installed", "needs LSP", "本机", "✗"] {
+            assert!(text.contains(column), "{text}");
+        }
+        assert!(text.contains("emmylua"), "{text}");
+        assert!(text.contains("pending"), "{text}");
+        // 空 data_dir：一个都没装，installed 列是 `-`。
+        assert!(text.lines().nth(1).unwrap().contains(" - "), "{text}");
+        std::fs::remove_dir_all(&data_dir).ok();
+    }
+
+    #[test]
+    fn plugin_list_json_appends_installed_and_lsp() {
+        let list = SupportList::embedded().unwrap();
+        let data_dir =
+            std::env::temp_dir().join(format!("zdext-plugin-json-{}", std::process::id()));
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let ext = list.find("csharp").unwrap();
+        let value = extension_json(ext, &data_dir);
+        // 旧字段一个不少。
+        for key in [
+            "id",
+            "name",
+            "version",
+            "abi",
+            "status",
+            "language_servers",
+            "filetypes",
+        ] {
+            assert!(value.get(key).is_some(), "缺 {key}: {value}");
+        }
+        assert_eq!(value["installed"], Value::Null);
+        assert_eq!(value["lsp"]["binary"], "csharp-ls");
+        assert!(value["lsp"].as_object().unwrap().contains_key("path"));
+
+        // 白名单版本装上后 installed 报那个版本；只有别的版本时装最高的那个。
+        let pinned = data_dir.join("extensions/csharp/1.3.0");
+        std::fs::create_dir_all(&pinned).unwrap();
+        std::fs::write(pinned.join("extension.wasm"), b"").unwrap();
+        assert_eq!(installed_version(&data_dir, ext).as_deref(), Some("1.3.0"));
+        let other = data_dir.join("extensions/zig/0.9.0");
+        std::fs::create_dir_all(&other).unwrap();
+        let zig = list.find("zig").unwrap();
+        assert_eq!(installed_version(&data_dir, zig).as_deref(), Some("0.9.0"));
+        std::fs::remove_dir_all(&data_dir).ok();
     }
 
     #[test]

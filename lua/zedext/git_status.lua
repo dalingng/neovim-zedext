@@ -73,6 +73,11 @@ function M.open()
     vim.notify("zedext: 当前目录不是 git 仓库，没有变更可看", vim.log.levels.WARN)
     return nil
   end
+  -- #83 的 status 是缓存值（由 BufWritePost 之类的刷新喂）。显式打开列表时丢掉这一项，
+  -- 让它在打开的那一刻现算——否则外部 `git add` / `git commit` 之后看到的还是旧列表。
+  if type(mod.status_cache) == "table" then
+    mod.status_cache[root] = nil
+  end
   local entries = mod.status(root)
   local items = M.items(entries, root)
   if #items == 0 then

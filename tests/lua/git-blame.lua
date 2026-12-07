@@ -313,6 +313,18 @@ if opened ~= nil and opened.handle ~= nil then
   )
 end
 
+-- 外部改了 git 状态（这里是新增一个未跟踪文件）后再打开列表，必须现算而不是读 #83 的旧缓存。
+vim.fn.writefile({ "late" }, vim.fs.joinpath(repo, "dd.lua"))
+local reopened = status.open()
+check(
+  "⑥f 再次打开是新数据（不读旧缓存）",
+  reopened ~= nil and #reopened.items == 4,
+  reopened and tostring(#reopened.items)
+)
+if reopened ~= nil and reopened.handle ~= nil then
+  reopened.handle.cancel()
+end
+
 ---------------------------------------------------------------- ⑦ git_branch()
 
 local zedext = require("zedext")

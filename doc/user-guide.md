@@ -54,12 +54,16 @@ cargo install --path crates/cli
 
 装在别处就显式指定：`require("zedext").setup({ bin = "/path/to/zdext" })`。
 
-### data_dir 有两套默认
+### data_dir 怎么选
 
-- **插件**默认 `stdpath("data")/zedext`（Linux 上是 `~/.local/share/nvim/zedext`）；
-- **CLI** 默认 `XDG_DATA_HOME/zedext`（通常是 `~/.local/share/zedext`）。
+- **插件**只认 `stdpath("data")/zedext`（Linux 上是 `~/.local/share/nvim/zedext`），`setup({ data_dir })`
+  可改；
+- **CLI** 不给 `--data-dir` 时按顺序挑：CLI 缺省目录 `XDG_DATA_HOME/zedext`（有 `extensions/` 就用它）
+  → Neovim 侧 `stdpath("data")/zedext`（插件装的扩展在这里）→ 都没有就还是 CLI 缺省目录；
+- 走到 Neovim 侧时 stderr 打一行提示（每进程一次），显式 `--data-dir` 不探测、不提示。
 
-想让 CLI 和插件共用同一份已装扩展，给 CLI 显式带 `--data-dir ~/.local/share/nvim/zedext`。
+所以从 shell 直接跑 `zdext plugin list` / `zdext dap run <id>` 一般就能看见插件装的那份，不用再手带
+`--data-dir`；探测只选目录，不创建、不迁移、不删任何已装扩展。
 
 ## 快速上手
 
@@ -466,9 +470,18 @@ $ echo $?
 
 - 会话不跨命令：一次 `dap run` 起一个适配器进程，结束就退出（`disconnect` 后关 stdin，2 s 内不
   退就 kill）。没有 continue、step-in、断点增删、变量展开，这些要交互式前端。
-- `zdext dap run <id>` 不带 `--data-dir` 时用的是 CLI 缺省目录 `~/.local/share/zedext`，而插件装
-  扩展用的是 `~/.local/share/nvim/zedext`——两边不是同一个目录（另一张卡在修，这里别当已修）。
-  当前要么显式 `--data-dir ~/.local/share/nvim/zedext`，要么直接用 `--adapter-cmd` 绕开扩展。
+- `zdext dap run <id>` 不给 `--data-dir` 时按上一节「data_dir 怎么选」回落：CLI 缺省目录有
+  `extensions/` 就用它，否则用插件侧 `stdpath("data")/zedext` 并在 stderr 提示一行。本机插件侧装了
+  csharp、没装 `netcoredbg`，于是落到适配器上失败（不是「扩展未安装」）：
+
+  ```console
+  $ zdext dap run csharp --program sample.py --worktree .
+  提示: 未指定 --data-dir，改用 Neovim 侧的扩展目录 /home/dng/.local/share/nvim/zedext（插件装的扩展在这里）
+  错误: dap_unavailable: 适配器 netcoredbg 不可用：扩展要宿主提供 github.latest-github-release（本版未实现）；PATH 里找不到名为 netcoredbg 的可执行文件，装进 PATH 或用 --adapter-path 指过去
+  也可以用 --adapter-cmd 直接指定调试适配器命令
+  $ echo $?
+  7
+  ```
 - `--steps` 之后 `stop.reason` 仍是**首次**停下的原因（示例里是 `breakpoint`），不随单步更新；
   `stop.file` / `stop.line` / `stack` 是当前帧。
 
@@ -696,8 +709,9 @@ zdext mcp [--data-dir P] [--lsp CMD] [--settings J]
   `本机` 列能直接看到解析结果。
 - **`unsupported_abi`（退出码 3）**：扩展声明的 ABI 不在 `0.6.0–0.7.0`。
 - **sha256 不符（退出码 4）**：下载被截断或代理改写；删掉该扩展目录重装一次。
-- **data_dir 对不上**：CLI 默认 `~/.local/share/zedext`，插件默认
-  `~/.local/share/nvim/zedext`；`zdext plugin check` 总是加 `--data-dir` 指向插件那份。
+- **`zdext` 说扩展没装、插件里却有**：CLI 缺省会先看 `~/.local/share/zedext`，那里有 `extensions/`
+  就不回落到插件侧。要么删掉那份旧目录，要么显式 `--data-dir ~/.local/share/nvim/zedext`；
+  回落到插件侧时 stderr 会提示用了哪个目录。
 - **改了白名单不生效**：`support.toml` 是编译期嵌入的，`cargo build --release -p zedext-cli`
   重编后才算数。
 - **csharp 没有诊断**：它默认走 pull，需要 `setup({ diagnostics = { pull = { "csharp" } } })`；

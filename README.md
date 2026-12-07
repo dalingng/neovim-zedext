@@ -19,7 +19,7 @@
 
 ```lua
 return {
-  "you/neovim-zedext",        -- 换成实际仓库地址
+  "dalingng/neovim-zedext",
   -- lazy.nvim 默认延迟加载；本插件要在 FileType 上生效，别用 event = "VeryLazy" 之外的花活
   config = function()
     require("zedext").setup({})
@@ -57,8 +57,8 @@ nvim --headless "+lua print(vim.inspect(require('zedext.config').find_bin()))" +
 ## 管理语言支持（`zdext plugin`）
 
 语言支持（扩展 / 它要用的 LSP 二进制 / 准入自检）全归 `zdext plugin` 管，跟 MCP、DAP 没关系。
-CLI 默认数据目录是 `~/.local/share/zedext`，插件默认 `stdpath("data")/zedext`（Linux 上是
-`~/.local/share/nvim/zedext`）：想跟插件共用一份，就给命令带 `--data-dir`。
+插件固定用 `stdpath("data")/zedext`（Linux 上是 `~/.local/share/nvim/zedext`）；CLI 不给
+`--data-dir` 时先看 `~/.local/share/zedext`，没有已装扩展就回落到插件那份并在 stderr 提示一行。
 
 ### `zdext plugin list`：白名单 + 已装版本 + 本机 LSP
 
@@ -234,7 +234,7 @@ mini.deps、packer 都行——本插件只依赖 Neovim 自带的 `vim.lsp.conf
 用 `vim.pack`（Neovim 0.12+）的话：
 
 ```lua
-vim.pack.add({ { src = "https://github.com/you/neovim-zedext" } })
+vim.pack.add({ { src = "https://github.com/dalingng/neovim-zedext" } })
 require("zedext").setup({})
 ```
 
@@ -578,11 +578,11 @@ zdext mcp [--data-dir P] [--lsp CMD] [--settings J]   # stdio MCP server（见�
 （供回填），回填后重跑才会解包到 `<data_dir>/extensions/<id>/<version>/`；装完会报它需要的 LSP
 状态（缺了只提示，退出码不变）。
 
-> `--data-dir` 不给时 CLI 用自己的默认（`~/.local/share/zedext`，见 `dirs::data_dir()`），
-> **插件调 CLI 时一律显式传 `--data-dir`**（默认 `stdpath("data")/zedext`，即
-> `~/.local/share/nvim/zedext`）。两边不是同一个目录：手动 `zdext plugin install` 想装进插件能看见的地方，
-> 要带 `--data-dir ~/.local/share/nvim/zedext`（Linux；macOS 是 `~/Library/Application Support/nvim/zedext`），
-> 或者干脆在 `:ZedExt` 里装。
+> `--data-dir` 不给时 CLI 按「`~/.local/share/zedext`（有 `extensions/`）→ Neovim 侧
+> `stdpath("data")/zedext」回落，回落到插件那份时 stderr 打一行提示；**插件调 CLI 时一律显式传
+> `--data-dir`**（`stdpath("data")/zedext`，即 `~/.local/share/nvim/zedext`）。显式值不探测、不提示，
+> `zdext plugin install` 想装进插件能看见的地方就带 `--data-dir ~/.local/share/nvim/zedext`
+> （Linux；macOS 是 `~/Library/Application Support/nvim/zedext`），或者干脆在 `:ZedExt` 里装。
 
 `resolve --settings` 传用户 LSP settings（内联 JSON 或 `@<文件>`，默认 `{}`），宿主把它当成扩展
 `get-settings` 的答案，扩展再拼进自己的 `workspace_configuration`：`category = "lsp"` 时回 Zed

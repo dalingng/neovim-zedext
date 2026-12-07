@@ -271,8 +271,11 @@ target/release/zdext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy.
   （`lua/zedext/colors.lua:228-235`）。
 - 宿主不下载 LSP：扩展要求自动下载时返回 `requires_download`（退出码 5），先自己装好
   `needs_lsp_binary`。
-- data_dir 有两套默认：CLI 是 `XDG_DATA_HOME/zedext`（`crates/cli/src/commands.rs:845-854`），
-  插件是 `stdpath("data")/zedext`；共用一份就显式传 `--data-dir`。
+- 缺省 data_dir 是**探测**出来的，不是固定值：`resolve_data_dir()`（`crates/cli/src/commands.rs:884-896`）
+  按「显式 `--data-dir` → CLI 缺省 `XDG_DATA_HOME/zedext`（有 `extensions/`）→ Neovim 侧
+  `stdpath("data")/zedext`（有 `extensions/`）→ CLI 缺省」挑目录，`pick_data_dir()` 是其中的纯函数
+  （`crates/cli/src/commands.rs:869-882`）；走到 Neovim 侧才在 stderr 提示一次。插件侧固定
+  `stdpath("data")/zedext`。写测试时别假设两边是同一个目录。
 - `support.toml` 编译期嵌入：改白名单后必须 `cargo build --release -p zedext-cli`，否则
   `zdext` 还是旧列表。
 

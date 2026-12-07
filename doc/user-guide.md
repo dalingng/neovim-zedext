@@ -1,0 +1,496 @@
+# zdext 用户指南
+
+zdext 把 Zed 的语言类扩展（wasm）翻译成 Neovim 的 LSP 配置：下载扩展、在 wasmtime 里实例化、
+调用扩展导出的 `language-server-command`，再把结果写进 `vim.lsp.config("zedext-<id>")`。
+它只管 marketplace 里的**非原生**长尾语言扩展；Rust / Go / Python / TS 这类 Zed 内置语言
+没有扩展，请用 nvim-lspconfig，或本插件内置的原生语言预设（见「原生语言预设」）。
+
+要求：Neovim ≥ 0.11；扩展依赖的 LSP 二进制要自己装（本插件不代下载）。
+
+开发文档见 [development.md](development.md)。
+
+## 安装
+
+### 预编译包
+
+从本仓库 Releases 下载对应平台的包（`zdext-<version>-<target>.tar.gz`，Windows 为 `.zip`），
+解出 `zdext` / `zdext.exe` 放到插件的 `bin/` 目录：
+
+```sh
+tar -xzf zdext-<version>-x86_64-unknown-linux-gnu.tar.gz -C <插件目录>/bin/
+```
+
+支持的产物：`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`x86_64-apple-darwin`、
+`aarch64-apple-darwin`、`x86_64-pc-windows-msvc`。Linux 预编译包要求 glibc ≥ 2.35；更老的
+发行版请走源码构建，本版不提供 musl 静态二进制。
+
+同一 release 附 `sha256sums.txt`，可先校验：
+
+```sh
+sha256sum -c sha256sums.txt          # macOS：shasum -a 256 -c sha256sums.txt
+```
+
+### 从源码构建
+
+需要 Rust 1.85+：
+
+```sh
+cargo build --release -p zedext-cli
+mkdir -p bin && cp target/release/zdext bin/
+```
+
+或者直接装进 Cargo 的 `PATH`：
+
+```sh
+cargo install --path crates/cli
+```
+
+### 插件如何找到 CLI
+
+不传 `bin` 时按顺序探测（`lua/zedext/config.lua:57-69`）：
+
+1. `<插件目录>/bin/zdext`
+2. `<插件目录>/target/release/zdext`
+
+装在别处就显式指定：`require("zedext").setup({ bin = "/path/to/zdext" })`。
+
+### data_dir 有两套默认
+
+- **插件**默认 `stdpath("data")/zedext`（Linux 上是 `~/.local/share/nvim/zedext`）；
+- **CLI** 默认 `XDG_DATA_HOME/zedext`（通常是 `~/.local/share/zedext`）。
+
+想让 CLI 和插件共用同一份已装扩展，给 CLI 显式带 `--data-dir ~/.local/share/nvim/zedext`。
+
+## 快速上手
+
+```lua
+require("zedext").setup()
+```
+
+最小流程：
+
+1. `:ZedExt`（或 `<leader>zx`）打开白名单列表，输入关键字过滤；
+2. 选「安装 / 更新」→ 下载 wasm、校验 sha256、解包到 `data_dir`；
+3. 再选「启用」→ 解析出 LSP 命令并写 `vim.lsp.config("zedext-<id>")`；
+4. 打开对应文件 → 客户端 attach，补全 / 诊断来自扩展声明的那个 LSP。
+
+扩展依赖的 LSP 必须已在 `PATH`：比如用 `toml` 扩展前先装 `taplo`
+（`cargo install taplo-cli --locked`）。缺 LSP 时 `enable` 报 `lsp_missing`（退出码 6）；
+装好后 `:ZedExt refresh` 清缓存再试。
+
+## 配置项
+
+`require("zedext").setup(opts)` 的默认值（`lua/zedext/config.lua:4-49`），重复调用幂等合并：
+
+| 选项 | 默认 | 说明 |
+|---|---|---|
+| `bin` | `nil` | `zdext` 路径；`nil` 按 `bin/zdext` → `target/release/zdext` 探测 |
+| `data_dir` | `nil` | 扩展安装根目录；`nil` 用 `stdpath("data")/zedext` |
+| `conflict` | `"warn"` | 与已有 `vim.lsp.config["zedext-<id>"]` 撞车：`warn` / `skip` / `force` |
+| `lsp_autostart` | `true` | 启用扩展后是否立即 `vim.lsp.enable` |
+| `completion` | `true` | 打字自动补全；`false` 不碰选项与 autocmd；检测到 nvim-cmp / blink.cmp 时自动让位 |
+| `auto_enable` | `true` | 打开文件时按 filetype 自动启用匹配的 `supported` 扩展 |
+| `picker` | `nil` | `nil` 自动（telescope → fzf-lua → snacks → 内置浮窗）；或 `"telescope"` / `"fzf-lua"` / `"snacks"` / `"builtin"` / `"ui_select"` |
+| `native` | `false` | 原生语言 LSP 预设：`false` / `true` / 表，见「原生语言预设」 |
+| `diagnostics` | `{ pull = {} }` | 需要客户端主动 pull 诊断的扩展 id 列表，见「pull 诊断」 |
+| `colors` | `false` | 配色：`false` / `"主题名"` / `true` 跟随 Zed / 表，见「主题」 |
+| `keymaps` | 三条 `<leader>z*` + `lsp` 七条 | 键位，见「键位」；`false` 关全部 |
+
+`keymaps.lsp` 默认 `{ references = "grr", code_action = "gra" }`；其余 LSP 键位（`gd` / `gD` /
+`K` / `gl` / `<C-s>`）固定。`colors` 表里的 `theme` / `zed_data` / `config_dir` 定义在
+`lua/zedext/colors.lua:22`。
+
+示例：
+
+```lua
+require("zedext").setup({
+  data_dir = vim.fs.joinpath(vim.fn.stdpath("data"), "zedext"),
+  conflict = "skip",
+  picker = "fzf-lua",
+  auto_enable = false,
+  keymaps = {
+    lsp = { references = false }, -- 不绑 grr
+  },
+  diagnostics = { pull = { "csharp" } },
+  colors = { theme = true, zed_data = "/mnt/data/zed" },
+})
+```
+
+## 语言支持：`zdext plugin`
+
+扩展的安装、已装版本、依赖的 LSP 状态全归 `zdext plugin` 管，与 MCP、DAP 无关。
+
+### `zdext plugin list`
+
+```console
+$ zdext plugin list
+id             name             status     installed  needs LSP             本机
+emmylua        EmmyLua          pending    -          emmylua_ls            ✗
+zig            Zig              pending    -          zls                   ✗
+toml           TOML             supported  -          taplo                 /home/dng/.local/bin/taplo
+php            PHP              supported  -          intelephense          /home/dng/.local/bin/intelephense
+ruby           Ruby             supported  -          ruby-lsp              /home/dng/.local/bin/ruby-lsp
+csharp         C#               supported  -          csharp-ls             /home/dng/.local/bin/csharp-ls
+lua            Lua              pending    -          lua-language-server   /home/dng/.local/bin/lua-language-server
+```
+
+（上面的输出来自一个还没装扩展的 data_dir，所以 `installed` 全是 `-`。）
+
+- `installed`：该 data_dir 里实际装着的版本，`-` 表示没装；
+- `needs LSP`：白名单的 `needs_lsp_binary`；`本机` 是 `PATH` 里解析到的绝对路径，`✗` 表示没找到
+  （这条命令不下载任何东西）；
+- `--json`：在原字段上追加 `installed`（版本字符串或 `null`）与
+  `lsp: { binary, path }`，原有字段不变，给插件和脚本用。
+
+`status` 取值：`pending`（待准入，**不得对外称“已支持”**）、`supported`（已用真 LSP 跑通补全 +
+诊断闭环）、`rejected`（已测但不兼容）。
+
+### `zdext plugin install <id>`
+
+```console
+$ zdext plugin install csharp --data-dir ~/.local/share/nvim/zedext
+installed /home/dng/.local/share/nvim/zedext/extensions/csharp/1.3.0
+LSP csharp-ls: /home/dng/.local/bin/csharp-ls
+```
+
+下载 `https://api.zed.dev/extensions/<id>/download` → 校验 sha256 → 解包到
+`<data_dir>/extensions/<id>/<version>/`。LSP 不在 `PATH` 不升级成失败（扩展确实装好了，
+退出码仍 0），只提示缺哪个二进制以及复核命令。
+
+`archive_sha256` 为空时只打印实测值并以 0 退出，回填后重跑才会解包：
+
+```console
+$ zdext plugin install <id>
+下载 https://api.zed.dev/extensions/<id>/download
+sha256 <64 位十六进制>
+support.toml 中 <id> 的 archive_sha256 为空；已打印实测值，回填后重跑 install 才会解包。
+```
+
+### `zdext plugin check <id>`
+
+准入自检：LSP 在不在、扩展能不能解析出命令。
+
+```console
+$ zdext plugin check csharp --data-dir ~/.local/share/nvim/zedext
+{"command":"/home/dng/.local/bin/csharp-ls","id":"csharp","ok":true}
+```
+
+旧名 `list` / `install` / `verify` 保留到 1.0，执行时在 stderr 提示一次迁移，`--help` 里只出现
+`plugin`。
+
+### 扩展要用的 LSP：得自己装
+
+| 扩展 | 状态 | 需要装好的 LSP |
+|---|---|---|
+| `toml` | supported | `taplo`（`cargo install taplo-cli --locked`） |
+| `php` | supported | `intelephense`（`npm i -g intelephense`） |
+| `ruby` | supported | `ruby-lsp`（`gem install ruby-lsp`） |
+| `csharp` | supported | `csharp-ls`（`dotnet tool install -g csharp-ls`）+ .NET SDK；工程里要有 `.csproj` / `.sln` |
+| `emmylua` / `zig` / `lua` | pending | 对应 `emmylua_ls` / `zls` / `lua-language-server`，尚未准入 |
+
+## MCP：给 agent 用
+
+`zdext mcp` 起一个 stdio MCP server，把 LSP 的定义 / 引用 / 悬浮 / 诊断交给 agent，
+**不需要 Neovim**。前置条件：扩展已装、`zdext plugin check <id>` 通过、`--data-dir` 指对。
+
+```console
+$ zdext mcp --help
+$ zdext mcp --data-dir ~/.local/share/nvim/zedext
+```
+
+客户端配置（以标准 `mcpServers` 形状为例）：
+
+```json
+{
+  "mcpServers": {
+    "zedext": {
+      "command": "zdext",
+      "args": ["mcp", "--data-dir", "/home/me/.local/share/nvim/zedext"]
+    }
+  }
+}
+```
+
+四个工具，参数统一 `{ file, line, column }`（1-based，`column` 按字节；`diagnostics` 只要
+`file`）：
+
+| 工具 | 调用的 LSP 请求 |
+|---|---|
+| `definition` | `textDocument/definition` |
+| `references` | `textDocument/references`（含声明本身） |
+| `hover` | `textDocument/hover` |
+| `diagnostics` | `textDocument/diagnostic`（主动 pull；push 型服务端读已送达缓存） |
+
+- **帧格式**：MCP stdio transport 是**每行一个 JSON**（JSON-lines），不是 LSP 的
+  `Content-Length` 头；写入只按 JSON-lines，读取两种都接受。
+- 语言服务器按「客户端 + 项目根」懒启动并复用；stdin EOF 时关掉所有子进程再退出。
+- `definition` / `references` / `hover` 冷启动首查为空时最多等 3 s 重试（2 次，间隔 1.5 s）；
+  `diagnostics` 有 30 s 预算（先读 `publishDiagnostics` 缓存，空才主动 pull）。
+- 扩展没装时会给出两条出路：装到当前 `--data-dir`，或把 `--data-dir` 指向 Neovim 侧的
+  `stdpath("data")/zedext`。
+
+`--lsp` 是**调试脚注**：跳过扩展解析，直接把命令交给这个 MCP 进程
+（`zdext mcp --lsp "csharp-ls"`），只影响这一次进程，不是安装方式。
+
+## DAP：只解析启动命令
+
+`zdext dap` 解析扩展声明的调试适配器（`[debug_adapters.*]`，退化到
+`debug_adapter_schemas/*.json` 的文件名），**只解析、不启动进程、不建连接**。
+
+```sh
+zdext dap <id> --worktree <root> \
+  [--adapter <name>] [--config '<json>'] [--adapter-path <exe>] [--json]
+```
+
+- `--adapter` 缺省取扩展声明的第一个；
+- `--config` 缺省 `{"request":"launch","program":"","args":[],"cwd":"<worktree>"}`；
+- 扩展在 `get-dap-binary` 里**只认 `user-installed-path`** 给的适配器路径，不给就会去 GitHub
+  下载（宿主不支持）。所以 CLI 缺省按适配器名在 `PATH` 里找一次，或用 `--adapter-path` 显式指定；
+- 解析不出来是 `dap_unavailable`（退出码 7）；成功时 `--json` 输出
+  `{ command, arguments, envs, cwd, connection, requestArgs }`。
+
+例：csharp 扩展声明了 `netcoredbg`，本机装好后：
+
+```sh
+zdext dap csharp --worktree . --adapter netcoredbg --adapter-path ~/.local/bin/netcoredbg --json
+```
+
+## 主题：Zed → Neovim 配色
+
+把 Zed 主题 JSON 的 `style.syntax`（39 个 token）与 `editor.*` UI 色映射成 Neovim highlight：
+传统语法组、treesitter captures（`@keyword` / `@function` / `@type` …）、LSP 语义组
+（`@lsp.type.*`）、基础 UI（`Normal` / `LineNr` / `Pmenu` / `Diagnostic*` …）。
+`#rrggbbaa` 的 alpha 会截掉（Neovim 只认 `#rrggbb`），`font_style` 的 italic / bold 跟着翻。
+
+主题来源（`lua/zedext/colors.lua`）：
+
+- `<zed_data>/extensions/installed/*/themes/*.json`（默认 `~/.local/share/zed`）；
+- `<config_dir>/themes/*.json` 与 `<config_dir>/settings.json`（默认 `~/.config/zed`）。
+
+用法：
+
+```lua
+require("zedext").setup({ colors = false })                  -- 默认：不动现有配色
+require("zedext").setup({ colors = "LazyVim Moon" })         -- 启动就应用该主题
+require("zedext").setup({ colors = true })                   -- 跟随 Zed 当前主题
+require("zedext").setup({ colors = {                          -- 表形式：覆盖目录
+  theme = true,
+  zed_data = "/mnt/data/zed",
+  config_dir = "/mnt/config/zed",
+} })
+```
+
+```vim
+:ZedExt colors                 " 浮窗列全部主题，选中即应用
+:ZedExt colors LazyVim Moon    " 直接应用
+```
+
+应用后 `vim.g.colors_name = 主题名小写连字符`（如 `lazyvim-moon`），并广播 `ColorScheme`。
+插件不接管 treesitter：Neovim 0.12 默认关 treesitter 高亮，需要自己在配置层打开。
+
+## 键位
+
+`setup()` 建立三条默认键位（都带 `desc`）：
+
+| 键 | 作用 |
+|---|---|
+| `<leader>zx` | 扩展列表（安装 / 启用 / 停用） |
+| `<leader>zr` | 清空解析缓存 |
+| `<leader>zh` | `:checkhealth zedext` |
+
+LSP attach 到 buffer 时再建七条 buffer-local 映射：
+
+| 键 | 作用 |
+|---|---|
+| `gd` | 跳到定义 |
+| `gD` | 跳到声明 |
+| `K` | 悬浮文档 |
+| `gl` | 诊断浮窗 |
+| `<C-s>` | 函数签名 |
+| `gra` | 代码动作（中文浮窗） |
+| `grr` | 引用列表（浮窗） |
+
+- 已有同名映射就跳过（`K` 通常是 Neovim 自己挂的）；但 `gra` / `grr` 是 Neovim 内置默认映射，
+  内置的会被插件覆盖，用户自己 `set` 过的保留。
+- 可聚焦浮窗（`K` / `gl`）出现时，插件在当时所在的 buffer 补 buffer-local 的
+  `<Esc>` / `q` / `<C-c>`；没有浮窗时原样放行。
+- 关闭整组：`setup({ keymaps = { lsp = false } })`；
+- 只动引用 / 代码动作：
+
+```lua
+setup({ keymaps = { lsp = { references = false } } })       -- 不绑 grr
+setup({ keymaps = { lsp = { references = "gr" } } })        -- 改绑（gr 是前缀，需等 timeoutlen）
+setup({ keymaps = { lsp = { code_action = false } } })      -- 不绑 gra
+setup({ keymaps = { lsp = { code_action = "ga" } } })       -- 改绑 gra
+```
+
+- 关闭全部：`setup({ keymaps = false })`；只改一条：
+
+```lua
+setup({ keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } } })
+```
+
+键位只在 `setup()` 里建，重复调用幂等；`plugin/zedext.lua` 加载时不会覆盖用户映射。
+
+### 引用列表与代码动作
+
+- `grr`：当前符号的引用 / 调用列表，每条 `相对路径:行: 代码`，定义排最前，其余按文件 → 行号
+  排序；`↑`/`↓`（或 `<C-n>`/`<C-p>`）移动，`<CR>` 跳转并关窗，`<Esc>`/`<C-c>`/`q` 关闭。
+  没有 LSP 客户端或符号无引用时只提示，不弹空窗。
+- `gra`：代码动作列表，每条 `中文注解（服务端英文原名）`；disabled 的动作标「（不可用）」。
+  执行（apply / resolve / disabled）完全走 Neovim 原逻辑；词典在 `lua/zedext/code_action.lua`，
+  可自行增删。
+
+## 自动启用
+
+`setup()` 默认装一个 `FileType` autocmd：打开文件时按白名单里 `supported` 扩展声明的
+`filetypes` 解析并启用，启动阶段不再全量 spawn。每个扩展每会话最多解析一次（成功或失败都记账），
+失败只提示一次；没有扩展认领的 filetype（`text` / `markdown` 等）一个子进程都不起，
+`pending` / `rejected` 的扩展不会被自动启用。装好 LSP 后 `:ZedExt refresh`（或 `<leader>zr`）
+重置失败记录再重试。
+
+关闭：`setup({ auto_enable = false })`，不影响手动 `:ZedExt` 启用 / 停用。
+
+`enable(id)` 会对已经打开的匹配 buffer 立即 attach，不需要重新 `:e`。`root_dir` 按 buffer
+向上找 `.git` / `Cargo.toml` / `composer.json` / `Gemfile` / `package.json`，找不到退到文件所在
+目录，最后才是 cwd。
+
+## 原生语言预设
+
+自动启用只翻译 Zed 扩展。Go / Rust / TypeScript 这些是 Zed 内置语言，marketplace 里没有扩展；
+插件另给一份内置预设（`lua/zedext/native.lua`），装了就接、没装自动跳过，**默认关**：
+
+| 客户端 | 命令 | filetypes |
+|---|---|---|
+| `gopls` | `gopls` | `go` / `gomod` / `gowork` / `gotmpl` |
+| `rust_analyzer` | `rust-analyzer` | `rust` |
+| `ts_ls` | `typescript-language-server --stdio` | `javascript` / `javascriptreact` / `typescript` / `typescriptreact` |
+| `vue_ls` | `vue-language-server --stdio` | `vue` |
+| `yaml_ls` | `yaml-language-server --stdio` | `yaml` |
+| `jsonls` | `vscode-json-language-server --stdio` | `json` / `jsonc` |
+| `cssls` | `vscode-css-language-server --stdio` | `css` / `scss` / `less` |
+
+```lua
+setup({ native = true })                                  -- 本机装了的全开
+setup({ native = { go = true, rust = false } })           -- 按语言 / 客户端名挑
+setup({ native = { gopls = { cmd = { "/opt/gopls" } } } }) -- 覆盖命令等字段
+```
+
+只对 executable 的预设写 `vim.lsp.config` + `vim.lsp.enable`；同名客户端用户已配过就不覆盖。
+
+## 补全（默认开）
+
+LSP 的候选原来只到「数据层」：`vim.lsp.completion.enable` 没被调用、0.12 的 `'autocomplete'`
+默认 off，所以打字不弹。`setup()` 现在自己接线（`lua/zedext/completion.lua`）：
+
+- **0.12**：打开 `'autocomplete'`，给 `'completeopt'` 追加缺的
+  `menu` / `menuone` / `noselect` / `popup`，给 `'complete'` 追加 `o`，让每个字符都问一次
+  omnifunc——**打普通字母就弹**，候选窗浮在光标处，不用先打 `.`。
+- **0.11**：没有 `'autocomplete'`（写进去会报 `E539` / `Unknown option`），只按服务端的
+  `triggerCharacters` 弹；gopls 的触发字符只有 `.`，所以 **0.11 上仍是「打点才弹」**。
+- 两个版本都在 `LspAttach` 时调 `vim.lsp.completion.enable(true, client.id, bufnr,
+  { autotrigger = true })`：`<C-y>` 确认时才会展开代码片段、执行 `textEdit` / `command`。
+- 只**追加缺的项**，不覆盖你已有的值；不动 `omnifunc` / `completefunc`（0.12 在 attach 时
+  自己设成 `v:lua.vim.lsp.omnifunc`）。
+
+用法：打字出候选 → `<C-n>` / `<C-p>` 上下选 → `<C-y>` 确认（`<CR>` 不行，内置补全只认
+`<C-y>`）；`<C-e>` 关掉候选窗继续手打。
+
+- 关掉：`setup({ completion = false })`，`'autocomplete'` / `'completeopt'` / `'complete'`
+  三项选项与 autocmd 都不碰。
+- 装了 **nvim-cmp** 或 **blink.cmp** 会自动让位：`vim.fn.exists(":CmpStatus") == 2` 或
+  `require("blink.cmp")` 成功就跳过接管，只打一条 debug 通知；lazy.nvim 拖到 `InsertEnter`
+  才加载的，第一次进插入模式时再判断一次，探到就把动过的选项还原。
+
+## pull 诊断
+
+有些 LSP 只做 pull 诊断（如 `csharp-ls`）：服务端动态注册 `textDocument/diagnostic`，客户端
+宣告了该能力就不再 push；而 Neovim 客户端宣告能力却不接受动态注册，`server_capabilities`
+里没有 `diagnosticProvider`，结果是既不 push 也拉不到。
+
+插件补了一条通道：对 `diagnostics.pull` 里列出的扩展，attach 后用低层 `client:request`
+（不做能力检查）主动发 `textDocument/diagnostic`，把报告交给 `vim.lsp.diagnostic.on_diagnostic`。
+触发点：`$/progress` 收到 end 后、`BufWritePost` / `TextChanged` 后（500 ms 去抖）、attach 后
+先拉一次（冷启动空报告按 2 s 有界补拉，最多 6 次），并带上 `previousResultId`。
+
+默认空列表，push 型服务端（taplo / intelephense / ruby-lsp）不会被多拉。csharp 需要显式开启：
+
+```lua
+require("zedext").setup({ diagnostics = { pull = { "csharp" } } })
+```
+
+## Lua API
+
+```lua
+local zedext = require("zedext")
+zedext.install(id)                 -- 安装 / 更新扩展
+zedext.enable(id, { settings })    -- 解析并写 vim.lsp.config("zedext-<id>")
+zedext.disable(id)                 -- 停用
+zedext.list_extensions()           -- 白名单数组
+zedext.resolve(id, worktree)       -- 宿主解析结果
+zedext.refresh()                   -- 清空 resolve 缓存
+zedext.explain_error(err, ext)     -- 把宿主错误翻成人话
+require("zedext.picker").select(items, opts, on_choice) -- 用同一选择器选任意列表
+```
+
+`resolve` 成功返回：
+
+```lua
+{ id, command, args, env = {{k, v}, ...}, init_options,
+  workspace_configuration, abi, extension = { id, version } }
+```
+
+`enable()` 会拼成 `cmd = {command, args...}`，`env` 转 map，`workspace_configuration` 映射到
+`settings`（用户传入的 `settings` 深合并覆盖它）。`enable` 的 `settings` 同时会作为
+`--settings` 传给 `resolve`，扩展的 `get-settings` 按 Zed `LspSettings` 形状读取。
+
+## CLI 速查
+
+```console
+zdext plugin list [--json] [--data-dir P]
+zdext plugin install <id> [--data-dir P]
+zdext plugin check <id> [--worktree P] [--data-dir P]
+zdext resolve <id> --worktree <root> [--json] [--settings J]
+zdext dap <id> --worktree <root> [--adapter N] [--config J] [--adapter-path P] [--json]
+zdext mcp [--data-dir P] [--lsp CMD] [--settings J]
+```
+
+`--settings` 接受内联 JSON 或 `@<文件路径>`。退出码：
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 成功 |
+| 2 | 用法错误 / 扩展不在白名单 / 内嵌白名单损坏 |
+| 3 | ABI 不支持 / wasm 实例化或调用失败 |
+| 4 | 下载、sha256 校验、解包失败 / 扩展未安装 |
+| 5 | 扩展要求宿主自动下载 LSP（第一版不支持） |
+| 6 | LSP 二进制不在 `PATH` |
+| 7 | 调试适配器解析不出来 |
+
+## 故障排查
+
+- **`requires_download`（退出码 5）**：扩展要宿主替它下载 LSP 或其它文件，本版不实现。
+  自己把 `needs_lsp_binary` 装进 `PATH`，再 `:ZedExt refresh`；扩展若把下载写在必经路径上
+  （如 `lua` 0.1.11），换版本也绕不过，只能留在 `pending`。
+- **`lsp_missing`（退出码 6）**：`command` 不在 `PATH`。装好后重试；`zdext plugin list` 的
+  `本机` 列能直接看到解析结果。
+- **`unsupported_abi`（退出码 3）**：扩展声明的 ABI 不在 `0.6.0–0.7.0`。
+- **sha256 不符（退出码 4）**：下载被截断或代理改写；删掉该扩展目录重装一次。
+- **data_dir 对不上**：CLI 默认 `~/.local/share/zedext`，插件默认
+  `~/.local/share/nvim/zedext`；`zdext plugin check` 总是加 `--data-dir` 指向插件那份。
+- **改了白名单不生效**：`support.toml` 是编译期嵌入的，`cargo build --release -p zedext-cli`
+  重编后才算数。
+- **csharp 没有诊断**：它默认走 pull，需要 `setup({ diagnostics = { pull = { "csharp" } } })`；
+  而且工程里必须有 `.csproj` / `.sln`，单文件 `.cs` 用不了。
+- **打开文件没反应**：先 `:ZedExt info` 看当前 filetype、命中的扩展与已 attach 的客户端，
+  再 `:checkhealth zedext` 看 CLI、`data_dir`、依赖的 LSP。
+- **与 nvim-lspconfig 撞车**：默认只 `warn` 不覆盖；要强制覆盖用 `conflict = "force"`。
+
+## 宿主边界
+
+- 只支持扩展声明 ABI `0.6.0–0.7.0`（0.0.x 与 0.8.0 直接拒绝）；
+- 只支持“`PATH` 里已有 LSP”：扩展要求自动下载时返回 `requires_download`；
+- 不下载 LSP；不跑 grammar（Zed 归档里是 tree-sitter wasm）；不用 nodejs 包装的扩展；
+  不用 context server / slash command；DAP 只解析启动命令，不起进程；
+- 不读 Zed 自己的设置文件；settings 只回显用户传入的 JSON（`resolve --settings` /
+  `enable(id, { settings = … })`）。

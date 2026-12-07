@@ -1022,6 +1022,8 @@ workflow 打四个平台的 `zedext-<version>-<target>.tar.gz`，汇总 `sha256s
 
 ## 开发
 
+拆到什么粒度、怎么验证、怎么提交、文档怎么写，全在 [`AGENTS.md`](AGENTS.md)——动手前先读它。
+
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings

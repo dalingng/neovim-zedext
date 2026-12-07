@@ -1118,6 +1118,9 @@ publishes a GitHub Release; the body template is `.github/release-notes.md`.
 
 ## Development
 
+How to split code, verify, commit and write docs lives in [`AGENTS.md`](AGENTS.md) — read it before touching
+the repo.
+
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings

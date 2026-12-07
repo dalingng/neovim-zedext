@@ -471,7 +471,7 @@ LSP 的候选原来只到「数据层」：`vim.lsp.completion.enable` 没被调
 
 - 关掉：`setup({ completion = false })`，三项选项与 autocmd 都不碰。
 - 装了 **nvim-cmp** 或 **blink.cmp** 会自动让位：`vim.fn.exists(":CmpStatus") == 2` 或
-  `require("blink.cmp")` 成功就跳过接管，只打一条 debug 通知；lazy.nvim 拖到 `InsertEnter`
+  `require("blink.cmp")` 成功就跳过接管，只提示一次（INFO，重复 `setup()` 不再刷）；lazy.nvim 拖到 `InsertEnter`
   才加载的，第一次进插入模式时再判断一次，探到就把动过的选项还原。
 
 ### pull 诊断（默认关闭）
@@ -613,7 +613,8 @@ buffer-local 的 `<Esc>` / `q` / `<C-c>`——有浮窗就关掉，没有就原�
 终端浮窗不接管，这一组跟 LSP 键位同一个开关（`keymaps.lsp = false` 一起关）。
 
 `K` 在 Neovim 0.12 里 attach 时会被 Neovim 自己挂上 `vim.lsp.buf.hover()`，效果相同，插件按
-「不覆盖已有映射」跳过，所以 `:verbose map K` 显示的 desc 可能不是本插件的。
+「不覆盖已有映射」跳过、**一句提示都不打**（DEBUG 级提示在 Neovim 里照样会显示，所以干脆不打），
+所以 `:verbose map K` 显示的 desc 可能不是本插件的。
 
 `keymaps = false` 连 `:ZedExt` 三条一起关；只要关插件补的那组用
 `setup({ keymaps = { lsp = false } })`。只想动引用列表或代码动作这两条：

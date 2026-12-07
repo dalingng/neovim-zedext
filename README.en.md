@@ -527,7 +527,8 @@ built-in completion only accepts `<C-y>`); `<C-e>` closes the menu and you keep 
 
 - Turn it off: `setup({ completion = false })`, which touches neither the three options nor the autocmd.
 - With **nvim-cmp** or **blink.cmp** installed the plugin steps aside: if `vim.fn.exists(":CmpStatus") == 2`
-  or `require("blink.cmp")` succeeds, it skips taking over and only logs one debug notice; for plugins
+  or `require("blink.cmp")` succeeds, it skips taking over and reports it once (INFO, not repeated by
+  later `setup()` calls); for plugins
   lazy-loaded on `InsertEnter` it decides again on the first insert mode entry, and restores whatever it
   touched.
 
@@ -683,7 +684,8 @@ are not overridden, terminal floating windows are not taken over, and this group
 switch (`keymaps.lsp = false` turns them off together).
 
 On Neovim 0.12, `K` is mapped to `vim.lsp.buf.hover()` by Neovim itself on attach; the plugin skips it under
-"do not override existing mappings", so the `desc` shown by `:verbose map K` may not come from this plugin.
+"do not override existing mappings" and says nothing about it (a DEBUG-level notice would still be
+printed, so there is none), so the `desc` shown by `:verbose map K` may not come from this plugin.
 
 `keymaps = false` turns off `:ZedExt`'s three keymaps as well; to disable only the plugin-added group use
 `setup({ keymaps = { lsp = false } })`. To touch only the references or code-action mappings:

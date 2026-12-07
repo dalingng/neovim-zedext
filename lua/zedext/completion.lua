@@ -155,9 +155,10 @@ function M.setup(options)
   end
   local plugin = M.conflicting_plugin()
   if plugin then
-    vim.notify(
+    -- INFO + notify_once：只该知道一次，重复 setup / 多个 LSP buffer 别再刷（#74）。
+    vim.notify_once(
       ("zedext: 检测到 %s，补全交给它，不再接管"):format(plugin),
-      vim.log.levels.DEBUG
+      vim.log.levels.INFO
     )
     return
   end
@@ -189,9 +190,9 @@ function M.setup(options)
         local late = M.conflicting_plugin()
         if late then
           M.disable()
-          vim.notify(
+          vim.notify_once(
             ("zedext: %s 在 InsertEnter 才加载，补全让给它"):format(late),
-            vim.log.levels.DEBUG
+            vim.log.levels.INFO
           )
         end
       end)

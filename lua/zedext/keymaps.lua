@@ -114,6 +114,12 @@ end
 --- bufnr -> { lhs -> "created" | "skipped" }；skipped 的不删（是用户的映射）。
 local installed = {}
 
+--- 这个 buffer 上每条键位的结果：`created` 是本插件建的，`skipped` 是原本就有的。
+--- 跳过时不再打任何提示（#74），想知道「K 为什么不是插件的」看这里或 `:verbose map K`。
+function M.installed(bufnr)
+  return vim.deepcopy(installed[bufnr] or {})
+end
+
 local function cleanup()
   for bufnr, created in pairs(installed) do
     if vim.api.nvim_buf_is_valid(bufnr) then
@@ -156,8 +162,10 @@ function M.attach(bufnr, client)
       local lhs = lhs_for(spec, options.keymaps)
       if lhs ~= nil and not created[lhs] then
         if mapped(bufnr, lhs) and not builtin_default(bufnr, lhs, spec) then
+          -- 静默跳过：DEBUG 级 notify 在 Neovim 里不隐身（默认实现忽略 level），
+          -- 而 0.12 在 attach 时自己建 buffer-local K，等于每开一个代码文件刷一条（#74）。
+          -- 想知道为什么某条没建：`M.installed(bufnr)` 或 `:verbose map <键>`。
           created[lhs] = "skipped"
-          vim.notify(("zedext: %s 已有映射，跳过"):format(lhs), vim.log.levels.DEBUG)
         else
           vim.keymap.set("n", lhs, spec.action, {
             buffer = bufnr,

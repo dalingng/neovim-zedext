@@ -1172,6 +1172,55 @@ check(
   vim.inspect({ buffer_local = buffer_map(kb_buf, "K"), resolved = k_info })
 )
 
+-- ⑥c #74：跳过已有映射时一句都不提示——DEBUG 级 `vim.notify` 在 Neovim 里不隐身（默认实现
+-- 是 nvim_echo，忽略 level），等于每开一个代码文件刷一条。预置 buffer-local K 再 attach：
+-- 既不能提示，也不能把用户的 K 换掉。
+local preset_buf = vim.api.nvim_create_buf(false, false)
+local my_hover = function() end
+vim.keymap.set("n", "K", my_hover, { buffer = preset_buf, desc = "我自己的悬浮" })
+local skip_notify = {}
+local saved_kb_notify = vim.notify
+vim.notify = function(message, level)
+  skip_notify[#skip_notify + 1] = { message = message, level = level }
+end
+lsp_keymaps.attach(preset_buf, fake_client)
+vim.notify = saved_kb_notify
+local preset_k = buffer_map(preset_buf, "K")
+check(
+  "跳过已有映射时零次 notify（DEBUG 级也不打）",
+  #skip_notify == 0,
+  vim.inspect(skip_notify)
+)
+check(
+  "预置的 buffer-local K 原样保留（desc 与 callback 都没被换）",
+  preset_k ~= nil
+    and preset_k.desc == "我自己的悬浮"
+    and preset_k.callback == my_hover
+    and lsp_keymaps.installed(preset_buf).K == "skipped",
+  vim.inspect({ map = preset_k, installed = lsp_keymaps.installed(preset_buf) })
+)
+
+-- ⑥d 没预置映射的 buffer 照旧建全六条（headless 没有 0.12 attach 时自挂的默认 K，
+-- 这里的全局 K 顶它的位置，所以 K 仍是 skipped），created/skipped 状态可查。
+local fresh_buf = vim.api.nvim_create_buf(false, false)
+lsp_keymaps.attach(fresh_buf, fake_client)
+local fresh_states = lsp_keymaps.installed(fresh_buf)
+check(
+  "无预置映射时六条补位键全部 created",
+  fresh_states.gd == "created"
+    and fresh_states.gD == "created"
+    and fresh_states.gl == "created"
+    and fresh_states["<C-s>"] == "created"
+    and fresh_states.gra == "created"
+    and fresh_states.grr == "created",
+  vim.inspect(fresh_states)
+)
+check(
+  "K 被判 skipped，整组七条状态都记着",
+  fresh_states.K == "skipped" and vim.tbl_count(fresh_states) == 7,
+  vim.inspect(fresh_states)
+)
+
 -- ⑦ 用户自己设过的 grr 不被覆盖
 local user_buf = vim.api.nvim_create_buf(true, false)
 vim.keymap.set("n", "grr", function() end, { buffer = user_buf, desc = "我自己的引用" })
@@ -1736,9 +1785,37 @@ check(
   "补全：检测到 nvim-cmp 时不改任何选项",
   vim.o.completeopt == "menuone" and vim.o.complete == ".,w"
 )
+-- #74：这两条「让位」消息改 INFO + notify_once——重复 setup 不该再刷一遍。
+completion.setup({ completion = true })
 check(
-  "补全：让位只 debug 级 notify 一次",
-  #notify_calls == 1 and notify_calls[1].level == vim.log.levels.DEBUG,
+  "补全：让位提示只 notify_once 一次（连调两次 setup）",
+  #notify_calls == 1
+    and notify_calls[1].level == vim.log.levels.INFO
+    and notify_calls[1].message:find("补全交给它", 1, true) ~= nil,
+  vim.inspect(notify_calls)
+)
+completion.conflicting_plugin = original_conflict
+
+-- 同一机制的第二处：InsertEnter 才加载的补全插件（lazy.nvim），也要 INFO + notify_once。
+notify_calls = {}
+local late_calls = 0
+completion.conflicting_plugin = function()
+  late_calls = late_calls + 1
+  if late_calls == 1 then
+    return nil
+  end
+  return "blink.cmp"
+end
+completion.setup({ completion = true })
+vim.cmd("doautocmd InsertEnter")
+vim.wait(1000, function()
+  return #notify_calls > 0
+end)
+check(
+  "补全：InsertEnter 才加载的插件让位时 INFO 提示一次",
+  #notify_calls == 1
+    and notify_calls[1].level == vim.log.levels.INFO
+    and notify_calls[1].message:find("InsertEnter", 1, true) ~= nil,
   vim.inspect(notify_calls)
 )
 completion.conflicting_plugin = original_conflict

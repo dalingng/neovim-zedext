@@ -431,6 +431,15 @@ impl ListEntry {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        // manifest 没有二进制字段：server 键与语言同名时取不到（见 `default_binary`），
+        // 那种条目只有 `plugin check` 跑一次解析才拿得到真名字。
+        let needs_lsp_binary = parsed
+            .as_ref()
+            .and_then(|ext| ext.default_binary().map(str::to_owned));
+        let lsp_path = needs_lsp_binary
+            .as_deref()
+            .and_then(|binary| which_in(binary, None))
+            .map(|path| path.to_string_lossy().into_owned());
         Some(Self {
             id: id.to_string(),
             name: parsed.as_ref().and_then(|ext| ext.name.clone()),
@@ -440,12 +449,12 @@ impl ListEntry {
             status: "unknown".to_string(),
             capabilities: Vec::new(),
             language_servers,
-            needs_lsp_binary: None,
+            needs_lsp_binary,
             known_limits: Vec::new(),
             host_imports: Vec::new(),
             filetypes,
             installed: Some(version),
-            lsp_path: None,
+            lsp_path,
         })
     }
 }
@@ -499,7 +508,12 @@ fn list_entry_json(entry: &ListEntry) -> Value {
         "host_imports": entry.host_imports,
         "filetypes": entry.filetypes,
         "installed": entry.installed,
-        "lsp": { "binary": entry.needs_lsp_binary, "path": entry.lsp_path },
+        "lsp": {
+            "binary": entry.needs_lsp_binary,
+            "path": entry.lsp_path,
+            // 声明了 server 却取不到二进制名（键同名语言）时也标出来，免得读成「不需要 LSP」。
+            "required": entry.needs_lsp_binary.is_some() || !entry.language_servers.is_empty(),
+        },
     })
 }
 
@@ -887,12 +901,16 @@ fn cmd_verify(id: &str, worktree: Option<&Path>, data_dir: Option<&Path>) -> i32
             return EXIT_USAGE;
         }
     };
-    let Some(ext) = list.find(id) else {
-        eprintln!("错误: 扩展 {id} 不在白名单 support.toml 中");
-        return EXIT_USAGE;
-    };
     let data_dir = resolve_data_dir(data_dir);
     let worktree = worktree.unwrap_or_else(|| Path::new("."));
+    match list.find(id) {
+        Some(ext) => verify_listed(ext, &data_dir, worktree),
+        None => verify_installed(id, &data_dir, worktree),
+    }
+}
+
+/// 白名单内的准入自检：行为与摘门禁之前一致。
+fn verify_listed(ext: &Extension, data_dir: &Path, worktree: &Path) -> i32 {
     if let Some(binary) = &ext.needs_lsp_binary
         && let Err(err) = ensure_lsp_available(binary)
     {
@@ -910,7 +928,7 @@ fn cmd_verify(id: &str, worktree: Option<&Path>, data_dir: Option<&Path>) -> i32
         );
         return EXIT_USAGE;
     };
-    let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
+    let wasm_path = installed_wasm_path(data_dir, &ext.id, &ext.version);
     let request = ResolveRequest {
         id: &ext.id,
         version: &ext.version,
@@ -924,6 +942,85 @@ fn cmd_verify(id: &str, worktree: Option<&Path>, data_dir: Option<&Path>) -> i32
             println!(
                 "{}",
                 json!({ "id": ext.id, "ok": true, "command": config.command })
+            );
+            EXIT_OK
+        }
+        Err(err) => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&err.to_json())
+                    .expect("HostError JSON 序列化不应失败")
+            );
+            eprintln!("错误: {err}");
+            exit_code_for(&err)
+        }
+    }
+}
+
+/// 白名单外的准入自检：读已装目录的 manifest 取 server 名，再走一次真实解析。
+/// 纯语法扩展没有外部依赖，直接算通过。
+fn verify_installed(id: &str, data_dir: &Path, worktree: &Path) -> i32 {
+    let Some(version) = manifest::latest_installed_version(data_dir, id) else {
+        eprintln!(
+            "错误: 扩展 {id} 既不在 support.toml 里，也没装在 {}，先跑 `zedext plugin install {id}`",
+            data_dir.join("extensions").join(id).display()
+        );
+        return EXIT_DOWNLOAD;
+    };
+    let install_dir = manifest::install_dir(data_dir, id, &version);
+    let ext = match manifest::ExtensionManifest::load(&install_dir) {
+        Ok(ext) => ext,
+        Err(err) => {
+            eprintln!("错误: 读取扩展 manifest 失败: {err:#}");
+            return EXIT_DOWNLOAD;
+        }
+    };
+    if ext.language_servers.is_empty() {
+        println!(
+            "{}",
+            json!({
+                "id": id,
+                "ok": true,
+                "command": null,
+                "note": "纯语法扩展，不提供 LSP，没有外部二进制依赖",
+            })
+        );
+        return EXIT_OK;
+    }
+    let Some(language_server) = ext.default_server() else {
+        eprintln!(
+            "错误: 扩展 {id} 的所有 language server 都要求用户 opt-in（opt_in_languages），本版无法替用户选择"
+        );
+        return EXIT_USAGE;
+    };
+    if let Some(binary) = ext.default_binary()
+        && let Err(err) = ensure_lsp_available(binary)
+    {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&err.to_json()).expect("HostError JSON 序列化不应失败")
+        );
+        eprintln!("错误: {err}");
+        return EXIT_LSP_MISSING;
+    }
+    let wasm_path = install_dir.join("extension.wasm");
+    if !wasm_path.is_file() {
+        eprintln!("错误: 扩展 {id} 没有 extension.wasm（纯语法扩展，不提供 LSP）");
+        return EXIT_USAGE;
+    }
+    let request = ResolveRequest {
+        id,
+        version: &version,
+        wasm_path: &wasm_path,
+        worktree_root: worktree,
+        language_server,
+        settings: json!({}),
+    };
+    match WasmtimeHost::default().resolve(&request) {
+        Ok(config) => {
+            println!(
+                "{}",
+                json!({ "id": id, "ok": true, "command": config.command })
             );
             EXIT_OK
         }

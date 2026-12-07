@@ -141,6 +141,28 @@ impl ExtensionManifest {
             .unwrap_or_default()
     }
 
+    /// 默认 server 要的 LSP 二进制名。
+    ///
+    /// `extension.toml` 里没有二进制字段，社区惯例是 `[language_servers.<name>]` 的键就用
+    /// 二进制名（`csharp-ls` / `taplo` / `ocamllsp`）。但这个键也可能就是个语言名
+    /// （neocmake 的键是 `cmake`、要装的却是 `neocmakelsp`），所以键与它声明的语言同名
+    /// 时返回 `None`——此时只有跑解析（`check` / `resolve`）才拿得到真名字。
+    pub fn default_binary(&self) -> Option<&str> {
+        let name = self.default_server()?;
+        let server = self.language_servers.get(name)?;
+        let mut served = server.languages.clone();
+        if let Some(language) = &server.language {
+            served.push(language.clone());
+        }
+        if served
+            .iter()
+            .any(|language| language.eq_ignore_ascii_case(name))
+        {
+            return None;
+        }
+        Some(name)
+    }
+
     /// 语言服务器名（字典序），供 preflight 报告与排障。
     pub fn server_names(&self) -> Vec<&str> {
         self.language_servers.keys().map(String::as_str).collect()
@@ -188,6 +210,48 @@ mod tests {
     }
 
     /// ① 有 server 且无 opt_in：默认取它，语言配置可读。
+    #[test]
+    fn default_binary_is_the_server_key_unless_it_names_a_language() {
+        let dir = fixture("binary");
+        std::fs::write(
+            dir.join("extension.toml"),
+            r#"
+id = "demo"
+version = "0.3.0"
+
+[lib]
+version = "0.7.0"
+
+[language_servers.csharp-ls]
+language = "CSharp"
+languages = []
+"#,
+        )
+        .unwrap();
+        let manifest = ExtensionManifest::load(&dir).unwrap();
+        assert_eq!(manifest.default_binary(), Some("csharp-ls"));
+
+        // 键就是语言名（neocmake 那种）时不可当二进制名，交给 `plugin check` 解析。
+        std::fs::write(
+            dir.join("extension.toml"),
+            r#"
+id = "demo"
+version = "0.3.1"
+
+[lib]
+version = "0.7.0"
+
+[language_servers.cmake]
+language = "CMake"
+languages = []
+"#,
+        )
+        .unwrap();
+        let manifest = ExtensionManifest::load(&dir).unwrap();
+        assert_eq!(manifest.default_binary(), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn picks_first_server_without_opt_in() {
         let dir = fixture("plain");

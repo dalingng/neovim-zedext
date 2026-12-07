@@ -142,7 +142,9 @@ unpacking, and the result lands in `<data_dir>/extensions/<id>/<version>/`.
 ### `zedext plugin check <id>`: admission check
 
 Equivalent to the old `verify` (the old name is kept until 1.0); the output and JSON shape are unchanged
-(whether the LSP exists, whether the extension resolves to a command):
+(whether the LSP exists, whether the extension resolves to a command). Extensions outside the allowlist are
+checked the same way (server taken from the installed manifest, command from one real resolution), and a
+syntax-only extension has no external dependency at all, so it passes with `{"ok":true,"command":null}`:
 
 ```console
 $ zedext plugin check csharp --data-dir ~/.local/share/nvim/zedext

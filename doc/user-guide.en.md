@@ -321,7 +321,9 @@ binary is missing and the command to check it.
 
 ### `zedext plugin check <id>`
 
-Admission self-check: is the LSP there, can the extension resolve a command.
+Admission self-check: is the LSP there, can the extension resolve a command. Extensions outside the
+allowlist are checked too (the server comes from the installed manifest, the command from one real
+resolution); a syntax-only extension has no external dependency and passes outright:
 
 ```console
 $ zedext plugin check csharp --data-dir ~/.local/share/nvim/zedext

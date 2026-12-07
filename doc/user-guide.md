@@ -290,7 +290,8 @@ installed /tmp/zedext-readme-56/extensions/sql/1.1.8
 
 ### `zedext plugin check <id>`
 
-准入自检：LSP 在不在、扩展能不能解析出命令。
+准入自检：LSP 在不在、扩展能不能解析出命令。白名单外的扩展也能自检（server 名从已装 manifest 取，
+跑一次解析出命令）；纯语法扩展没有外部依赖，直接算通过：
 
 ```console
 $ zedext plugin check csharp --data-dir ~/.local/share/nvim/zedext

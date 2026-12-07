@@ -130,7 +130,9 @@ installed /tmp/zedext-readme-56/extensions/sql/1.1.8
 
 ### `zedext plugin check <id>`：准入自检
 
-等价于旧版的 `verify`（旧名保留到 1.0），输出与 JSON 结构完全不变（LSP 在不在、扩展能不能解析出命令）：
+等价于旧版的 `verify`（旧名保留到 1.0），输出与 JSON 结构完全不变（LSP 在不在、扩展能不能解析出命令）。
+白名单外的扩展照样能自检：读已装目录的 manifest 取 server，跑一次解析拿命令；纯语法扩展没有外部
+依赖，直接算通过（`{"ok":true,"command":null}`）：
 
 ```console
 $ zedext plugin check csharp --data-dir ~/.local/share/nvim/zedext

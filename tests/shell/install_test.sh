@@ -176,6 +176,7 @@ if [ -x "$BINN/zdext" ]; then ok "嵌套 bin-dir 里装上二进制"; else no "�
 
 # PATH 提示只打印，不在 PATH 里时出现
 assert_contains "bin-dir 不在 PATH 时打印 export 提示" "$out" "export PATH="
+assert_contains "装完提示把 bin 指给插件（指向实际安装路径）" "$out" "setup({ bin = \"$BINN/zdext\" })"
 run env PATH="$BIN:$PATH" ZDEXT_OS=Linux ZDEXT_ARCH=x86_64 ZDEXT_BASE_URL="$FIX_URL" \
   "$SCRIPT" --version 9.9.9 --bin-dir "$BIN"
 assert_not_contains "bin-dir 已在 PATH 时不打印提示" "$out" "不在 PATH 里"

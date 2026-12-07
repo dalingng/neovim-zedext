@@ -312,5 +312,9 @@ case ":$PATH:" in
 esac
 
 printf '\n下一步：装 Neovim 插件（本脚本只装 CLI）\n'
-printf '  lazy.nvim: { "dalingng/neovim-zedext", config = function() require("zedext").setup() end }\n'
+printf '插件只在 <插件目录>/bin/zdext、<插件目录>/target/release/zdext 找 CLI，不搜 PATH，所以要指过去：\n'
+printf '  lazy.nvim:\n'
+printf '    { "dalingng/neovim-zedext",\n'
+printf '      config = function() require("zedext").setup({ bin = "%s" }) end }\n' "$bin_dir/zdext"
+printf '  或者把 CLI 直接装进插件目录：install.sh --bin-dir <插件目录>/bin\n'
 printf '  文档: https://github.com/dalingng/neovim-zedext\n'

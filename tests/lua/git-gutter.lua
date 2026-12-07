@@ -320,8 +320,39 @@ check(
 )
 check("非 git 目录零 sign", #sign_list(no_repo_buf) == 0, vim.inspect(sign_list(no_repo_buf)))
 
--- ⑦ git = false：走公开入口 setup()，零 autocmd、零 sign、M.hunks nil，手动 refresh 也不接线。
+-- health 的 git= 行：用收集器代替 checkhealth 渲染；CLI 探测也 stub 掉，只看 git 分支。
+local reported = {}
+local function record(msg)
+  reported[#reported + 1] = msg
+end
+vim.health = {
+  start = function() end,
+  ok = record,
+  warn = record,
+  info = record,
+  error = record,
+}
 local zedext = require("zedext")
+local original_run_cli = zedext.run_cli
+local original_list = zedext.list_extensions
+zedext.run_cli = function()
+  return { code = 0, stdout = "zedext test" }
+end
+zedext.list_extensions = function()
+  return {}
+end
+local function health_git_line()
+  reported = {}
+  require("zedext.health").check()
+  for _, msg in ipairs(reported) do
+    if msg:find("^git=") then
+      return msg
+    end
+  end
+  return nil
+end
+
+-- ⑦ git = false：走公开入口 setup()，零 autocmd、零 sign、M.hunks nil，手动 refresh 也不接线。
 zedext.setup({ native = false, colors = false, keymaps = false, git = false })
 local ok_autocmds = pcall(vim.api.nvim_get_autocmds, { group = "zedext_git" })
 check("git=false 不装 autocmd", ok_autocmds == false, tostring(ok_autocmds))
@@ -329,6 +360,17 @@ check("git=false 清掉已有 sign", #sign_list(buf) == 0, vim.inspect(sign_list
 check("git=false 时 M.hunks 为 nil", git.hunks(buf) == nil, vim.inspect(git.hunks(buf)))
 local disabled_branch = git.branch(repo)
 check("git=false 时 branch 为 nil", disabled_branch == nil, repr(disabled_branch))
+local disabled_line = health_git_line()
+check(
+  "git=false 时 health 写「已关闭」",
+  disabled_line ~= nil and disabled_line:find("已关闭", 1, true) ~= nil,
+  tostring(disabled_line)
+)
+check(
+  "git=false 时 health 不再写「可用」",
+  disabled_line ~= nil and disabled_line:find("可用", 1, true) == nil,
+  tostring(disabled_line)
+)
 
 -- ⑧ PATH 里没有 git：不报错、零 sign、health 那行写缺 git。
 zedext.setup({
@@ -356,43 +398,12 @@ check("缺 git 时 refresh 不抛错（补充断言）", ok_refresh, tostring(re
 check("缺 git 时零 sign", #sign_list(buf) == 0, vim.inspect(sign_list(buf)))
 check("缺 git 时 hunks 为 nil", git.hunks(buf) == nil, vim.inspect(git.hunks(buf)))
 
--- health 的 git= 行：用收集器代替 checkhealth 渲染。
-local reported = {}
-vim.health = {
-  start = function() end,
-  ok = function(msg)
-    reported[#reported + 1] = msg
-  end,
-  warn = function(msg)
-    reported[#reported + 1] = msg
-  end,
-  info = function(msg)
-    reported[#reported + 1] = msg
-  end,
-  error = function(msg)
-    reported[#reported + 1] = msg
-  end,
-}
-local original_run_cli = zedext.run_cli
-local original_list = zedext.list_extensions
-zedext.run_cli = function()
-  return { code = 0, stdout = "zedext test" }
-end
-zedext.list_extensions = function()
-  return {}
-end
-require("zedext.health").check()
-local git_line
-for _, msg in ipairs(reported) do
-  if msg:find("^git=") then
-    git_line = msg
-  end
-end
-check("health 有 git= 行", git_line ~= nil, vim.inspect(reported))
+local missing_line = health_git_line()
+check("health 有 git= 行", missing_line ~= nil, vim.inspect(reported))
 check(
   "缺 git 时 health 写缺 git",
-  git_line ~= nil and git_line:find("没装", 1, true) ~= nil,
-  tostring(git_line)
+  missing_line ~= nil and missing_line:find("没装", 1, true) ~= nil,
+  tostring(missing_line)
 )
 zedext.run_cli = original_run_cli
 zedext.list_extensions = original_list

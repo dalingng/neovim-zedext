@@ -71,6 +71,8 @@ that directory is on `PATH`):
 cargo install --path crates/cli
 ```
 
+(Already cloned the repository and only need Neovim to load it? See ④ Use a local clone directory below.)
+
 ### ③ Plugin manager (pick one)
 
 **lazy.nvim** (the `build` hook fetches the binary as well):
@@ -117,18 +119,52 @@ at startup, so the plugin works without calling it; if you do call it, make sure
 first `FileType` (don't lazy-load it to `event = "VeryLazy"`), otherwise the first file you open
 will not be auto-enabled.
 
-### Other installation methods (appendix)
+### ④ Use a local clone directory
 
-**Plain clone into `start/` (zero config, any Neovim version)**:
+If you already ran `git clone` on this repository (or you are working inside its checkout), there is
+no need to have a plugin manager fetch a second copy. Pick one of three ways:
 
-```sh
-git clone https://github.com/dalingng/neovim-zedext \
-  ~/.local/share/nvim/site/pack/plugins/start/neovim-zedext
+**1. Add the repository root to `runtimepath`** — edits and rebuilds take effect immediately:
+
+```lua
+vim.opt.rtp:prepend("<clone path>")
+require("zedext").setup({})
 ```
 
-Packages under `site/pack/<any name>/start/` are added to `runtimepath` at startup and their
-`plugin/` is sourced, so your `init.lua` needs **nothing at all** — open Neovim right after cloning
-and `:ZedExt` is there.
+**2. Drop the whole repository into `pack/`** — Neovim's native packpath, so `plugin/`, `doc/` and
+`lua/` all apply and `init.lua` needs nothing at all:
+
+```sh
+mkdir -p ~/.config/nvim/pack/local/start
+ln -s <clone path> ~/.config/nvim/pack/local/start/neovim-zedext
+```
+
+For a fresh install that is one
+`git clone https://github.com/dalingng/neovim-zedext ~/.config/nvim/pack/local/start/neovim-zedext`;
+`~/.local/share/nvim/site/pack/local/start/` is equivalent (both are on the default packpath).
+
+**3. lazy.nvim with `dir`** — a local directory must be given as `dir`:
+
+```lua
+{ dir = "<clone path>", config = function() require("zedext").setup({}) end }
+```
+
+Writing `"dalingng/neovim-zedext"` instead fetches the published copy from the remote, so your local
+changes do not take effect.
+
+All three only load the Lua plugin. `<clone path>` *is* the plugin root, and the CLI is looked up as
+`<plugin root>/bin/zedext` → `<plugin root>/target/release/zedext` → `PATH`, so after
+`cargo build --release -p zedext-cli` there is **no `PATH` setup and no `install.sh` to run**.
+
+**Don't copy just `lua/zedext/`**: copying it into `~/.config/nvim/lua/` loses three things —
+`plugin/zedext.lua` is missing, so the whole `:ZedExt` command does not exist (that file only
+registers it; the logic lives in `lua/`), and `refresh/info/colors` are gone with it; `plugin_root()`
+in `config.lua` counts two levels up from its own path, so once copied it resolves to
+`~/.config/nvim` and looks for `~/.config/nvim/{bin,target/release}/zedext` (neither exists), falling
+back to `PATH` only; and `doc/zedext.txt` is not under `doc/`, so `:help zedext` is gone. None of the
+three ways above has this problem.
+
+### Other installation methods (appendix)
 
 **mini.deps**:
 
@@ -166,7 +202,7 @@ release also carries `sha256sums.txt`, verify first:
 sha256sum -c sha256sums.txt          # macOS: shasum -a 256 -c sha256sums.txt
 ```
 
-Validation scope: plain clone and `vim.pack` were really installed in
+Validation scope: plain clone into `start/` (way 2 in ④) and `vim.pack` were really installed in
 `tests/lua/e2e-install-methods.lua`; the Lua snippets for lazy.nvim / mini.deps were parsed; the
 vim-plug / dein vimscript was checked by hand (the plugin is independent of the package manager,
 `:ZedExt` does not rely on them).

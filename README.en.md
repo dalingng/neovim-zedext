@@ -361,6 +361,9 @@ the platform table and checksum verification see [user guide · install](doc/use
 cargo build --release -p zedext-cli
 ```
 
+Already cloned the repository? The user guide's ④ "Use a local clone directory" covers three ways to
+load it (`rtp` / `pack/` / lazy `dir`); the build takes effect right away.
+
 ### ③ Plugin manager (pick one)
 
 ```lua
@@ -381,8 +384,9 @@ Plug 'dalingng/neovim-zedext', { 'do': 'bash install.sh --bin-dir ./bin' }
 The plugin only depends on Neovim ≥ 0.11's `vim.lsp.config`; `setup({})` is optional (`plugin/zedext.lua`
 already registers `:ZedExt` and the default behavior). If you do call it, make sure it runs before the first
 `FileType`, i.e. do not lazy-load past `VeryLazy`.
-Other managers (mini.deps / dein.vim), a plain clone into `site/pack/*/start/` (zero config, any version)
-and offline manual installs are covered in the [user guide · install](doc/user-guide.en.md#install).
+Other managers (mini.deps / dein.vim), a local clone directory (`rtp` / `pack/*/start/` / lazy `dir`,
+pick one — see ④) and offline manual installs are covered in the
+[user guide · install](doc/user-guide.en.md#install).
 
 | Order | Location |
 |---|---|

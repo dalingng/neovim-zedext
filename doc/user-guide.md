@@ -59,6 +59,8 @@ cargo build --release -p zedext-cli
 cargo install --path crates/cli
 ```
 
+（已经 clone 了本仓库、只差让 Neovim 加载它？见下面的 ④ 用本地 clone 目录。）
+
 ### ③ 插件管理器（三选一）
 
 **lazy.nvim**（`build` 钩子顺带下二进制）：
@@ -101,17 +103,46 @@ lua require("zedext").setup({})
 让它赶在第一次 `FileType` 之前跑（别 lazy-load 到 `event = "VeryLazy"` 之后），否则打开的第一个文件
 不会被自动启用。
 
-### 其他安装方式（附录）
+### ④ 用本地 clone 目录
 
-**纯 clone 进 `start/`（零配置，任何 Neovim 版本）**：
+已经 `git clone` 过本仓库（或你手上就是它的工作副本）时，不用再让插件管理器从远端装一份。三条路任选：
 
-```sh
-git clone https://github.com/dalingng/neovim-zedext \
-  ~/.local/share/nvim/site/pack/plugins/start/neovim-zedext
+**一、把仓库根加进 `runtimepath`**——改代码、重编即生效：
+
+```lua
+vim.opt.rtp:prepend("<clone 路径>")
+require("zedext").setup({})
 ```
 
-`site/pack/<任意名>/start/` 下的包启动时自动进 `runtimepath` 并 source 它的 `plugin/`，所以
-`init.lua` 里**什么都不用写**——装完直接开 Neovim 就有 `:ZedExt`。
+**二、整个仓库放进 `pack/`**——Neovim 原生 packpath，`plugin/`、`doc/`、`lua/` 全生效，`init.lua` 一行都不用写：
+
+```sh
+mkdir -p ~/.config/nvim/pack/local/start
+ln -s <clone 路径> ~/.config/nvim/pack/local/start/neovim-zedext
+```
+
+新装就是一条 `git clone https://github.com/dalingng/neovim-zedext ~/.config/nvim/pack/local/start/neovim-zedext`；
+`~/.local/share/nvim/site/pack/local/start/` 等价（两者都在默认 packpath 里）。
+
+**三、lazy.nvim 用 `dir`**——本地目录必须写 `dir`：
+
+```lua
+{ dir = "<clone 路径>", config = function() require("zedext").setup({}) end }
+```
+
+写成 `"dalingng/neovim-zedext"` 会去远端拉已发布的那份，本地改动不生效。
+
+三条都只解决「加载 Lua 插件」。`<clone 路径>` 就是插件根，CLI 按 `<插件根>/bin/zedext` →
+`<插件根>/target/release/zedext` → `PATH` 找，所以 `cargo build --release -p zedext-cli` 之后
+**不用配 `PATH`、不用跑 `install.sh`**。
+
+**别只拷 `lua/zedext/`**：把它复制进 `~/.config/nvim/lua/` 会丢三样——`plugin/zedext.lua` 不在，
+`:ZedExt` 整条命令都不存在（该文件只做命令注册，逻辑在 `lua/`），`refresh/info/colors` 自然也都没有；
+`config.lua` 的 `plugin_root()` 从自身路径往上数两级，拷进去后它推出 `~/.config/nvim`，于是去找
+`~/.config/nvim/{bin,target/release}/zedext`（都不存在），只能退到 `PATH`；`doc/zedext.txt` 不在
+`doc/` 下，`:help zedext` 没有。上面三条路都不存在这个问题。
+
+### 其他安装方式（附录）
 
 **mini.deps**：
 
@@ -147,7 +178,7 @@ tar -xzf zedext-<version>-x86_64-unknown-linux-gnu.tar.gz -C <插件目录>/bin/
 sha256sum -c sha256sums.txt          # macOS：shasum -a 256 -c sha256sums.txt
 ```
 
-验证范围：纯 clone 与 `vim.pack` 在 `tests/lua/e2e-install-methods.lua` 里真装过；lazy.nvim /
+验证范围：纯 clone 进 `start/`（④ 第二条）与 `vim.pack` 在 `tests/lua/e2e-install-methods.lua` 里真装过；lazy.nvim /
 mini.deps 的 Lua 片段解析过；vim-plug / dein 的 vimscript 人工核对（插件与包管理器无关，`:ZedExt`
 不依赖它们）。
 

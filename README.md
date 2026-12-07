@@ -323,6 +323,8 @@ curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install
 cargo build --release -p zedext-cli
 ```
 
+已经 clone 了本仓库？用户指南「④ 用本地 clone 目录」给了 `rtp` / `pack/` / lazy `dir` 三种加载方式，编完直接生效。
+
 ### ③ 插件管理器（三选一）
 
 ```lua
@@ -341,7 +343,7 @@ Plug 'dalingng/neovim-zedext', { 'do': 'bash install.sh --bin-dir ./bin' }
 ```
 
 插件只依赖 Neovim ≥ 0.11 的 `vim.lsp.config`；`setup({})` 可选（`plugin/zedext.lua` 已注册 `:ZedExt` 与默认行为），调了就要赶在第一次 `FileType` 前，别 lazy-load 到 `VeryLazy` 之后。
-其他管理器（mini.deps / dein.vim）、纯 clone 进 `site/pack/*/start/`（零配置、任何版本）与离线手动装法见 [用户指南 · 安装](doc/user-guide.md#安装)。
+其他管理器（mini.deps / dein.vim）、本地 clone 目录（`rtp` / `pack/*/start/` / lazy `dir` 三选一，见 ④）与离线手动装法见 [用户指南 · 安装](doc/user-guide.md#安装)。
 
 | 顺序 | 位置 |
 |---|---|

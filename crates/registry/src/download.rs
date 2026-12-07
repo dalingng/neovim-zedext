@@ -13,8 +13,20 @@ pub const MAX_ATTEMPTS: u32 = 3;
 /// 第 1、2 次失败后的退避（毫秒）；剩余预算不够退避时直接放弃。
 const BACKOFF_MS: [u64; 2] = [300, 600];
 
+/// 最新版下载入口（`<id>/download`，服务端 307 到当前版本）。
 pub fn download_url(id: &str) -> String {
     format!("{DOWNLOAD_BASE_URL}/{id}/download")
+}
+
+/// 指定版本下载入口（`<id>/<version>/download`）。清单里的 pinned sha256 只对
+/// 按版本下载成立：`<id>/download` 永远是最新版，上游一发版就会与 pinned 值不符。
+pub fn download_version_url(id: &str, version: &str) -> String {
+    format!("{DOWNLOAD_BASE_URL}/{id}/{version}/download")
+}
+
+/// 下载指定版本的归档。
+pub fn fetch_archive_version(id: &str, version: &str, timeout: Duration) -> Result<Vec<u8>> {
+    fetch_archive_url(&download_version_url(id, version), timeout)
 }
 
 /// 下载扩展归档到内存。
@@ -350,6 +362,10 @@ mod tests {
         assert_eq!(
             download_url("emmylua"),
             "https://api.zed.dev/extensions/emmylua/download"
+        );
+        assert_eq!(
+            download_version_url("toml", "1.1.0"),
+            "https://api.zed.dev/extensions/toml/1.1.0/download"
         );
     }
 }

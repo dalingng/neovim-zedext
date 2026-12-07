@@ -541,6 +541,89 @@ fn resolve_command_path(command: &str) -> Result<String, HostError> {
     }
 }
 
+/// 宿主只链接 `zed:extension/*`（bindgen 生成的 Extension world）与 wasi 的这几组
+/// 接口（`wasmtime_wasi::p2::add_to_linker_sync`）。其余包名一律算没实现。
+const SUPPORTED_WASI_PREFIXES: &[&str] = &[
+    "wasi:cli/",
+    "wasi:clocks/",
+    "wasi:filesystem/",
+    "wasi:io/",
+    "wasi:random/",
+    "wasi:sockets/",
+];
+
+/// 链接得上、但函数体一律返回 `unsupported host import: <name>` 的接口与函数
+/// （见 `state.rs`）：扩展装 LSP / 起进程时会走到，本机没装二进制就会失败。
+const DOWNLOAD_INTERFACES: &[&str] = &["github", "nodejs", "http-client"];
+const DOWNLOAD_FUNCTIONS: &[&str] = &["download-file", "make-file-executable"];
+
+/// 组件导入表的静态结论（只编译、不实例化）。`preflight` 用它给判定。
+pub struct ImportReport {
+    /// 宿主没链接的外部包（名字原样），出现即说明实例化会失败。
+    pub unsupported: Vec<String>,
+    /// 指向网络或外部进程的接口/函数（`github`、`nodejs`、`http-client`、
+    /// `download-file`、`make-file-executable`），宿主只留 stub。
+    pub needs_download: Vec<String>,
+}
+
+/// 组件导入表 → 静态结论。名字形如 `[method]worktree.which`，归一成 `worktree.which`。
+pub fn import_report(imports: &[String]) -> ImportReport {
+    let mut unsupported = Vec::new();
+    let mut needs_download = Vec::new();
+    for raw in imports {
+        let Some(interface) = raw.strip_prefix("zed:extension/") else {
+            if SUPPORTED_WASI_PREFIXES
+                .iter()
+                .any(|prefix| raw.starts_with(prefix))
+            {
+                continue;
+            }
+            if raw.contains(':') {
+                unsupported.push(raw.clone());
+                continue;
+            }
+            let base = match raw.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
+                Some((_, rest)) => rest,
+                None => raw.as_str(),
+            };
+            if DOWNLOAD_FUNCTIONS.contains(&base) {
+                needs_download.push(base.to_string());
+            }
+            continue;
+        };
+        if DOWNLOAD_INTERFACES.contains(&interface) {
+            needs_download.push(interface.to_string());
+        }
+    }
+    unsupported.sort();
+    unsupported.dedup();
+    needs_download.sort();
+    needs_download.dedup();
+    ImportReport {
+        unsupported,
+        needs_download,
+    }
+}
+
+/// 组件的导入接口名（只编译、不实例化）：`zed:extension/*` 与 `wasi:*` 之外的
+/// 导入说明宿主没实现对应接口。
+pub fn component_import_names(wasm_path: &Path) -> Result<Vec<String>, HostError> {
+    let engine = Engine::new(&Config::new()).map_err(|err| HostError::Wasm {
+        message: format!("engine: {err:#}"),
+    })?;
+    let component =
+        wasmtime::component::Component::from_file(&engine, wasm_path).map_err(|err| {
+            HostError::Wasm {
+                message: format!("component: {err:#}"),
+            }
+        })?;
+    let ty = component.component_type();
+    Ok(ty
+        .imports(&engine)
+        .map(|(name, _)| name.to_string())
+        .collect())
+}
+
 /// 安装目录：`<data_dir>/extensions/<id>/<version>/extension.wasm`。
 pub fn installed_wasm_path(data_dir: &Path, id: &str, version: &str) -> PathBuf {
     data_dir
@@ -603,6 +686,29 @@ mod tests {
             }
             .to_json(),
             json!({ "error": "dap_unavailable", "message": "netcoredbg 不在 PATH" })
+        );
+    }
+
+    #[test]
+    fn import_report_separates_foreign_packages_from_download_stubs() {
+        let imports: Vec<String> = [
+            "zed:extension/common",
+            "zed:extension/github",
+            "zed:extension/nodejs",
+            "wasi:cli/environment@0.2.3",
+            "download-file",
+            "worktree",
+            "[method]worktree.which",
+            "acme:extra/thing",
+        ]
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect();
+        let report = import_report(&imports);
+        assert_eq!(report.unsupported, vec!["acme:extra/thing"]);
+        assert_eq!(
+            report.needs_download,
+            vec!["download-file", "github", "nodejs"]
         );
     }
 

@@ -98,6 +98,10 @@ lua            Lua              pending    -          lua-language-server   /hom
   `PATH`, and `✗` means not found (this command downloads nothing).
 - `--json` is meant for the plugin and scripts: it **adds** `installed` (a version string or `null`) and
   `lsp: { binary, path }` to the existing `list --json` fields without changing any of them.
+- Extensions installed **outside** the allowlist are listed too (`status` is `unknown`, `needs LSP` is
+  `-`). Their `filetypes` are synthesized from `path_suffixes` in the bundled
+  `languages/*/config.toml`, which is what the plugin maps to Neovim filetypes, so installing `sql` or
+  `neocmake` needs no Lua change at all.
 
 > Sample output above is translated for readability; the CLI currently prints Chinese.
 
@@ -119,8 +123,21 @@ LSP zls: ✗ not on PATH
 LSP binary zls is missing; once installed re-check with `zedext plugin check zig --data-dir /tmp/zedext-readme-30` (see the table below for install methods)
 ```
 
-When `archive_sha256` is empty the command only prints the measured sha256 and exits 0 (so it can be filled
-in); after filling it in, re-running unpacks into `<data_dir>/extensions/<id>/<version>/`.
+No extension is off limits: the allowlist only decides *which version and which sha256* are pinned.
+
+- **Inside the allowlist**: `https://api.zed.dev/extensions/<id>/<version>/download`, the version pinned in
+  `support.toml`, verified against `archive_sha256` (a mismatch fails and reports expected vs measured);
+- **Outside the allowlist**: `https://api.zed.dev/extensions/<id>/download` (latest), the measured sha256 is
+  printed; pass `--sha256 <hex>` yourself if you want to pin it.
+
+```console
+$ zedext plugin install sql --data-dir /tmp/zedext-readme-56
+sha256 6a27b9f4a9b6db34612d31aded30594d9ee69745ba470cd6e7fb12562faec393
+installed /tmp/zedext-readme-56/extensions/sql/1.1.8
+```
+
+You never need to know the version up front: it is read from the extension's own `extension.toml` after
+unpacking, and the result lands in `<data_dir>/extensions/<id>/<version>/`.
 
 ### `zedext plugin check <id>`: admission check
 
@@ -131,6 +148,52 @@ Equivalent to the old `verify` (the old name is kept until 1.0); the output and 
 $ zedext plugin check csharp --data-dir ~/.local/share/nvim/zedext
 {"command":"/home/dng/.local/bin/csharp-ls","id":"csharp","ok":true}
 ```
+
+### `zedext plugin preflight <id>`: static check (never instantiates the wasm)
+
+```console
+$ zedext plugin preflight sql --data-dir /tmp/zedext-readme-56
+extension sql 1.1.8 (/tmp/zedext-readme-56/extensions/sql/1.1.8)
+language: ok (1 language, 1 filetype; grammar: sql)
+lsp: unavailable: no extension.wasm (syntax-only extension, no LSP)
+dap: unavailable: no debug_adapters declared
+snippets: unavailable: not declared or files missing
+```
+
+It only reads files inside the extension and the wasm import table (wasmtime compiles it once and never
+runs `init-extension`), so it has no side effects and does not need any LSP on the machine. `--json`
+reports four verdicts: `{"language":{"ok","languages","filetypes","grammars","problems"},
+"lsp":{"ok","reason","servers","abi","needs_download"},"dap":{"ok","adapters"},
+"snippets":{"ok","files"}}`; `needs_download` lists the host stubs that are only reached when the binary is
+absent (`github`, `download-file` and friends).
+
+> Sample output is translated for readability; the CLI prints Chinese.
+
+### `zedext plugin catalog`: marketplace catalog + local install state
+
+```console
+$ zedext plugin catalog --data-dir ~/.local/share/nvim/zedext
+language (365)
+html                     HTML                         0.3.2              unknown
+toml                     TOML                         1.1.0              supported
+java                     Java                         6.8.30     [installed]  unknown
+
+dap (15)
+...
+
+snippets (44)
+...
+```
+
+Data comes from `https://api.zed.dev/extensions?max_schema_version=1` and is cached in
+`<data_dir>/catalog.json`; within 24 hours it is not fetched again (`--refresh` forces it, and a network
+failure falls back to the stale cache with a hint instead of failing hard). The `--json` contract is
+`{"extensions":[{"id","name","version","abi","categories","installed","status","reason"}]}`: `categories`
+is a subset of `["language","dap","snippets"]` derived from `provides`, `status` reuses the allowlist values
+with `unknown` outside it, and `reason` carries whatever can be decided statically (such as an unsupported
+ABI) or `null`.
+
+> Sample output is translated for readability; the CLI prints Chinese.
 
 ### LSPs extensions need: install them yourself
 
@@ -589,9 +652,11 @@ your own mappings.
 ## CLI
 
 ```text
-zedext plugin list [--json] [--data-dir P]             # allowlist + installed versions + local LSP status
-zedext plugin install <id> [--data-dir P]              # download + sha256 verify + unpack, then report LSP status
+zedext plugin list [--json] [--data-dir P]             # allowlist + installed (listed or not) + LSP status
+zedext plugin install <id> [--sha256 HEX] [--data-dir P]  # listed: pinned version + sha; otherwise latest
 zedext plugin check <id> [--worktree P] [--data-dir P] # admission check: LSP binary + host resolution
+zedext plugin preflight <id> [--json] [--data-dir P]   # static check: language / lsp / dap / snippets
+zedext plugin catalog [--json] [--refresh] [--data-dir P]  # catalog + install state (24 h cache)
 zedext resolve <id> --worktree <root> [--json] [--settings J]  # instantiate the extension for real, get the LSP command
 zedext dap <id> --worktree <root> [--adapter N] [--config J] [--adapter-path P] [--json]
                                                       # resolve the debug adapter launch command (starts no process)

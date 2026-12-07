@@ -255,7 +255,10 @@ lua            Lua              pending    -          lua-language-server   /hom
 - `needs LSP`：白名单的 `needs_lsp_binary`；`本机` 是 `PATH` 里解析到的绝对路径，`✗` 表示没找到
   （这条命令不下载任何东西）；
 - `--json`：在原字段上追加 `installed`（版本字符串或 `null`）与
-  `lsp: { binary, path }`，原有字段不变，给插件和脚本用。
+  `lsp: { binary, path }`，原有字段不变，给插件和脚本用；
+- 白名单**外**但已装的扩展也列出来（`status` 是 `unknown`、`needs LSP` 给 `-`）：`filetypes`
+  从扩展自带 `languages/*/config.toml` 的 `path_suffixes` 合成，插件拿它映射 Neovim filetype，
+  所以装了 `sql` / `neocmake` 这类扩展，Lua 侧一行不改就能用。
 
 `status` 取值：`pending`（待准入，**不得对外称“已支持”**）、`supported`（已用真 LSP 跑通补全 +
 诊断闭环）、`rejected`（已测但不兼容）。
@@ -268,18 +271,22 @@ installed /home/dng/.local/share/nvim/zedext/extensions/csharp/1.3.0
 LSP csharp-ls: /home/dng/.local/bin/csharp-ls
 ```
 
-下载 `https://api.zed.dev/extensions/<id>/download` → 校验 sha256 → 解包到
-`<data_dir>/extensions/<id>/<version>/`。LSP 不在 `PATH` 不升级成失败（扩展确实装好了，
-退出码仍 0），只提示缺哪个二进制以及复核命令。
+装哪个扩展都不设门禁，白名单只决定「钉哪个版本、校验哪个 sha256」：
 
-`archive_sha256` 为空时只打印实测值并以 0 退出，回填后重跑才会解包：
+- **白名单内**：`https://api.zed.dev/extensions/<id>/<version>/download`，装 `support.toml` 钉的
+  版本并校验 `archive_sha256`（不符即失败，信息带期望与实测）；
+- **白名单外**：`https://api.zed.dev/extensions/<id>/download` 装最新版，打印实测 sha256；想钉版本
+  就自己加 `--sha256 <hex>`。
 
 ```console
-$ zedext plugin install <id>
-下载 https://api.zed.dev/extensions/<id>/download
-sha256 <64 位十六进制>
-support.toml 中 <id> 的 archive_sha256 为空；已打印实测值，回填后重跑 install 才会解包。
+$ zedext plugin install sql --data-dir /tmp/zedext-readme-56
+sha256 6a27b9f4a9b6db34612d31aded30594d9ee69745ba470cd6e7fb12562faec393
+installed /tmp/zedext-readme-56/extensions/sql/1.1.8
 ```
+
+版本号不用预先知道：解包后从扩展自带的 `extension.toml` 读，落到
+`<data_dir>/extensions/<id>/<version>/`。LSP 不在 `PATH` 不升级成失败（扩展确实装好了，退出码仍
+0），只提示缺哪个二进制以及复核命令。
 
 ### `zedext plugin check <id>`
 
@@ -292,6 +299,42 @@ $ zedext plugin check csharp --data-dir ~/.local/share/nvim/zedext
 
 旧名 `list` / `install` / `verify` 保留到 1.0，执行时在 stderr 提示一次迁移，`--help` 里只出现
 `plugin`。
+
+### `zedext plugin preflight <id>`：静态自检（不实例化 wasm）
+
+```console
+$ zedext plugin preflight sql --data-dir /tmp/zedext-readme-56
+扩展 sql 1.1.8（/tmp/zedext-readme-56/extensions/sql/1.1.8）
+language: 通过（1 个语言、1 个 filetype；grammar: sql）
+lsp: 不可用：没有 extension.wasm（纯语法扩展，不提供 LSP）
+dap: 不可用：未声明 debug_adapters
+snippets: 不可用：未声明或文件缺失
+```
+
+只读扩展包里的文件与 wasm 导入表（wasmtime 编译一次、不跑 `init-extension`），所以没有副作用、也
+不要求本机装好 LSP。`--json` 给四类判定：`{"language":{"ok","languages","filetypes","grammars",
+"problems"},"lsp":{"ok","reason","servers","abi","needs_download"},"dap":{"ok","adapters"},
+"snippets":{"ok","files"}}`；`needs_download` 是「本机没装二进制时才会走」的宿主 stub。
+
+### `zedext plugin catalog`：市场目录 + 本地已装状态
+
+```console
+$ zedext plugin catalog --data-dir ~/.local/share/nvim/zedext
+language (365)
+html                     HTML                         0.3.2              unknown
+toml                     TOML                         1.1.0              supported
+java                     Java                         6.8.30     [已装]  unknown
+
+dap (15)
+...
+
+snippets (44)
+...
+```
+
+数据源 `https://api.zed.dev/extensions?max_schema_version=1`，缓存在 `<data_dir>/catalog.json`，24 小时
+内不重复拉网（`--refresh` 强制刷新；网络失败回落到旧缓存并提示，不硬失败）。`--json` 契约：
+`{"extensions":[{"id","name","version","abi","categories","installed","status","reason"}]}`。
 
 ### 扩展要用的 LSP：得自己装
 
@@ -814,8 +857,10 @@ require("zedext.picker").select(items, opts, on_choice) -- 用同一选择器选
 
 ```console
 zedext plugin list [--json] [--data-dir P]
-zedext plugin install <id> [--data-dir P]
+zedext plugin install <id> [--sha256 HEX] [--data-dir P]
 zedext plugin check <id> [--worktree P] [--data-dir P]
+zedext plugin preflight <id> [--json] [--data-dir P]
+zedext plugin catalog [--json] [--refresh] [--data-dir P]
 zedext resolve <id> --worktree <root> [--json] [--settings J]
 zedext dap <id> --worktree <root> [--adapter N] [--config J] [--adapter-path P] [--json]
 zedext dap run [--break F:L]… [--steps N] [--print E]… [--adapter-cmd CMD] \

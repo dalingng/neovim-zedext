@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -9,7 +10,7 @@ use zedext_host::{
     DapRequest, Host, HostError, ResolveRequest, WasmtimeHost, ensure_lsp_available,
     installed_wasm_path,
 };
-use zedext_registry::{Extension, SupportList, download, unpack};
+use zedext_registry::{Extension, SupportList, catalog, download, manifest, unpack};
 
 pub const EXIT_OK: i32 = 0;
 /// 用法错误、扩展不在白名单、内嵌白名单损坏。
@@ -173,12 +174,15 @@ pub enum PluginCommand {
         #[arg(long)]
         data_dir: Option<PathBuf>,
     },
-    /// 下载并安装白名单扩展，装完报它需要的 LSP 状态
+    /// 安装扩展：清单内按 pinned 版本 + sha256；清单外装最新版（可选 --sha256 校验）
     Install {
         id: String,
         /// 扩展安装根目录，默认 XDG data 目录下的 zedext
         #[arg(long)]
         data_dir: Option<PathBuf>,
+        /// 清单外扩展的可选校验和（64 位十六进制）；清单内仍以 pinned 值为准
+        #[arg(long, value_name = "HEX")]
+        sha256: Option<String>,
     },
     /// 准入自检：LSP 二进制 + 宿主解析
     Check {
@@ -189,18 +193,52 @@ pub enum PluginCommand {
         #[arg(long)]
         data_dir: Option<PathBuf>,
     },
+    /// 拉市场目录 + 本地已装状态（安装窗口的数据源；缓存 24 h）
+    Catalog {
+        /// 输出 JSON（安装窗口与脚本用）
+        #[arg(long)]
+        json: bool,
+        /// 忽略 24 h 缓存，强制重新拉取
+        #[arg(long)]
+        refresh: bool,
+        /// 扩展安装根目录，默认 XDG data 目录下的 zedext
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+    },
+    /// 静态自检：不实例化 wasm，只报 language / lsp / dap / snippets 四类判定
+    Preflight {
+        id: String,
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
+        /// 扩展安装根目录，默认 XDG data 目录下的 zedext
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+    },
 }
 
 pub fn run(cli: Cli) -> i32 {
     match cli.command {
         Command::Plugin { command } => match command {
             PluginCommand::List { json, data_dir } => cmd_list(json, data_dir.as_deref()),
-            PluginCommand::Install { id, data_dir } => cmd_install(&id, data_dir.as_deref()),
+            PluginCommand::Install {
+                id,
+                data_dir,
+                sha256,
+            } => cmd_install(&id, data_dir.as_deref(), sha256.as_deref()),
             PluginCommand::Check {
                 id,
                 worktree,
                 data_dir,
             } => cmd_verify(&id, worktree.as_deref(), data_dir.as_deref()),
+            PluginCommand::Catalog {
+                json,
+                refresh,
+                data_dir,
+            } => cmd_catalog(json, refresh, data_dir.as_deref()),
+            PluginCommand::Preflight { id, json, data_dir } => {
+                cmd_preflight(&id, json, data_dir.as_deref())
+            }
         },
         Command::Resolve {
             id,
@@ -288,7 +326,7 @@ pub fn run(cli: Cli) -> i32 {
         }
         Command::Install { id, data_dir } => {
             eprintln!("{MIGRATED_INSTALL}");
-            cmd_install(&id, data_dir.as_deref())
+            cmd_install(&id, data_dir.as_deref(), None)
         }
         Command::Verify {
             id,
@@ -315,12 +353,9 @@ fn cmd_list(as_json: bool, data_dir: Option<&Path>) -> i32 {
         }
     };
     let data_dir = resolve_data_dir(data_dir);
+    let entries = list_entries(&list, &data_dir);
     if as_json {
-        let items: Vec<Value> = list
-            .extension
-            .iter()
-            .map(|ext| extension_json(ext, &data_dir))
-            .collect();
+        let items: Vec<Value> = entries.iter().map(list_entry_json).collect();
         match serde_json::to_string_pretty(&items) {
             Ok(out) => println!("{out}"),
             Err(err) => {
@@ -329,71 +364,222 @@ fn cmd_list(as_json: bool, data_dir: Option<&Path>) -> i32 {
             }
         }
     } else {
-        print!("{}", render_plugin_list_text(&list.extension, &data_dir));
+        print!("{}", render_plugin_list_text(&entries));
     }
     EXIT_OK
 }
 
-/// 白名单条目 + `installed` / `lsp` 两个附加字段；`list` 原有的字段一个不改。
-fn extension_json(ext: &Extension, data_dir: &Path) -> Value {
-    let mut value = serde_json::to_value(ext).expect("Extension 序列化不应失败");
-    let installed = installed_version(data_dir, ext)
-        .map(Value::from)
-        .unwrap_or(Value::Null);
-    let path = ext
-        .needs_lsp_binary
-        .as_deref()
-        .and_then(|binary| which_in(binary, None))
-        .map(|path| Value::from(path.to_string_lossy().into_owned()))
-        .unwrap_or(Value::Null);
-    let object = value.as_object_mut().expect("Extension 序列化成对象");
-    object.insert("installed".into(), installed);
-    object.insert(
-        "lsp".into(),
-        json!({ "binary": ext.needs_lsp_binary, "path": path }),
-    );
-    value
+/// `plugin list` 的一行：清单条目与「已装但不在清单」的扩展都走这个结构。
+#[derive(Debug, Clone)]
+struct ListEntry {
+    id: String,
+    name: Option<String>,
+    version: Option<String>,
+    abi: Option<String>,
+    archive_sha256: String,
+    status: String,
+    capabilities: Vec<String>,
+    language_servers: Vec<String>,
+    needs_lsp_binary: Option<String>,
+    known_limits: Vec<String>,
+    host_imports: Vec<String>,
+    filetypes: BTreeMap<String, String>,
+    installed: Option<String>,
+    lsp_path: Option<String>,
+}
+
+impl ListEntry {
+    fn from_whitelist(ext: &Extension, data_dir: &Path) -> Self {
+        let lsp_path = ext
+            .needs_lsp_binary
+            .as_deref()
+            .and_then(|binary| which_in(binary, None))
+            .map(|path| path.to_string_lossy().into_owned());
+        Self {
+            id: ext.id.clone(),
+            name: Some(ext.name.clone()),
+            version: Some(ext.version.clone()),
+            abi: Some(ext.abi.clone()),
+            archive_sha256: ext.archive_sha256.clone(),
+            status: ext.status.clone(),
+            capabilities: ext.capabilities.clone(),
+            language_servers: ext.language_servers.clone(),
+            needs_lsp_binary: ext.needs_lsp_binary.clone(),
+            known_limits: ext.known_limits.clone(),
+            host_imports: ext.host_imports.clone(),
+            filetypes: ext.filetypes.clone(),
+            installed: installed_version(data_dir, ext),
+            lsp_path,
+        }
+    }
+
+    /// 已装但不在清单里的扩展：manifest 能读就读，读不到的字段给 null / 空数组，键不删。
+    fn from_installed(data_dir: &Path, id: &str) -> Option<Self> {
+        let version = manifest::latest_installed_version(data_dir, id)?;
+        let install_dir = manifest::install_dir(data_dir, id, &version);
+        let parsed = manifest::ExtensionManifest::load(&install_dir).ok();
+        let filetypes = parsed
+            .as_ref()
+            .map(|ext| filetypes_from_manifest(ext, &install_dir))
+            .unwrap_or_default();
+        let language_servers = parsed
+            .as_ref()
+            .map(|ext| {
+                ext.server_names()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        Some(Self {
+            id: id.to_string(),
+            name: parsed.as_ref().and_then(|ext| ext.name.clone()),
+            version: Some(version.clone()),
+            abi: parsed.as_ref().and_then(|ext| ext.abi().map(str::to_owned)),
+            archive_sha256: String::new(),
+            status: "unknown".to_string(),
+            capabilities: Vec::new(),
+            language_servers,
+            needs_lsp_binary: None,
+            known_limits: Vec::new(),
+            host_imports: Vec::new(),
+            filetypes,
+            installed: Some(version),
+            lsp_path: None,
+        })
+    }
+}
+
+fn list_entries(list: &SupportList, data_dir: &Path) -> Vec<ListEntry> {
+    let mut entries: Vec<ListEntry> = list
+        .extension
+        .iter()
+        .map(|ext| ListEntry::from_whitelist(ext, data_dir))
+        .collect();
+    for id in installed_extension_ids(data_dir) {
+        if list.find(&id).is_some() {
+            continue;
+        }
+        if let Some(entry) = ListEntry::from_installed(data_dir, &id) {
+            entries.push(entry);
+        }
+    }
+    entries
+}
+
+/// `<data_dir>/extensions/*` 的目录名（已装过的扩展 id），字典序。
+fn installed_extension_ids(data_dir: &Path) -> Vec<String> {
+    let mut ids: Vec<String> = std::fs::read_dir(data_dir.join("extensions"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().is_dir())
+                .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+                .filter(|name| !name.starts_with('.'))
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort();
+    ids
+}
+
+/// 与清单 JSON 完全相同的字段集；取不到值的字段给 null / 空数组，键一个不少。
+fn list_entry_json(entry: &ListEntry) -> Value {
+    json!({
+        "id": entry.id,
+        "name": entry.name,
+        "version": entry.version,
+        "abi": entry.abi,
+        "archive_sha256": entry.archive_sha256,
+        "status": entry.status,
+        "capabilities": entry.capabilities,
+        "language_servers": entry.language_servers,
+        "needs_lsp_binary": entry.needs_lsp_binary,
+        "known_limits": entry.known_limits,
+        "host_imports": entry.host_imports,
+        "filetypes": entry.filetypes,
+        "installed": entry.installed,
+        "lsp": { "binary": entry.needs_lsp_binary, "path": entry.lsp_path },
+    })
 }
 
 /// data-dir 下这个扩展实际装了哪个版本：白名单版本优先，否则取目录里最高的那个。
 fn installed_version(data_dir: &Path, ext: &Extension) -> Option<String> {
-    let id_dir = data_dir.join("extensions").join(&ext.id);
     if installed_wasm_path(data_dir, &ext.id, &ext.version).is_file() {
         return Some(ext.version.clone());
     }
-    let mut versions: Vec<String> = std::fs::read_dir(&id_dir)
-        .ok()?
-        .flatten()
-        .filter(|entry| entry.path().is_dir())
-        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
-        .collect();
-    versions.sort();
-    versions.pop()
+    manifest::latest_installed_version(data_dir, &ext.id)
 }
 
-fn render_plugin_list_text(extensions: &[Extension], data_dir: &Path) -> String {
+fn render_plugin_list_text(entries: &[ListEntry]) -> String {
     let mut out = format!(
         "{:<14} {:<16} {:<10} {:<10} {:<21} {}\n",
         "id", "name", "status", "installed", "needs LSP", "本机"
     );
-    for ext in extensions {
-        let installed = installed_version(data_dir, ext).unwrap_or_else(|| "-".to_string());
-        let needs = ext.needs_lsp_binary.as_deref().unwrap_or("-");
-        let path = ext
-            .needs_lsp_binary
-            .as_deref()
-            .and_then(|binary| which_in(binary, None))
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| "✗".to_string());
+    for entry in entries {
+        let name = entry.name.as_deref().unwrap_or("-");
+        let installed = entry.installed.as_deref().unwrap_or("-");
+        let needs = entry.needs_lsp_binary.as_deref().unwrap_or("-");
+        let path = entry.lsp_path.as_deref().unwrap_or("✗");
         out.push_str(&format!(
             "{:<14} {:<16} {:<10} {:<10} {:<21} {}\n",
-            ext.id, ext.name, ext.status, installed, needs, path
+            entry.id, name, entry.status, installed, needs, path
         ));
     }
     out
 }
 
-fn cmd_install(id: &str, data_dir: Option<&Path>) -> i32 {
+/// 从已装目录的 `languages/*/config.toml` 合成 `{Zed 语言名: Neovim filetype}`；
+/// `plugin list`（清单外扩展）与 `plugin preflight` 共用这一处。
+fn filetypes_from_manifest(
+    ext: &manifest::ExtensionManifest,
+    install_dir: &Path,
+) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for entry in ext.language_configs(install_dir) {
+        let Ok(config) = entry.config else { continue };
+        let name = config.name.unwrap_or(entry.dir);
+        if let Some(filetype) = nvim_filetype(&name, &config.path_suffixes) {
+            out.entry(name).or_insert(filetype);
+        }
+    }
+    out
+}
+
+/// 选 Neovim filetype：优先与语言名同名的后缀（TOML → toml），否则取最短的后缀
+/// （CSharp → cs，MSBuild File → proj）。
+fn nvim_filetype(language: &str, suffixes: &[String]) -> Option<String> {
+    let lower = language.to_lowercase();
+    if let Some(hit) = suffixes
+        .iter()
+        .find(|suffix| suffix.to_lowercase() == lower)
+    {
+        return Some(hit.to_lowercase());
+    }
+    suffixes
+        .iter()
+        .min_by_key(|suffix| (suffix.len(), (*suffix).clone()))
+        .map(|suffix| suffix.to_lowercase())
+}
+
+/// 扩展 id / 版本号直接拼进目录名，只允许单个路径分量。
+fn validate_path_component(value: &str, kind: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value == "."
+        || value == ".."
+        || value.contains('/')
+        || value.contains('\\')
+    {
+        return Err(format!("{kind} 不合法: {value}"));
+    }
+    Ok(())
+}
+
+fn cmd_install(id: &str, data_dir: Option<&Path>, expected_sha: Option<&str>) -> i32 {
+    if let Err(err) = validate_path_component(id, "扩展 id") {
+        eprintln!("错误: {err}");
+        return EXIT_USAGE;
+    }
     let list = match SupportList::embedded() {
         Ok(list) => list,
         Err(err) => {
@@ -401,22 +587,31 @@ fn cmd_install(id: &str, data_dir: Option<&Path>) -> i32 {
             return EXIT_USAGE;
         }
     };
-    let Some(ext) = list.find(id) else {
-        eprintln!("错误: 扩展 {id} 不在白名单 support.toml 中");
-        return EXIT_USAGE;
-    };
     let data_dir = resolve_data_dir(data_dir);
-    eprintln!("下载 {}", download::download_url(id));
-    let bytes = match download::fetch_archive(id, Duration::from_secs(180)) {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            eprintln!("错误: 下载失败: {err:#}");
-            return EXIT_DOWNLOAD;
-        }
-    };
+    match list.find(id) {
+        Some(ext) => install_listed(ext, &data_dir, expected_sha),
+        None => install_unlisted(id, &data_dir, expected_sha),
+    }
+}
+
+/// 清单内：按 pinned 版本下载（`<id>/<version>/download`），再用 pinned sha256 校验。
+/// 旧行为用「最新版」下载却拿旧 pinned 值校验，上游一发版必失败；这里一并修掉。
+fn install_listed(ext: &Extension, data_dir: &Path, expected_sha: Option<&str>) -> i32 {
+    eprintln!(
+        "下载 {}",
+        download::download_version_url(&ext.id, &ext.version)
+    );
+    let bytes =
+        match download::fetch_archive_version(&ext.id, &ext.version, Duration::from_secs(180)) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                eprintln!("错误: 下载失败: {err:#}");
+                return EXIT_DOWNLOAD;
+            }
+        };
     let sha = download::sha256_hex(&bytes);
     if ext.archive_sha256.is_empty() {
-        // 白名单里还没有固化校验和：打印实测值供回填，本轮不解包。
+        // 清单里还没有固化校验和：打印实测值供回填，本轮不解包。
         println!("sha256 {sha}");
         eprintln!(
             "support.toml 中 {} 的 archive_sha256 为空；已打印实测值，回填后重跑 install 才会解包。",
@@ -431,30 +626,111 @@ fn cmd_install(id: &str, data_dir: Option<&Path>) -> i32 {
         );
         return EXIT_DOWNLOAD;
     }
-    let dest = install_dest(&data_dir, ext);
-    if dest.exists() {
-        if let Err(err) = std::fs::remove_dir_all(&dest) {
-            eprintln!("错误: 清理旧安装目录 {} 失败: {err}", dest.display());
-            return EXIT_DOWNLOAD;
-        }
-    }
-    if let Err(err) = std::fs::create_dir_all(&dest) {
-        eprintln!("错误: 创建安装目录 {} 失败: {err}", dest.display());
+    if let Some(expected) = expected_sha
+        && !download::verify_sha256(&bytes, expected)
+    {
+        eprintln!("错误: --sha256 校验失败: 期望 {expected}，实测 {sha}");
         return EXIT_DOWNLOAD;
     }
-    if let Err(err) = unpack::extract_tar_gz(&bytes, &dest) {
-        eprintln!("错误: 解包失败: {err:#}");
+    let dest = install_dest(data_dir, ext);
+    if let Err(err) = replace_install_dir(&bytes, &dest) {
+        eprintln!("错误: {err}");
         return EXIT_DOWNLOAD;
-    }
-    for required in ["extension.toml", "extension.wasm"] {
-        if !dest.join(required).is_file() {
-            eprintln!("错误: 解包后缺少 {required}（目录 {}）", dest.display());
-            return EXIT_DOWNLOAD;
-        }
     }
     println!("installed {}", dest.display());
-    print_lsp_status(ext, &data_dir);
+    print_lsp_status(ext, data_dir);
     EXIT_OK
+}
+
+/// 清单外：装最新版（`<id>/download`），打印实测 sha256，`--sha256` 给了才校验；
+/// 版本号从解包后的 `extension.toml` 取，先落到临时目录再改名。
+fn install_unlisted(id: &str, data_dir: &Path, expected_sha: Option<&str>) -> i32 {
+    eprintln!("下载 {}", download::download_url(id));
+    let bytes = match download::fetch_archive(id, Duration::from_secs(180)) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            eprintln!("错误: 下载失败: {err:#}");
+            return EXIT_DOWNLOAD;
+        }
+    };
+    let sha = download::sha256_hex(&bytes);
+    if let Some(expected) = expected_sha
+        && !download::verify_sha256(&bytes, expected)
+    {
+        eprintln!("错误: --sha256 校验失败: 期望 {expected}，实测 {sha}");
+        return EXIT_DOWNLOAD;
+    }
+    println!("sha256 {sha}");
+    let parent = data_dir.join("extensions").join(id);
+    let staging = parent.join(format!(".unpack-{}", std::process::id()));
+    let staged = (|| -> Result<PathBuf, String> {
+        std::fs::create_dir_all(&parent)
+            .map_err(|err| format!("创建安装目录 {} 失败: {err}", parent.display()))?;
+        if staging.exists() {
+            std::fs::remove_dir_all(&staging)
+                .map_err(|err| format!("清理临时目录 {} 失败: {err}", staging.display()))?;
+        }
+        std::fs::create_dir_all(&staging)
+            .map_err(|err| format!("创建临时目录 {} 失败: {err}", staging.display()))?;
+        unpack::extract_tar_gz(&bytes, &staging).map_err(|err| format!("解包失败: {err:#}"))?;
+        if !staging.join("extension.toml").is_file() {
+            return Err("解包后缺少 extension.toml（归档不是 Zed 扩展？）".to_string());
+        }
+        let ext = manifest::ExtensionManifest::load(&staging)
+            .map_err(|err| format!("读取 extension.toml 失败: {err:#}"))?;
+        let version = ext.version.trim().to_string();
+        validate_path_component(&version, "扩展版本号")?;
+        let dest = parent.join(&version);
+        if dest.exists() {
+            std::fs::remove_dir_all(&dest)
+                .map_err(|err| format!("清理旧安装目录 {} 失败: {err}", dest.display()))?;
+        }
+        std::fs::rename(&staging, &dest)
+            .map_err(|err| format!("移动安装目录到 {} 失败: {err}", dest.display()))?;
+        Ok(dest)
+    })();
+    let _ = std::fs::remove_dir_all(&staging);
+    match staged {
+        Ok(dest) => {
+            println!("installed {}", dest.display());
+            EXIT_OK
+        }
+        Err(err) => {
+            eprintln!("错误: {err}");
+            EXIT_DOWNLOAD
+        }
+    }
+}
+
+/// 清掉旧目录、解包、校验必备文件；清单内（有 wasm 的扩展）要求 `extension.wasm`。
+fn replace_install_dir(bytes: &[u8], dest: &Path) -> Result<(), String> {
+    if dest.exists() {
+        std::fs::remove_dir_all(dest)
+            .map_err(|err| format!("清理旧安装目录 {} 失败: {err}", dest.display()))?;
+    }
+    std::fs::create_dir_all(dest)
+        .map_err(|err| format!("创建安装目录 {} 失败: {err}", dest.display()))?;
+    unpack::extract_tar_gz(bytes, dest).map_err(|err| format!("解包失败: {err:#}"))?;
+    if !dest.join("extension.toml").is_file() {
+        return Err(format!(
+            "解包后缺少 extension.toml（目录 {}）",
+            dest.display()
+        ));
+    }
+    if !dest.join("extension.wasm").is_file() {
+        let parsed = manifest::ExtensionManifest::load(dest).ok();
+        let needs_wasm = parsed
+            .as_ref()
+            .map(|ext| ext.abi().is_some())
+            .unwrap_or(true);
+        if needs_wasm {
+            return Err(format!(
+                "解包后缺少 extension.wasm（目录 {}）",
+                dest.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// 装完扩展报它需要的 LSP 状态：缺了只提示，退出码不变（扩展确实装成功了）。
@@ -489,27 +765,66 @@ fn cmd_resolve(
             return EXIT_USAGE;
         }
     };
-    let Some(ext) = list.find(id) else {
-        eprintln!("错误: 扩展 {id} 不在白名单 support.toml 中");
-        return EXIT_USAGE;
-    };
     let data_dir = resolve_data_dir(data_dir);
-    let Some(language_server) = ext.language_servers.first() else {
-        eprintln!(
-            "错误: 扩展 {} 在 support.toml 里没有 language_servers",
-            ext.id
-        );
-        return EXIT_USAGE;
+    let resolved = match list.find(id) {
+        Some(ext) => {
+            // 清单内：行为保持不变（版本、server 名、校验顺序都不动）。
+            let Some(language_server) = ext.language_servers.first() else {
+                eprintln!(
+                    "错误: 扩展 {} 在 support.toml 里没有 language_servers",
+                    ext.id
+                );
+                return EXIT_USAGE;
+            };
+            let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
+            if !wasm_path.is_file() {
+                eprintln!(
+                    "错误: 扩展未安装（缺少 {}），先跑 `zedext plugin install {}`",
+                    wasm_path.display(),
+                    ext.id
+                );
+                return EXIT_DOWNLOAD;
+            }
+            (ext.version.clone(), language_server.clone(), wasm_path)
+        }
+        None => {
+            // 清单外：读已装目录的 manifest，server 取第一个不要求 opt-in 的。
+            let Some(version) = manifest::latest_installed_version(&data_dir, id) else {
+                eprintln!(
+                    "错误: 扩展 {id} 未安装（找不到 {}），先跑 `zedext plugin install {id}`",
+                    data_dir.join("extensions").join(id).display()
+                );
+                return EXIT_DOWNLOAD;
+            };
+            let install_dir = manifest::install_dir(&data_dir, id, &version);
+            let ext = match manifest::ExtensionManifest::load(&install_dir) {
+                Ok(ext) => ext,
+                Err(err) => {
+                    eprintln!("错误: 读取扩展 manifest 失败: {err:#}");
+                    return EXIT_DOWNLOAD;
+                }
+            };
+            let Some(language_server) = ext.default_server() else {
+                if ext.language_servers.is_empty() {
+                    eprintln!(
+                        "错误: 扩展 {id} 的 extension.toml 没有 language_servers，不提供 LSP（纯语法扩展？）"
+                    );
+                } else {
+                    eprintln!(
+                        "错误: 扩展 {id} 的所有 language server 都要求用户 opt-in（opt_in_languages），本版无法替用户选择"
+                    );
+                }
+                return EXIT_USAGE;
+            };
+            let wasm_path = install_dir.join("extension.wasm");
+            if !wasm_path.is_file() {
+                eprintln!("错误: 扩展 {id} 没有 extension.wasm（纯语法扩展，不提供 LSP）");
+                return EXIT_USAGE;
+            }
+            (version, language_server.to_string(), wasm_path)
+        }
     };
-    let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
-    if !wasm_path.is_file() {
-        eprintln!(
-            "错误: 扩展未安装（缺少 {}），先跑 `zedext plugin install {}`",
-            wasm_path.display(),
-            ext.id
-        );
-        return EXIT_DOWNLOAD;
-    }
+    let (version, language_server, wasm_path) = resolved;
     let settings = match parse_settings(settings) {
         Ok(settings) => settings,
         Err(err) => {
@@ -518,15 +833,19 @@ fn cmd_resolve(
         }
     };
     let request = ResolveRequest {
-        id: &ext.id,
-        version: &ext.version,
+        id,
+        version: &version,
         wasm_path: &wasm_path,
         worktree_root: worktree,
-        language_server,
+        language_server: &language_server,
         settings,
     };
+    print_resolve_result(&request, as_json)
+}
+
+fn print_resolve_result(request: &ResolveRequest<'_>, as_json: bool) -> i32 {
     let host = WasmtimeHost::default();
-    match host.resolve(&request) {
+    match host.resolve(request) {
         Ok(config) => {
             if as_json {
                 match serde_json::to_string_pretty(&config) {
@@ -809,6 +1128,456 @@ pub fn exit_code_for(err: &HostError) -> i32 {
         HostError::LspMissing { .. } => EXIT_LSP_MISSING,
         HostError::DapUnavailable { .. } => EXIT_DAP,
     }
+}
+
+fn cmd_preflight(id: &str, as_json: bool, data_dir: Option<&Path>) -> i32 {
+    let data_dir = resolve_data_dir(data_dir);
+    let Some(version) = manifest::latest_installed_version(&data_dir, id) else {
+        eprintln!(
+            "错误: 扩展 {id} 未安装（找不到 {}），先跑 `zedext plugin install {id}`",
+            data_dir.join("extensions").join(id).display()
+        );
+        return EXIT_DOWNLOAD;
+    };
+    let install_dir = manifest::install_dir(&data_dir, id, &version);
+    let ext = match manifest::ExtensionManifest::load(&install_dir) {
+        Ok(ext) => ext,
+        Err(err) => {
+            eprintln!("错误: 读取扩展 manifest 失败: {err:#}");
+            return EXIT_DOWNLOAD;
+        }
+    };
+    let report = preflight_report(&install_dir, &ext);
+    if as_json {
+        match serde_json::to_string_pretty(&report.to_json()) {
+            Ok(out) => println!("{out}"),
+            Err(err) => {
+                eprintln!("错误: 序列化 preflight 结果失败: {err}");
+                return EXIT_USAGE;
+            }
+        }
+    } else {
+        print!("{}", report.to_text(id, &version, &install_dir));
+    }
+    EXIT_OK
+}
+
+/// `plugin preflight` 的四类判定；只读文件，不实例化 wasm。
+#[derive(Debug, Clone)]
+struct Preflight {
+    language: PreflightLanguage,
+    lsp: PreflightLsp,
+    dap: PreflightDap,
+    snippets: PreflightSnippets,
+}
+
+#[derive(Debug, Clone)]
+struct PreflightLanguage {
+    ok: bool,
+    languages: usize,
+    filetypes: usize,
+    grammars: Vec<String>,
+    problems: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct PreflightLsp {
+    ok: bool,
+    reason: Option<String>,
+    servers: Vec<String>,
+    abi: Option<String>,
+    /// 组件声明了、但宿主只留 stub 的下载/外部进程接口（本机没装二进制才会走到）。
+    needs_download: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct PreflightDap {
+    ok: bool,
+    adapters: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct PreflightSnippets {
+    ok: bool,
+    files: usize,
+}
+
+impl Preflight {
+    fn to_json(&self) -> Value {
+        json!({
+            "language": {
+                "ok": self.language.ok,
+                "languages": self.language.languages,
+                "filetypes": self.language.filetypes,
+                "grammars": self.language.grammars,
+                "problems": self.language.problems,
+            },
+            "lsp": {
+                "ok": self.lsp.ok,
+                "reason": self.lsp.reason,
+                "servers": self.lsp.servers,
+                "abi": self.lsp.abi,
+                "needs_download": self.lsp.needs_download,
+            },
+            "dap": { "ok": self.dap.ok, "adapters": self.dap.adapters },
+            "snippets": { "ok": self.snippets.ok, "files": self.snippets.files },
+        })
+    }
+
+    fn to_text(&self, id: &str, version: &str, install_dir: &Path) -> String {
+        let mut out = format!("扩展 {id} {version}（{}）\n", install_dir.display());
+        out.push_str(&format!(
+            "language: {}\n",
+            if self.language.ok {
+                let mut details = format!(
+                    "{} 个语言、{} 个 filetype",
+                    self.language.languages, self.language.filetypes
+                );
+                if !self.language.grammars.is_empty() {
+                    details.push_str(&format!("；grammar: {}", self.language.grammars.join(", ")));
+                }
+                format!("通过（{details}）")
+            } else {
+                format!("不可用：{}", self.language.problems.join("；"))
+            }
+        ));
+        out.push_str(&format!(
+            "lsp: {}\n",
+            match (&self.lsp.reason, self.lsp.ok) {
+                (Some(reason), _) => format!("不可用：{reason}"),
+                (None, true) => {
+                    let servers = if self.lsp.servers.is_empty() {
+                        "-".to_string()
+                    } else {
+                        self.lsp.servers.join(", ")
+                    };
+                    let abi = self.lsp.abi.as_deref().unwrap_or("-");
+                    let mut text = format!("通过（server: {servers}；ABI {abi}");
+                    if !self.lsp.needs_download.is_empty() {
+                        text.push_str(&format!(
+                            "；本机缺二进制时要走 {}（宿主未实现）",
+                            self.lsp.needs_download.join(", ")
+                        ));
+                    }
+                    text.push('）');
+                    text
+                }
+                (None, false) => "不可用".to_string(),
+            }
+        ));
+        out.push_str(&format!(
+            "dap: {}\n",
+            if self.dap.ok {
+                format!("通过（适配器: {}）", self.dap.adapters.join(", "))
+            } else {
+                "不可用：未声明 debug_adapters".to_string()
+            }
+        ));
+        out.push_str(&format!(
+            "snippets: {}\n",
+            if self.snippets.ok {
+                format!("通过（{} 个文件）", self.snippets.files)
+            } else {
+                "不可用：未声明或文件缺失".to_string()
+            }
+        ));
+        out
+    }
+}
+
+fn preflight_report(install_dir: &Path, ext: &manifest::ExtensionManifest) -> Preflight {
+    let entries = ext.language_configs(install_dir);
+    let mut problems = Vec::new();
+    let mut filetypes = 0usize;
+    let mut grammars: Vec<String> = Vec::new();
+    for entry in &entries {
+        match &entry.config {
+            Ok(config) => {
+                filetypes += config.path_suffixes.len();
+                if let Some(grammar) = &config.grammar
+                    && !grammars.contains(grammar)
+                {
+                    grammars.push(grammar.clone());
+                }
+            }
+            Err(err) => problems.push(err.clone()),
+        }
+    }
+    if entries.is_empty() {
+        problems.push("extension.toml 没声明 languages".to_string());
+    }
+    let language = PreflightLanguage {
+        ok: !entries.is_empty() && problems.is_empty(),
+        languages: entries.len(),
+        filetypes,
+        grammars,
+        problems,
+    };
+    let lsp = preflight_lsp(install_dir, ext);
+    let dap = PreflightDap {
+        ok: !ext.debug_adapters.is_empty(),
+        adapters: ext.debug_adapters.keys().cloned().collect(),
+    };
+    let paths = ext.snippet_paths();
+    let files = paths
+        .iter()
+        .filter(|path| install_dir.join(path).is_file())
+        .count();
+    let snippets = PreflightSnippets {
+        ok: !paths.is_empty() && files == paths.len(),
+        files,
+    };
+    Preflight {
+        language,
+        lsp,
+        dap,
+        snippets,
+    }
+}
+
+fn lsp_fail(reason: String, servers: Vec<String>, abi: Option<String>) -> PreflightLsp {
+    PreflightLsp {
+        ok: false,
+        reason: Some(reason),
+        servers,
+        abi,
+        needs_download: Vec::new(),
+    }
+}
+
+/// LSP 判定：ABI 在 0.6/0.7、组件不依赖宿主没实现的导入、声明了默认 server。
+/// 导入检查用 wasmtime 编译组件后读导入表（只编译、不实例化）。
+fn preflight_lsp(install_dir: &Path, ext: &manifest::ExtensionManifest) -> PreflightLsp {
+    let servers: Vec<String> = ext.server_names().into_iter().map(str::to_owned).collect();
+    let wasm_path = install_dir.join("extension.wasm");
+    if !wasm_path.is_file() {
+        return lsp_fail(
+            "没有 extension.wasm（纯语法扩展，不提供 LSP）".to_string(),
+            servers,
+            None,
+        );
+    }
+    let bytes = match std::fs::read(&wasm_path) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            return lsp_fail(format!("读取 extension.wasm 失败: {err}"), servers, None);
+        }
+    };
+    let abi = match zedext_host::abi::read_abi_version(&bytes) {
+        Ok(version) if version.is_supported_world() => version.to_string(),
+        Ok(version) => {
+            return lsp_fail(
+                format!("ABI {version} 不在宿主支持的 0.6.0–0.7.0"),
+                servers,
+                Some(version.to_string()),
+            );
+        }
+        Err(err) => {
+            return lsp_fail(format!("读取 ABI 失败: {err}"), servers, None);
+        }
+    };
+    let imports = match zedext_host::component_import_names(&wasm_path) {
+        Ok(imports) => imports,
+        Err(err) => {
+            return lsp_fail(format!("读取组件导入失败: {err}"), servers, Some(abi));
+        }
+    };
+    let report = zedext_host::import_report(&imports);
+    if !report.unsupported.is_empty() {
+        return lsp_fail(
+            format!("导入了宿主没链接的包: {}", report.unsupported.join(", ")),
+            servers,
+            Some(abi),
+        );
+    }
+    if ext.default_server().is_none() {
+        let reason = if servers.is_empty() {
+            "extension.toml 没有 language_servers".to_string()
+        } else {
+            "所有 language server 都要求用户 opt-in（opt_in_languages）".to_string()
+        };
+        let mut failed = lsp_fail(reason, servers, Some(abi));
+        failed.needs_download = report.needs_download;
+        return failed;
+    }
+    PreflightLsp {
+        ok: true,
+        reason: None,
+        servers,
+        abi: Some(abi),
+        needs_download: report.needs_download,
+    }
+}
+
+fn cmd_catalog(as_json: bool, refresh: bool, data_dir: Option<&Path>) -> i32 {
+    let data_dir = resolve_data_dir(data_dir);
+    let cache_path = data_dir.join(catalog::CACHE_FILE);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let mut entries: Option<Vec<catalog::CatalogEntry>> = None;
+    if !refresh
+        && let Some(cache) = catalog::read_cache(&cache_path)
+        && catalog::is_fresh(cache.fetched_at, now)
+    {
+        entries = Some(cache.data);
+    }
+    if entries.is_none() {
+        match catalog::fetch(Duration::from_secs(120)) {
+            Ok(fetched) => {
+                if let Err(err) = catalog::write_cache(&cache_path, &fetched) {
+                    eprintln!("提示: 市场目录缓存写入失败（不影响本次输出）: {err:#}");
+                }
+                entries = Some(fetched);
+            }
+            Err(err) => match catalog::read_cache(&cache_path) {
+                Some(cache) => {
+                    eprintln!(
+                        "提示: 拉取市场目录失败（{err:#}），改用 {} 的旧缓存（{} 小时前）",
+                        cache_path.display(),
+                        catalog::age_hours(cache.fetched_at, now)
+                    );
+                    entries = Some(cache.data);
+                }
+                None => {
+                    eprintln!("错误: 拉取市场目录失败（无缓存可退）: {err:#}");
+                    return EXIT_DOWNLOAD;
+                }
+            },
+        }
+    }
+    let entries = entries.expect("上面两个分支都会赋值");
+    let list = match SupportList::embedded() {
+        Ok(list) => list,
+        Err(err) => {
+            eprintln!("错误: 内嵌 support.toml 解析失败: {err}");
+            return EXIT_USAGE;
+        }
+    };
+    let installed = installed_extension_ids(&data_dir);
+    let items: Vec<CatalogItem> = entries
+        .iter()
+        .map(|entry| CatalogItem::new(entry, &list, &installed))
+        .collect();
+    if as_json {
+        let value = json!({
+            "extensions": items.iter().map(CatalogItem::to_json).collect::<Vec<_>>(),
+        });
+        match serde_json::to_string_pretty(&value) {
+            Ok(out) => println!("{out}"),
+            Err(err) => {
+                eprintln!("错误: 序列化市场目录失败: {err}");
+                return EXIT_USAGE;
+            }
+        }
+    } else {
+        print!("{}", render_catalog_text(&items));
+    }
+    EXIT_OK
+}
+
+/// 市场目录里的一行（`catalog --json` 的 `extensions[]`）。
+#[derive(Debug, Clone)]
+struct CatalogItem {
+    id: String,
+    name: String,
+    version: String,
+    abi: Option<String>,
+    categories: Vec<&'static str>,
+    installed: bool,
+    status: String,
+    reason: Option<String>,
+}
+
+impl CatalogItem {
+    fn new(entry: &catalog::CatalogEntry, list: &SupportList, installed: &[String]) -> Self {
+        let status = list
+            .find(&entry.id)
+            .map(|ext| ext.status.clone())
+            .unwrap_or_else(|| "unknown".to_string());
+        Self {
+            id: entry.id.clone(),
+            name: entry.name.clone(),
+            version: entry.version.clone(),
+            abi: entry.wasm_api_version.clone(),
+            categories: catalog_categories(&entry.provides),
+            installed: installed.iter().any(|id| id == &entry.id),
+            status,
+            reason: catalog_reason(entry),
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "version": self.version,
+            "abi": self.abi,
+            "categories": self.categories,
+            "installed": self.installed,
+            "status": self.status,
+            "reason": self.reason,
+        })
+    }
+}
+
+/// `provides` → 三类；一个扩展可以同时属于多类。
+fn catalog_categories(provides: &[String]) -> Vec<&'static str> {
+    let has = |name: &str| provides.iter().any(|item| item == name);
+    let mut categories = Vec::new();
+    if has("languages") || has("language-servers") {
+        categories.push("language");
+    }
+    if has("debug-adapters") {
+        categories.push("dap");
+    }
+    if has("snippets") {
+        categories.push("snippets");
+    }
+    categories
+}
+
+/// 能静态判定的不可用原因：ABI 越界。`null` 表示没发现问题。
+fn catalog_reason(entry: &catalog::CatalogEntry) -> Option<String> {
+    let abi = entry.wasm_api_version.as_deref()?;
+    match zedext_host::abi::AbiVersion::parse(abi) {
+        Some(version) if version.is_supported_world() => None,
+        _ => Some(format!("ABI {abi} 不在宿主支持的 0.6.0–0.7.0")),
+    }
+}
+
+fn render_catalog_text(items: &[CatalogItem]) -> String {
+    let mut out = String::new();
+    for (key, title) in [
+        ("language", "language"),
+        ("dap", "dap"),
+        ("snippets", "snippets"),
+    ] {
+        let group: Vec<&CatalogItem> = items
+            .iter()
+            .filter(|item| item.categories.contains(&key))
+            .collect();
+        out.push_str(&format!("{title} ({})\n", group.len()));
+        if group.is_empty() {
+            out.push_str("(none)\n");
+        } else {
+            for item in group {
+                // `[已装]` 是 6 列宽（中文占两格），format 的宽度按字符数算，手动补满 8。
+                let installed = if item.installed {
+                    "[已装]  "
+                } else {
+                    "        "
+                };
+                out.push_str(&format!(
+                    "{:<24} {:<28} {:<10} {}{}\n",
+                    item.id, item.name, item.version, installed, item.status
+                ));
+            }
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// `--settings`：内联 JSON，或 `@<文件路径>`；默认空对象。
@@ -1221,7 +1990,7 @@ mod tests {
         let data_dir =
             std::env::temp_dir().join(format!("zedext-plugin-list-{}", std::process::id()));
         std::fs::create_dir_all(&data_dir).unwrap();
-        let text = render_plugin_list_text(&list.extension, &data_dir);
+        let text = render_plugin_list_text(&list_entries(&list, &data_dir));
         assert!(
             text.starts_with("id             name             status"),
             "{text}"
@@ -1243,7 +2012,8 @@ mod tests {
             std::env::temp_dir().join(format!("zedext-plugin-json-{}", std::process::id()));
         std::fs::create_dir_all(&data_dir).unwrap();
         let ext = list.find("csharp").unwrap();
-        let value = extension_json(ext, &data_dir);
+        let entry = ListEntry::from_whitelist(ext, &data_dir);
+        let value = list_entry_json(&entry);
         // 旧字段一个不少。
         for key in [
             "id",
@@ -1270,6 +2040,242 @@ mod tests {
         let zig = list.find("zig").unwrap();
         assert_eq!(installed_version(&data_dir, zig).as_deref(), Some("0.9.0"));
         std::fs::remove_dir_all(&data_dir).ok();
+    }
+
+    fn write_demo_extension(data_dir: &Path, id: &str, version: &str, manifest: &str) {
+        let dir = data_dir.join("extensions").join(id).join(version);
+        std::fs::create_dir_all(dir.join("languages").join(id)).unwrap();
+        std::fs::write(dir.join("extension.toml"), manifest).unwrap();
+        std::fs::write(
+            dir.join("languages").join(id).join("config.toml"),
+            format!("name = \"{id}\"\ngrammar = \"demo\"\npath_suffixes = [\"{id}\"]\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn list_includes_unlisted_installed_extensions() {
+        let list = SupportList::embedded().unwrap();
+        let data_dir =
+            std::env::temp_dir().join(format!("zedext-list-unlisted-{}", std::process::id()));
+        std::fs::remove_dir_all(&data_dir).ok();
+        write_demo_extension(
+            &data_dir,
+            "sql",
+            "0.0.1",
+            "id = \"sql\"\nname = \"SQL\"\nversion = \"0.0.1\"\nlanguages = [\"languages/sql\"]\n",
+        );
+        let entries = list_entries(&list, &data_dir);
+        let sql = entries
+            .iter()
+            .find(|entry| entry.id == "sql")
+            .expect("要列出清单外已装扩展");
+        assert_eq!(sql.status, "unknown");
+        assert_eq!(sql.installed.as_deref(), Some("0.0.1"));
+        assert_eq!(sql.version.as_deref(), Some("0.0.1"));
+        assert_eq!(sql.filetypes.get("sql").map(String::as_str), Some("sql"));
+        // 字段形状与清单条目一致，键一个不少。
+        let whitelist = list.find("toml").unwrap();
+        let whitelist_value = list_entry_json(&ListEntry::from_whitelist(whitelist, &data_dir));
+        let unlisted_value = list_entry_json(sql);
+        let mut keys: Vec<&String> = unlisted_value.as_object().unwrap().keys().collect();
+        let mut want: Vec<&String> = whitelist_value.as_object().unwrap().keys().collect();
+        keys.sort();
+        want.sort();
+        assert_eq!(keys, want, "清单外条目的字段集必须与清单条目一致");
+        assert_eq!(unlisted_value["filetypes"]["sql"], "sql");
+        assert_eq!(unlisted_value["installed"], "0.0.1");
+        std::fs::remove_dir_all(&data_dir).ok();
+    }
+
+    /// 造一个只带 `zed:api-version` 自定义段的最小 wasm（与 host::abi 的测试同形）。
+    fn wasm_with_abi(major: u16, minor: u16, patch: u16) -> Vec<u8> {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&major.to_be_bytes());
+        payload.extend_from_slice(&minor.to_be_bytes());
+        payload.extend_from_slice(&patch.to_be_bytes());
+        let mut section = vec![b"zed:api-version".len() as u8];
+        section.extend_from_slice(b"zed:api-version");
+        section.extend_from_slice(&payload);
+        let mut out = b"\0asm\x01\0\0\0".to_vec();
+        out.push(0);
+        out.push(section.len() as u8);
+        out.extend_from_slice(&section);
+        out
+    }
+
+    #[test]
+    fn preflight_pure_syntax_extension() {
+        let data_dir =
+            std::env::temp_dir().join(format!("zedext-preflight-syntax-{}", std::process::id()));
+        std::fs::remove_dir_all(&data_dir).ok();
+        write_demo_extension(
+            &data_dir,
+            "sql",
+            "0.0.1",
+            "id = \"sql\"\nname = \"SQL\"\nversion = \"0.0.1\"\nlanguages = [\"languages/sql\"]\n",
+        );
+        let install_dir = data_dir.join("extensions/sql/0.0.1");
+        let ext = manifest::ExtensionManifest::load(&install_dir).unwrap();
+        let report = preflight_report(&install_dir, &ext);
+        assert!(report.language.ok, "语言配置可读即通过");
+        assert_eq!(report.language.languages, 1);
+        assert_eq!(report.language.filetypes, 1);
+        assert_eq!(report.language.grammars, vec!["demo".to_string()]);
+        assert!(!report.lsp.ok);
+        assert!(
+            report
+                .lsp
+                .reason
+                .as_deref()
+                .unwrap()
+                .contains("没有 extension.wasm"),
+            "{:?}",
+            report.lsp.reason
+        );
+        assert!(!report.dap.ok);
+        assert!(!report.snippets.ok);
+        let value = report.to_json();
+        assert!(value["language"]["ok"].as_bool().unwrap());
+        assert!(value["lsp"]["reason"].is_string());
+        assert!(value["dap"]["adapters"].as_array().unwrap().is_empty());
+        std::fs::remove_dir_all(&data_dir).ok();
+    }
+
+    #[test]
+    fn preflight_rejects_unsupported_abi() {
+        let data_dir =
+            std::env::temp_dir().join(format!("zedext-preflight-abi-{}", std::process::id()));
+        std::fs::remove_dir_all(&data_dir).ok();
+        write_demo_extension(
+            &data_dir,
+            "old",
+            "0.1.0",
+            "id = \"old\"\nversion = \"0.1.0\"\nlanguages = [\"languages/old\"]\n[lib]\nversion = \"0.4.0\"\n[language_servers.old-ls]\nlanguages = [\"Old\"]\n",
+        );
+        let install_dir = data_dir.join("extensions/old/0.1.0");
+        std::fs::write(install_dir.join("extension.wasm"), wasm_with_abi(0, 4, 0)).unwrap();
+        let ext = manifest::ExtensionManifest::load(&install_dir).unwrap();
+        let report = preflight_report(&install_dir, &ext);
+        assert!(!report.lsp.ok);
+        assert!(
+            report.lsp.reason.as_deref().unwrap().contains("0.4.0 不在"),
+            "{:?}",
+            report.lsp.reason
+        );
+        std::fs::remove_dir_all(&data_dir).ok();
+    }
+
+    #[test]
+    fn catalog_items_map_categories_status_and_reason() {
+        let list = SupportList::embedded().unwrap();
+        let entry = |id: &str, provides: &[&str], abi: Option<&str>| catalog::CatalogEntry {
+            id: id.to_string(),
+            name: id.to_uppercase(),
+            version: "0.1.0".to_string(),
+            wasm_api_version: abi.map(str::to_owned),
+            provides: provides.iter().map(|item| item.to_string()).collect(),
+            download_count: Some(1),
+            published_at: None,
+        };
+        let entries = [
+            entry("toml", &["languages", "language-servers"], Some("0.7.0")),
+            entry("sql", &["languages", "snippets"], None),
+            entry("xdebug", &["debug-adapters"], Some("0.7.0")),
+            entry("old", &["languages"], Some("0.4.0")),
+        ];
+        let installed = vec!["toml".to_string()];
+        let items: Vec<CatalogItem> = entries
+            .iter()
+            .map(|entry| CatalogItem::new(entry, &list, &installed))
+            .collect();
+        assert_eq!(items[0].categories, vec!["language"]);
+        assert_eq!(items[0].status, "supported");
+        assert!(items[0].installed);
+        assert_eq!(items[1].categories, vec!["language", "snippets"]);
+        assert_eq!(items[1].status, "unknown");
+        assert!(items[1].reason.is_none(), "纯语法扩展没有 ABI 不算不可用");
+        assert_eq!(items[2].categories, vec!["dap"]);
+        assert!(
+            items[3].reason.as_deref().unwrap().contains("0.4.0 不在"),
+            "{:?}",
+            items[3].reason
+        );
+        let text = render_catalog_text(&items);
+        assert!(text.contains("language (3)"), "{text}");
+        assert!(text.contains("dap (1)"), "{text}");
+        assert!(text.contains("snippets (1)"), "{text}");
+        assert!(text.contains("[已装]"), "{text}");
+        let empty = render_catalog_text(&[]);
+        assert_eq!(empty.matches("(none)").count(), 3, "{empty}");
+    }
+
+    #[test]
+    fn nvim_filetype_prefers_language_name_then_shortest() {
+        assert_eq!(
+            nvim_filetype(
+                "TOML",
+                &["Cargo.lock".into(), "toml".into(), "Pipfile".into()]
+            ),
+            Some("toml".to_string())
+        );
+        assert_eq!(
+            nvim_filetype("CSharp", &["cs".into()]),
+            Some("cs".to_string())
+        );
+        assert_eq!(
+            nvim_filetype(
+                "MSBuild File",
+                &["proj".into(), "props".into(), "targets".into()]
+            ),
+            Some("proj".to_string())
+        );
+        assert_eq!(nvim_filetype("Empty", &[]), None);
+    }
+
+    #[test]
+    fn extension_id_must_be_a_single_path_component() {
+        assert!(validate_path_component("sql", "扩展 id").is_ok());
+        for bad in ["", ".", "..", "../evil", "a/b", "a\\b"] {
+            assert!(
+                validate_path_component(bad, "扩展 id").is_err(),
+                "{bad:?} 应被拒绝"
+            );
+        }
+    }
+
+    #[test]
+    fn parses_plugin_catalog_and_preflight() {
+        let cli =
+            Cli::try_parse_from(["zedext", "plugin", "catalog", "--json", "--refresh"]).unwrap();
+        let Command::Plugin {
+            command: PluginCommand::Catalog { json, refresh, .. },
+        } = cli.command
+        else {
+            panic!("应解析成 plugin catalog");
+        };
+        assert!(json);
+        assert!(refresh);
+
+        let cli = Cli::try_parse_from(["zedext", "plugin", "preflight", "sql", "--json"]).unwrap();
+        let Command::Plugin {
+            command: PluginCommand::Preflight { id, json, .. },
+        } = cli.command
+        else {
+            panic!("应解析成 plugin preflight");
+        };
+        assert_eq!(id, "sql");
+        assert!(json);
+
+        let cli = Cli::try_parse_from(["zedext", "plugin", "install", "sql", "--sha256", "abc123"])
+            .unwrap();
+        let Command::Plugin {
+            command: PluginCommand::Install { sha256, .. },
+        } = cli.command
+        else {
+            panic!("应解析成 plugin install");
+        };
+        assert_eq!(sha256.as_deref(), Some("abc123"));
     }
 
     fn temp_root(tag: &str) -> PathBuf {

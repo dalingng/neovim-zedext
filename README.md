@@ -6,8 +6,9 @@
 配套一个 CLI `zedext`：下载扩展、校验、解包、用自研 wasmtime 宿主解析出 LSP 启动命令；
 除 `zedext mcp`（给 agent 的 stdio MCP server，按需手动起）外**不跑常驻服务**。
 
-**本插件不默认启用任何语言**：`support.toml` 白名单只是「可安装目录」，你在 `:ZedExt` 里挑着装、
-挑着启用，装哪门只有哪门生效（和 Zed 里装扩展是同一个动作）。
+**本插件不默认启用任何语言**：`support.toml` 是「已验证清单」——记着钉死的版本与期望 sha256，
+清单外的扩展一样能装（装最新版、打印实测 sha256）。你在 `:ZedExt` 里挑着装、挑着启用，装哪门只有
+哪门生效（和 Zed 里装扩展是同一个动作）。
 
 > **状态：阶段 2（真实 wasmtime 宿主，只做 0.6.0 世界）。**
 > 支持扩展声明 ABI **0.6.0–0.7.0**（生态里 0.7.0 占约 59%，两者合计约 68%）；
@@ -89,7 +90,10 @@ lua            Lua              pending    -          lua-language-server   /hom
 - `needs LSP` 来自 `support.toml` 的 `needs_lsp_binary`，`本机` 是 `PATH` 里解析到的绝对路径，
   `✗` 表示没找到（这条命令不下载任何东西）；
 - `--json` 给插件和脚本用：在原 `list --json` 的字段上**追加** `installed`（版本字符串或
-  `null`）与 `lsp: { binary, path }`，原有字段一个不改。
+  `null`）与 `lsp: { binary, path }`，原有字段一个不改；
+- 白名单**外**但已装的扩展也会列出来（`status` 是 `unknown`，`needs LSP` 给 `-`）：`filetypes`
+  从扩展自带的 `languages/*/config.toml` 的 `path_suffixes` 合成，插件就拿它映射 Neovim
+  filetype，装 `sql` / `neocmake` 这类扩展 Lua 侧不用改一行。
 
 ### `zedext plugin install <id>`：装扩展，顺手交代 LSP 缺什么
 
@@ -108,7 +112,20 @@ LSP zls: ✗ 不在 PATH
 缺少 LSP 二进制 zls；装好后用 `zedext plugin check zig --data-dir /tmp/zedext-readme-30` 复核（安装方式见下表）
 ```
 
-`archive_sha256` 为空时只打印实测 sha256 并以 0 退出（供回填），回填后重跑才会解包到
+不限制装哪个扩展，白名单只决定「钉死版本 + 校验哪个 sha256」：
+
+- **白名单内**：`https://api.zed.dev/extensions/<id>/<version>/download`，装 `support.toml` 钉的
+  那个版本并校验 `archive_sha256`（不符即失败，信息里带期望与实测）；
+- **白名单外**：`https://api.zed.dev/extensions/<id>/download` 装最新版，打印实测 sha256；要钉
+  版本就自己加 `--sha256 <hex>` 校验。
+
+```console
+$ zedext plugin install sql --data-dir /tmp/zedext-readme-56
+sha256 6a27b9f4a9b6db34612d31aded30594d9ee69745ba470cd6e7fb12562faec393
+installed /tmp/zedext-readme-56/extensions/sql/1.1.8
+```
+
+版本号不用预先知道：解包后从扩展自带的 `extension.toml` 读，落到
 `<data_dir>/extensions/<id>/<version>/`。
 
 ### `zedext plugin check <id>`：准入自检
@@ -119,6 +136,45 @@ LSP zls: ✗ 不在 PATH
 $ zedext plugin check csharp --data-dir ~/.local/share/nvim/zedext
 {"command":"/home/dng/.local/bin/csharp-ls","id":"csharp","ok":true}
 ```
+
+### `zedext plugin preflight <id>`：静态自检（不实例化 wasm）
+
+```console
+$ zedext plugin preflight sql --data-dir /tmp/zedext-readme-56
+扩展 sql 1.1.8（/tmp/zedext-readme-56/extensions/sql/1.1.8）
+language: 通过（1 个语言、1 个 filetype；grammar: sql）
+lsp: 不可用：没有 extension.wasm（纯语法扩展，不提供 LSP）
+dap: 不可用：未声明 debug_adapters
+snippets: 不可用：未声明或文件缺失
+```
+
+只读扩展包里的文件与 wasm 导入表（wasmtime 编译一次、不跑 `init-extension`），所以没有副作用，
+也不要求本机装好 LSP。`--json` 给四类判定：`{"language":{"ok","languages","filetypes","grammars",
+"problems"},"lsp":{"ok","reason","servers","abi","needs_download"},"dap":{"ok","adapters"},
+"snippets":{"ok","files"}}`；`needs_download` 列出「本机没装二进制时才会走」的宿主 stub
+（`github` / `download-file` 这些，装了二进制就不触发）。
+
+### `zedext plugin catalog`：市场目录 + 本地已装状态
+
+```console
+$ zedext plugin catalog --data-dir ~/.local/share/nvim/zedext
+language (365)
+html                     HTML                         0.3.2              unknown
+toml                     TOML                         1.1.0              supported
+java                     Java                         6.8.30     [已装]  unknown
+
+dap (15)
+...
+
+snippets (44)
+...
+```
+
+数据源 `https://api.zed.dev/extensions?max_schema_version=1`，缓存在 `<data_dir>/catalog.json`，
+24 小时内不重复拉网（`--refresh` 强制刷新；网络失败回落到旧缓存并提示，不硬失败）。
+`--json` 契约：`{"extensions":[{"id","name","version","abi","categories","installed","status",
+"reason"}]}`——`categories` ⊆ `["language","dap","snippets"]` 取自 `provides`，`status` 沿用白名单
+取值、白名单外一律 `unknown`，`reason` 给能静态判定的不可用原因（如 ABI 越界），没问题时是 `null`。
 
 ### 扩展要用的 LSP：得自己装
 
@@ -543,9 +599,11 @@ require("zedext").setup({
 ## CLI
 
 ```text
-zedext plugin list [--json] [--data-dir P]             # 白名单 + 已装版本 + 本机 LSP 状态
-zedext plugin install <id> [--data-dir P]              # 下载 + sha256 校验 + 解包，装完报 LSP 状态
+zedext plugin list [--json] [--data-dir P]             # 白名单 + 已装（含白名单外）+ 本机 LSP 状态
+zedext plugin install <id> [--sha256 HEX] [--data-dir P]  # 装扩展：清单内钉版本+sha，清单外装最新版
 zedext plugin check <id> [--worktree P] [--data-dir P] # 准入自检：LSP 二进制 + 宿主解析
+zedext plugin preflight <id> [--json] [--data-dir P]   # 静态自检：language / lsp / dap / snippets
+zedext plugin catalog [--json] [--refresh] [--data-dir P]  # 市场目录 + 已装状态（缓存 24 h）
 zedext resolve <id> --worktree <root> [--json] [--settings J]  # 真实实例化扩展，取 LSP 命令
 zedext dap <id> --worktree <root> [--adapter N] [--config J] [--adapter-path P] [--json]
                                                       # 解析调试适配器启动命令（不启动进程）
@@ -602,7 +660,7 @@ zedext mcp [--data-dir P] [--lsp CMD] [--settings J]   # stdio MCP server（见�
 | 码 | 含义 |
 |---|---|
 | 0 | 成功 |
-| 2 | 用法错误 / 扩展不在白名单 / 内嵌白名单损坏 |
+| 2 | 用法错误 / 内嵌白名单损坏 |
 | 3 | ABI 不支持 / wasm 实例化或调用失败 |
 | 4 | 下载失败 / sha256 不符 / 解包失败 / 安装缺失 |
 | 5 | 扩展要求宿主自动下载 LSP（第一版不支持） |

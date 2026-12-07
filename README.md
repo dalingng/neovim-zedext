@@ -1,5 +1,7 @@
 # neovim-zedext
 
+[中文](README.md) · [English](README.en.md)
+
 用 Neovim 当 UI、把 [Zed](https://zed.dev) 的**语言类扩展**翻译成 Neovim 原生 LSP 配置的插件。
 配套一个 CLI `zedext`：下载扩展、校验、解包、用自研 wasmtime 宿主解析出 LSP 启动命令；
 除 `zedext mcp`（给 agent 的 stdio MCP server，按需手动起）外**不跑常驻服务**。

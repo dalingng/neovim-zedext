@@ -1,7 +1,7 @@
 *zedext.txt*  Zed 扩展白名单 + Neovim LSP 映射（索引页）
 *zedext* *zedext-index*
 
-用户文档与开发文档已改为 Markdown：
+用户文档与开发文档已改为 Markdown（English user guide: doc/user-guide.en.md）：
   用户文档：doc/user-guide.md
   开发文档：doc/development.md
 

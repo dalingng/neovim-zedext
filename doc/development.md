@@ -281,7 +281,7 @@ target/release/zdext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy.
 
 ## 7. 发布流程
 
-`.github/workflows/release.yml` 由 tag `v*` 触发（`on.push.tags`）。矩阵五个目标：
+`.github/workflows/release.yml` 由 tag `v*` 触发（`on.push.tags`）。矩阵四个目标：
 
 | target | runner | 产物 |
 |---|---|---|
@@ -289,10 +289,9 @@ target/release/zdext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy.
 | `aarch64-unknown-linux-gnu` | `ubuntu-22.04`（`cross` 0.2.5） | 同上换 target |
 | `x86_64-apple-darwin` | `macos-14` | `.tar.gz` |
 | `aarch64-apple-darwin` | `macos-14` | `.tar.gz` |
-| `x86_64-pc-windows-msvc` | `windows-2022` | `.zip` |
 
 流程：`cargo build --release --locked --target <target> -p zedext-cli` → 打包（包内只有
-`zdext` / `zdext.exe`）→ 上传 artifact；`release` job 汇总生成 `sha256sums.txt`，用
+`zdext`）→ 上传 artifact；`release` job 汇总生成 `sha256sums.txt`，用
 `.github/release-notes.md` 渲染发布说明，再 `softprops/action-gh-release` 发到 GitHub Release。
 runner 一律钉版本，Linux 产物下界是 glibc 2.35，不提供 musl 静态二进制。
 

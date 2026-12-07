@@ -1,7 +1,7 @@
 name: release
 
-# 推 tag `v*` 时打五个平台的预编译二进制，附 sha256sums.txt 发布到 GitHub Release。
-# 产物命名：zdext-<version>-<target>.tar.gz（Windows 用 .zip），包内只有二进制本身。
+# 推 tag `v*` 时打四个平台的预编译二进制，附 sha256sums.txt 发布到 GitHub Release。
+# 产物命名：zdext-<version>-<target>.tar.gz，包内只有二进制本身。
 # 发布说明模板见 .github/release-notes.md。
 on:
   push:
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # runner 一律钉版本：-latest 会随镜像滚动，把 glibc / MSVC CRT 下界无声推高。
+        # runner 一律钉版本：-latest 会随镜像滚动，把 glibc 下界无声推高。
         include:
           - target: x86_64-unknown-linux-gnu
             # glibc 2.35（Ubuntu 22.04+ / Debian 12+ 起）作为产物下界。
@@ -30,9 +30,6 @@ jobs:
             os: macos-14
           - target: aarch64-apple-darwin
             os: macos-14
-          - target: x86_64-pc-windows-msvc
-            os: windows-2022
-            archive: zip
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -60,20 +57,13 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           name="zdext-${version}-${{ matrix.target }}"
           mkdir -p dist
-          if [ "${{ matrix.archive }}" = "zip" ]; then
-            cp "target/${{ matrix.target }}/release/zdext.exe" dist/zdext.exe
-            (cd dist && 7z a "../${name}.zip" zdext.exe > /dev/null)
-          else
-            cp "target/${{ matrix.target }}/release/zdext" dist/zdext
-            tar -C dist -czf "${name}.tar.gz" zdext
-          fi
-          ls -l "${name}".*
+          cp "target/${{ matrix.target }}/release/zdext" dist/zdext
+          tar -C dist -czf "${name}.tar.gz" zdext
+          ls -l "${name}.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
-          path: |
-            zdext-*.tar.gz
-            zdext-*.zip
+          path: zdext-*.tar.gz
           if-no-files-found: error
 
   release:
@@ -92,7 +82,7 @@ jobs:
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           cd dist
-          sha256sum zdext-*.tar.gz zdext-*.zip > sha256sums.txt
+          sha256sum zdext-*.tar.gz > sha256sums.txt
           cat sha256sums.txt
           # 用 | 作分隔符：GITHUB_REPOSITORY 里带 /。
           sed -e "s|{{VERSION}}|${version}|g" \
@@ -103,7 +93,6 @@ jobs:
         with:
           files: |
             dist/zdext-*.tar.gz
-            dist/zdext-*.zip
             dist/sha256sums.txt
           body_path: dist/RELEASE_NOTES.md
           fail_on_unmatched_files: true

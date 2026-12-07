@@ -21,8 +21,8 @@ curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install
 `sha256sums.txt` 校验（macOS 没有 `sha256sum` 时用 `shasum -a 256`），再把 `zdext` 放进
 `${ZDEXT_BIN_DIR:-$HOME/.local/bin}`。不 sudo、不写系统目录、不改 shell 配置文件。
 
-- 只支持 `release.yml` 真产出的四个 target：Linux x86_64 / arm64、macOS Intel / Apple Silicon；
-  Windows 用下一节的 `.zip` 手动装。
+- 只支持 `release.yml` 真产出的四个 target：Linux x86_64 / arm64、macOS Intel / Apple Silicon。
+  **Windows 原生不支持**，Windows 用户请在 WSL 里按 Linux 装。
 - `--version <X>`（`1.2.3` / `v1.2.3` 都认）、`--bin-dir <目录>`、`--dry-run`（只打印解析结果）、
   `--help`；管道传参写成 `... | bash -s -- --version 0.1.0`。
 - **脚本只装 CLI**：Neovim 插件仍用 lazy.nvim / `vim.pack` 装（见 [README](../README.md)）。
@@ -33,15 +33,15 @@ curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install
 
 ### 预编译包
 
-从本仓库 Releases 下载对应平台的包（`zdext-<version>-<target>.tar.gz`，Windows 为 `.zip`），
-解出 `zdext` / `zdext.exe` 放到插件的 `bin/` 目录：
+从本仓库 Releases 下载对应平台的包（`zdext-<version>-<target>.tar.gz`），
+解出 `zdext` 放到插件的 `bin/` 目录：
 
 ```sh
 tar -xzf zdext-<version>-x86_64-unknown-linux-gnu.tar.gz -C <插件目录>/bin/
 ```
 
 支持的产物：`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`x86_64-apple-darwin`、
-`aarch64-apple-darwin`、`x86_64-pc-windows-msvc`。Linux 预编译包要求 glibc ≥ 2.35；更老的
+`aarch64-apple-darwin`。Linux 预编译包要求 glibc ≥ 2.35，macOS 包要求 macOS 11+；更老的
 发行版请走源码构建，本版不提供 musl 静态二进制。
 
 同一 release 附 `sha256sums.txt`，可先校验：

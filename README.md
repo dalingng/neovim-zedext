@@ -271,7 +271,7 @@ curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install
 `PATH` 里只打印一条 export 提示，装完会打印卸载方法。
 
 - 支持四个 target（与 `.github/workflows/release.yml` 一致）：Linux x86_64 / arm64、macOS Intel /
-  Apple Silicon；**Windows 不支持**，走下面的手动方式取 `.zip`。
+  Apple Silicon。**Windows 原生不支持**，Windows 用户请在 WSL 里按 Linux 装。
 - 参数：`--version <X>`（`1.2.3` 或 `v1.2.3` 都认）、`--bin-dir <目录>`、`--dry-run`（只打印解析出的
   os / arch / target / 下载 URL / 安装路径）、`--help`。走管道传参要带 `-s --`：
   `... | bash -s -- --version 0.1.0`。
@@ -283,7 +283,7 @@ curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install
 
 #### 手动下包
 
-从 Releases 页取对应平台的包（`zdext-<version>-<target>.tar.gz`，Windows 是 `.zip`）：
+从 Releases 页取对应平台的包（`zdext-<version>-<target>.tar.gz`）：
 
 | 平台 | `<target>` |
 |---|---|
@@ -291,7 +291,6 @@ curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install
 | Linux arm64 | `aarch64-unknown-linux-gnu` |
 | macOS Apple Silicon | `aarch64-apple-darwin` |
 | macOS Intel | `x86_64-apple-darwin` |
-| Windows x86_64 | `x86_64-pc-windows-msvc` |
 
 ```sh
 # 以 x86_64 Linux + lazy.nvim 为例（<version> 是 tag 去掉 v）
@@ -305,10 +304,10 @@ mkdir -p "$PLUGIN/bin" && tar -xzf zdext-<version>-x86_64-unknown-linux-gnu.tar.
 
 Linux 预编译包要求 **glibc ≥ 2.35**（`ubuntu-22.04` runner 构建；本机同目标产物实测最高符号版本
 `GLIBC_2.34`，CI 以实际产物为准）。需要更老的发行版下界（例如 glibc 2.17）请走源码构建——本版
-**不提供 musl 静态二进制**。`zdext --version` 能打印版本号就说明二进制可用。
+**不提供 musl 静态二进制**。macOS 包要求 **macOS 11+**（`aarch64-apple-darwin` 目标的下界）。
+`zdext --version` 能打印版本号就说明二进制可用。
 
-CLI 既不在插件目录也不在 `PATH` 时用 `setup({ bin = "/path/to/zdext" })` 指定；Windows 上
-`bin/zdext.exe` 同样会被探测。
+CLI 既不在插件目录也不在 `PATH` 时用 `setup({ bin = "/path/to/zdext" })` 指定。
 
 ### 3. 从源码构建（没有对应平台包时的备选）
 
@@ -1017,7 +1016,7 @@ latest_github_release(LuaLS/lua-language-server) called      ← 紧随其后，
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-workflow 打五个平台的 `zdext-<version>-<target>.tar.gz`/`.zip`，汇总 `sha256sums.txt` 后
+workflow 打四个平台的 `zdext-<version>-<target>.tar.gz`，汇总 `sha256sums.txt` 后
 发布到 GitHub Release，正文模板在 `.github/release-notes.md`。
 
 ## 开发

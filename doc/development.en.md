@@ -198,6 +198,12 @@ Six more standalone scripts, also run with `nvim --headless -u NONE -l`:
   reusing the same preview; the LSP is stubbed through `buf_request_all` / `get_clients` and starts
   no subprocess.
 
+- `tests/lua/git-diff.lua`: read-only git viewing — in a real temporary repository it pins where
+  `]c` / `[c` land (1 to 3 to 15, from the middle line 10 to 15 / 3, and staying put on the last
+  change), that the virtual lines expanded by `<leader>zp` carry the `HEAD` side text without touching
+  real lines, that a pure addition does nothing, and that `:ZedExt git diff` matches a real
+  `git diff -- <path>` line for line; non-git buffers get no `]c` / `[c` and only one Chinese hint.
+
 ### e2e scripts
 
 The end-to-end scripts under `tests/lua/` come in two groups:

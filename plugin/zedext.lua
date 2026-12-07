@@ -22,8 +22,19 @@ vim.api.nvim_create_user_command("ZedExt", function(args)
     require("zedext.snippets").pick()
     return
   end
+  -- `:ZedExt git` 的两个子命令分属两个模块：status 看变更文件，diff 看本文件与 HEAD 的改动
   if sub == "git" then
-    require("zedext.git_status").command(rest)
+    local action = rest:match("^(%S*)") or ""
+    if action == "diff" then
+      require("zedext.git_view").command(rest)
+    elseif action == "" or action == "status" then
+      require("zedext.git_status").command(rest)
+    else
+      vim.notify(
+        "zedext: `:ZedExt git` 只支持 `status`（看变更文件）与 `diff [path]`（看本文件与 HEAD 的改动）",
+        vim.log.levels.WARN
+      )
+    end
     return
   end
   -- `:ZedExt` 与 `:ZedExt install` 都开安装窗口（分类 / 输入过滤 / 已装筛选）
@@ -31,7 +42,8 @@ vim.api.nvim_create_user_command("ZedExt", function(args)
 end, {
   desc = "Zed 扩展安装窗口：分类页签 / 输入过滤 / 已装筛选（:ZedExt refresh 清解析缓存，"
     .. ":ZedExt info 看当前 buffer 的语言状态，:ZedExt colors 用 Zed 主题配色，"
-    .. ":ZedExt snippets 展开扩展自带的代码片段，:ZedExt git status 看变更文件）",
+    .. ":ZedExt snippets 展开扩展自带的代码片段，:ZedExt git status 看变更文件，"
+    .. ":ZedExt git diff [path] 看本文件与 HEAD 的改动）",
   nargs = "?",
   complete = function()
     return { "install", "refresh", "info", "colors", "snippets", "git" }

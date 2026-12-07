@@ -52,6 +52,22 @@ M.defaults = {
     --- true = 全部用默认；false = 整组关；表 = 按名字覆盖，false 表示不绑这一条、
     --- 字符串表示改键（references 还支持 "gr"）。
     lsp = { references = "grr", code_action = "gra" },
+    --- git 只读查看：`hunks` 里的 `]c` / `[c` 是 buffer-local（只对仓库里的 buffer 建，
+    --- 非 git buffer 完全不绑）；`<leader>zp` 展开/收起旧版本行，`<leader>zg` 打开整文件 diff。
+    --- 与 `lsp` 同口径：整组 false 关、单条 false 不绑、也能改键。
+    hunks = { next_hunk = "]c", prev_hunk = "[c" },
+    ["<leader>zp"] = {
+      rhs = function()
+        require("zedext.git_view").toggle()
+      end,
+      desc = "zedext: 展开/收起改动块的旧版本行",
+    },
+    ["<leader>zg"] = {
+      rhs = function()
+        require("zedext.git_view").diff_view()
+      end,
+      desc = "zedext: 打开本文件与 HEAD 的 diff",
+    },
   },
 }
 

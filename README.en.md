@@ -626,6 +626,35 @@ require("lualine").setup({
 })
 ```
 
+### Looking at git changes: `]c`/`[c`, expanded old lines, `:ZedExt git diff`
+
+This section only **reads** — nothing is staged or committed:
+
+- `]c` / `[c`: jump to the next / previous change. The mappings are **bound only in buffers that live
+  in a git repository**; files outside one get nothing. When the cursor already sits inside a change,
+  `]c` goes to the next one instead of back to its start; at the last change it stays put, no wrap-around.
+- `<leader>zp`: expand / collapse the **old lines** of the change under the cursor — the `HEAD` side is
+  shown as **virtual lines** prefixed `- ` with the `DiffDelete` colour above the changed block, without
+  touching real buffer lines or `modifiable`. A pure addition has no old lines and the key does nothing;
+  after the buffer changes the expansion is kept by matching the change start line. A pure deletion has no new-side line, so `]c` / `[c` and `<leader>zp` both use the line the
+  marker sits on, and the old lines go right below it (after the end when it is the last line).
+- `<leader>zg` (or `:ZedExt git diff [path]`): open a read-only `diff` buffer holding the current file
+  (or the given path) against `HEAD`, line for line what a real `git diff -- <path>` prints; `nofile`
+  with `modifiable=false`.
+
+Overrides follow the same rules as every other default keymap:
+
+```lua
+setup({
+  keymaps = {
+    hunks = { next_hunk = "]c", prev_hunk = "[c" }, -- false disables the pair, or name other keys
+    ["<leader>zp"] = false,                        -- a single false leaves it unbound
+  },
+})
+```
+
+The data layer (`zedext.git`) and the gutter signs are described in the previous section; both actions
+only have content inside a repository and for tracked files.
 ### Pull diagnostics (off by default)
 
 Some LSPs only do **pull diagnostics**: the server declares `textDocument/diagnostic` via dynamic

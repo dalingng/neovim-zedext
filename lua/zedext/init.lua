@@ -612,6 +612,8 @@ function M.setup(opts)
   require("zedext.completion").setup(options)
   require("zedext.snippets").setup(options.snippets)
   require("zedext.git").setup(options.git)
+  -- git 数据层先就位，再装「仓库里的 buffer 补 ]c/[c」的补扫，最后接 blame
+  require("zedext.git_view").setup(options)
   require("zedext.git_blame").setup(options.git)
   require("zedext.float_close").setup(options)
   require("zedext.colors").setup(options.colors)

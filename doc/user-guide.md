@@ -1046,6 +1046,28 @@ require("lualine").setup({
 })
 ```
 
+## 查看 git 改动：`]c`/`[c`、展开旧版本行、`:ZedExt git diff`
+
+只做**看**：不 stage、不 commit、不改暂存区。
+
+- `]c` / `[c`：跳到下一处 / 上一处改动（buffer-local，只在 git 仓库里的 buffer 建；仓库外的文件不绑）。
+  光标在某处改动中间时 `]c` 去下一处、不回本处开头；到头静默停住，不循环。
+- `<leader>zp`：展开 / 收起光标所在改动块的旧版本行——`HEAD` 侧的行以 `- ` 前缀、`DiffDelete` 配色的
+  虚拟行插在改动块上方，不动真实行也不改 `modifiable`；纯新增的改动块没有旧行，按了不动；buffer 改了
+  之后按改动起始行匹配继续保持展开。纯删除的改动块没有新侧行，`]c` / `[c` 与 `<leader>zp` 都认标记所在的那一行，旧行挂在它下方（已经是最后一行就挂在末尾之后）。
+- `<leader>zg`（或 `:ZedExt git diff [path]`）：只读 `diff` buffer，内容是当前文件（或指定路径）与
+  `HEAD` 的差异，与 `git diff -- <path>` 逐行一致。
+
+```lua
+setup({
+  keymaps = {
+    hunks = { next_hunk = "]c", prev_hunk = "[c" }, -- false 关掉这一对，或写成别的键
+    ["<leader>zp"] = false,                        -- 单条 false 不绑
+  },
+})
+```
+
+数据层与侧栏标记见「git 变更标记」一节；两个动作都只在仓库里、文件已跟踪时才有内容。
 ## pull 诊断
 
 有些 LSP 只做 pull 诊断（如 `csharp-ls`）：服务端动态注册 `textDocument/diagnostic`，客户端

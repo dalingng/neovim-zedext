@@ -74,6 +74,8 @@ jobs:
       - run: nvim --headless -u NONE -l tests/lua/auto-native.lua
       # gd/gD 多结果走浮窗（不开 quickfix）+ picker 预览/分屏。
       - run: nvim --headless -u NONE -l tests/lua/locations.lua
+      # git 只读查看：]c/[c 跳改动、<leader>zp 展开旧版本行、:ZedExt git diff 与真 git diff 逐行相等。
+      - run: nvim --headless -u NONE -l tests/lua/git-diff.lua
       # 主题索引缓存：命中时不读主题文件，改/增/换目录要失效，垃圾或只读缓存不抛错不 notify。
       - run: nvim --headless -u NONE -l tests/lua/colors-index.lua
       # :checkhealth 的 setup 检查（未调 setup() 必须 warn，调过之后带出 auto_enable/native）。

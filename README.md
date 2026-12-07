@@ -548,6 +548,30 @@ require("lualine").setup({
 })
 ```
 
+### 查看 git 改动：`]c`/`[c`、展开旧版本行、`:ZedExt git diff`
+
+这一节只做**看**，不碰暂存区、不提交：
+
+- `]c` / `[c`：跳到下一处 / 上一处改动。**只在 git 仓库里的 buffer 建映射**，仓库外的文件一个字都不绑；
+  光标已经在某处改动中间时 `]c` 去下一处、不回本处开头；到头静默停住，不循环。
+- `<leader>zp`：展开 / 收起光标所在改动块的**旧版本行**——`HEAD` 侧的行以 `- ` 前缀、`DiffDelete`
+  配色的**虚拟行**插在改动块上方，不动 buffer 真实行，也不改 `modifiable`。纯新增的改动块没有旧行，
+  按了不动；buffer 内容变了之后按改动起始行匹配，展开状态继续保留。纯删除的改动块没有新侧行，`]c` / `[c` 与 `<leader>zp` 都认标记所在的那一行，旧行挂在它下方（已经是最后一行就挂在末尾之后）。
+- `<leader>zg`（或 `:ZedExt git diff [path]`）：开一个只读 `diff` buffer，内容是当前文件（或指定
+  路径）与 `HEAD` 的差异，和真跑 `git diff -- <path>` 逐行一致；`nofile` + `modifiable=false`。
+
+键位覆盖与其它默认键位一个口径：
+
+```lua
+setup({
+  keymaps = {
+    hunks = { next_hunk = "]c", prev_hunk = "[c" }, -- false 关掉这一对，或写成别的键
+    ["<leader>zp"] = false,                        -- 单条 false 不绑
+  },
+})
+```
+
+数据层（`zedext.git`）与侧栏变更标记见上一节；两个动作都只在仓库里、文件已跟踪时才有内容。
 ### pull 诊断（默认关闭）
 
 有些 LSP 只做 **pull 诊断**：服务端用动态注册声明 `textDocument/diagnostic`，客户端一旦宣告了

@@ -171,6 +171,11 @@ nvim --headless -u NONE -l tests/lua/run.lua
   右侧、窄终端下方、太小不显示），以及 `grr` 复用同一套预览；LSP 用 `buf_request_all` /
   `get_clients` 桩，不起子进程。
 
+- `tests/lua/git-diff.lua`：git 只读查看——真临时仓库里 `]c` / `[c` 的落点（1 → 3 → 15、
+  中间行 10 → 15 / 3、最后一处再按不动）、`<leader>zp` 展开的虚拟行文本是 HEAD 侧旧行且
+  不改真实行、纯新增 hunk 静默不动、`:ZedExt git diff` 的内容与真 `git diff -- <path>`
+  逐行相等；非 git buffer 不绑 `]c` / `[c` 且只给一句中文提示。
+
 ### e2e 脚本
 
 `tests/lua/` 下的端到端脚本分两类：

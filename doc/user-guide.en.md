@@ -1164,6 +1164,32 @@ require("lualine").setup({
 })
 ```
 
+## Looking at git changes: `]c`/`[c`, expanded old lines, `:ZedExt git diff`
+
+Read-only: nothing is staged, committed, or otherwise modified.
+
+- `]c` / `[c`: jump to the next / previous change (buffer-local, bound only in buffers inside a git
+  repository; files outside one get no mapping). When the cursor sits inside a change, `]c` goes to the
+  next one instead of back to its start; at the last change it stays put instead of wrapping.
+- `<leader>zp`: expand / collapse the old lines of the change under the cursor — the `HEAD` side is shown
+  as virtual lines prefixed `- ` with the `DiffDelete` colour above the changed block, without touching
+  real lines or `modifiable`; a pure addition has no old lines so the key does nothing, and the expansion
+  survives edits by matching the change start line. A pure deletion has no new-side line, so `]c` / `[c` and `<leader>zp` both use the line the
+  marker sits on, and the old lines go right below it (after the end when it is the last line).
+- `<leader>zg` (or `:ZedExt git diff [path]`): a read-only `diff` buffer with the current file (or the
+  given path) against `HEAD`, line for line what `git diff -- <path>` prints.
+
+```lua
+setup({
+  keymaps = {
+    hunks = { next_hunk = "]c", prev_hunk = "[c" }, -- false disables the pair, or name other keys
+    ["<leader>zp"] = false,                        -- a single false leaves it unbound
+  },
+})
+```
+
+The data layer and the gutter signs live in the "git change markers" section; both actions only have
+content inside a repository and for tracked files.
 ## Pull diagnostics
 
 Some LSPs only do pull diagnostics (e.g. `csharp-ls`): the server dynamically registers

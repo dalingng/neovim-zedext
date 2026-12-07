@@ -98,7 +98,7 @@ fn current_env() -> Vec<(String, String)> {
         .collect()
 }
 
-/// 在 PATH 里找可执行文件；语义与 `zdext verify` 的检查一致。
+/// 在 PATH 里找可执行文件；语义与 `zdext plugin check` 的检查一致。
 pub fn which_in(binary: &str, path: Option<&OsString>) -> Option<PathBuf> {
     let path = match path {
         Some(path) => path.clone(),

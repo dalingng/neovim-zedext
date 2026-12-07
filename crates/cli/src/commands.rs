@@ -134,7 +134,7 @@ pub enum PluginCommand {
         #[arg(long)]
         data_dir: Option<PathBuf>,
     },
-    /// 准入自检：LSP 二进制 + 宿主解析（等价原来的 `zdext verify`）
+    /// 准入自检：LSP 二进制 + 宿主解析
     Check {
         id: String,
         /// 项目根，默认当前目录

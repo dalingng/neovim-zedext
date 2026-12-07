@@ -1,6 +1,6 @@
 //! 真实扩展的集成测试：用本机已 `install` 的扩展 wasm 跑完整宿主流程。
 //!
-//! 需要 `ZDEXT_TEST_DATA_DIR` 指向 `zdext install --data-dir` 用的目录（例如
+//! 需要 `ZDEXT_TEST_DATA_DIR` 指向 `zdext plugin install --data-dir` 用的目录（例如
 //! `/tmp/ze-test2`），且扩展已装好；未设置或缺文件时整组跳过，CI 无网络也能跑。
 //! 测试会用临时目录伪造 LSP 可执行文件并前置到 PATH，断言 resolve 真的解析到了它。
 

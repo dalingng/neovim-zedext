@@ -101,7 +101,10 @@ fn missing_extension_error_names_both_ways_out() {
         .as_str()
         .expect("text");
     // 两条出路都要能被直接复制：装到这里的命令、指到 Neovim 侧的 --data-dir。
-    assert!(text.contains("zdext install csharp --data-dir"), "{text}");
+    assert!(
+        text.contains("zdext plugin install csharp --data-dir"),
+        "{text}"
+    );
     assert!(text.contains("zdext mcp --data-dir"), "{text}");
     assert_eq!(mcp.close(), 0);
     let _ = std::fs::remove_dir_all(&dir);

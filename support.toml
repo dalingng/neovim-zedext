@@ -4,7 +4,7 @@
 # 准入门槛见 design thread（LSP 能起、补全/诊断有响应、filetype 映射正确、退出无残留）。
 # status = "pending" 表示尚未跑完准入，不得对外称"已支持"；"supported" 表示已用真 LSP
 # 跑通补全 + 诊断闭环（证据见 README「准入」与 tests/lua/e2e-admission.lua）。
-# archive_sha256 留空时 `zdext install <id>` 只打印实测 sha256 并以 0 退出，回填后重跑才会解包。
+# archive_sha256 留空时 `zdext plugin install <id>` 只打印实测 sha256 并以 0 退出，回填后重跑才会解包。
 
 [[extension]]
 id = "emmylua"

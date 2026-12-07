@@ -757,7 +757,7 @@ fn missing_extension_message(id: &str, version: &str, wasm_path: &Path, data_dir
         .unwrap_or_else(|| PathBuf::from("nvim-data/zedext"));
     format!(
         "扩展 {id} 未安装（缺少 {}）。两条出路：\n\
-         - 装到这个数据目录：`zdext install {id} --data-dir {}`\n\
+         - 装到这个数据目录：`zdext plugin install {id} --data-dir {}`\n\
          - 扩展已装在 Neovim 侧{marker}：加 `--data-dir {}`，即 `zdext mcp --data-dir {}`",
         wasm_path.display(),
         data_dir.display(),
@@ -1037,7 +1037,7 @@ mod tests {
             Path::new("/data"),
         );
         assert!(
-            message.contains("zdext install csharp --data-dir /data"),
+            message.contains("zdext plugin install csharp --data-dir /data"),
             "{message}"
         );
         assert!(message.contains("zdext mcp --data-dir"), "{message}");

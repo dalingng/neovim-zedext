@@ -173,6 +173,45 @@ check(
   snippets.expand_at_cursor() == true
 )
 
+-- ④b 多行 buffer：前缀在第 3 行，前两行必须逐字节不变（行号写死会炸或毁前文）。
+buffer("vue", { "line one", "line two", "line three vbase" })
+vim.api.nvim_win_set_cursor(0, { 3, #"line three vbase" })
+local multi_ok, multi_ret = pcall(snippets.expand_at_cursor)
+check(
+  "多行 buffer 里前缀在第 3 行也能展开",
+  multi_ok and multi_ret == true,
+  tostring(multi_ret)
+)
+local multi = current_lines()
+check(
+  "前两行逐字节不变",
+  multi[1] == "line one" and multi[2] == "line two",
+  vim.inspect(multi)
+)
+check(
+  "片段落在第 3 行、前缀被删",
+  multi[3] == "line three <template>",
+  vim.inspect(multi)
+)
+check(
+  "片段后续行跟着上",
+  multi[4] == "  " and multi[5] == "</template>",
+  vim.inspect(multi)
+)
+
+-- ④c 第 1 行比前缀起点还短：旧实现会 E5113（start_col 越界）。
+buffer("vue", { "x", "line two vbase" })
+vim.api.nvim_win_set_cursor(0, { 2, #"line two vbase" })
+local short_ok, short_ret = pcall(snippets.expand_at_cursor)
+check(
+  "第一行很短时也不炸（E5113 回归）",
+  short_ok and short_ret == true,
+  tostring(short_ret)
+)
+local short = current_lines()
+check("第一行原样不动", short[1] == "x", vim.inspect(short))
+check("第 2 行展开", short[2] == "line two <template>", vim.inspect(short))
+
 -- ⑤ setup：只在有可用 snippet 的 buffer 建 <Tab> 映射
 local keys = { expand = "<Tab>" }
 -- Neovim 0.12 给 insert 模式挂了一个全局 <Tab>（vim.snippet.jump），所以只看 buffer-local。

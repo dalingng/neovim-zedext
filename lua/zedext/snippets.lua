@@ -119,10 +119,13 @@ function M.expand_at_cursor()
   for _, item in ipairs(M.for_filetype(vim.bo.filetype)) do
     if item.prefix == word then
       -- vim.snippet.expand 只往光标处插，不会替你删掉已输入的前缀。
+      -- 行号必须取当前行：写死 0/1 会去改第一行——前文比起点短就 E5113，
+      -- 够长则静默删掉第一行的字符而片段插在别处。
+      local row = vim.fn.line(".") - 1
       local start = column - #word
       if start >= 0 then
-        vim.api.nvim_buf_set_text(0, 0, start, 0, column, { "" })
-        vim.api.nvim_win_set_cursor(0, { 1, start })
+        vim.api.nvim_buf_set_text(0, row, start, row, column, { "" })
+        vim.api.nvim_win_set_cursor(0, { row + 1, start })
       end
       vim.snippet.expand(item.body)
       return true

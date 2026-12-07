@@ -1,0 +1,922 @@
+# neovim-zedext User Guide
+
+[中文](user-guide.md) · [English](user-guide.en.md)
+
+neovim-zedext turns Zed's language extensions (wasm) into Neovim LSP configuration: it downloads an
+extension, instantiates it inside wasmtime, calls the `language-server-command` the extension
+exports, and writes the result into `vim.lsp.config("zedext-<id>")`.
+It only handles the long-tail **non-native** language extensions from the marketplace; Zed built-in
+languages such as Rust / Go / Python / TS ship no extension — use nvim-lspconfig, or the plugin's
+built-in native presets (see "Native presets").
+
+Requirements: Neovim ≥ 0.11; the LSP binaries an extension depends on must be installed by you
+(this plugin does not download them).
+
+Note: the CLI's own messages are currently Chinese; the console blocks below show their meaning in
+English.
+
+Development docs: [development.en.md](development.en.md).
+
+## Install
+
+Two things: the Lua plugin + the `zedext` CLI.
+
+The plugin finds the CLI **relative to its own directory** (`lua/zedext/config.lua:62`): `<plugin dir>/bin/zedext` →
+`<plugin dir>/target/release/zedext` → `zedext` on `PATH` (`vim.fn.exepath`, last resort). The first
+two sit inside the plugin directory and win over `PATH`, so a local `target/release` build is not
+shadowed by an older version installed system-wide. Where it was installed and by whom therefore
+does not matter; you don't need to set `bin` by hand — unless the binary is in neither the plugin
+directory nor `PATH`, in which case use `require("zedext").setup({ bin = "/path/to/zedext" })`.
+
+The LSP an extension needs (e.g. `csharp-ls`, `taplo`) is **not installed by this plugin**:
+`zedext plugin check <id>` lists what is missing; while it is missing, enabling reports
+`lsp_missing` (exit code 6) and the user installs it with one command (e.g.
+`cargo install taplo-cli --locked`), see "The LSP an extension needs: install it yourself".
+
+### ① Prebuilt binary (recommended, Linux / macOS)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
+```
+
+The script detects the OS / architecture, downloads `zedext-<version>-<target>.tar.gz` from this
+repository's Releases, verifies it against the `sha256sums.txt` in the same directory (on macOS
+without `sha256sum` it uses `shasum -a 256`), then puts `zedext` into
+`${ZEDEXT_BIN_DIR:-$HOME/.local/bin}`. No sudo, no system directories, no shell rc edits.
+
+- Only the four targets `release.yml` actually builds are supported: Linux x86_64 / arm64, macOS
+  Intel / Apple Silicon. **Windows is not supported natively**; Windows users should install under
+  WSL the Linux way.
+- `--version <X>` (both `1.2.3` and `v1.2.3` are accepted), `--bin-dir <dir>`, `--dry-run` (print
+  the resolved plan only), `--help`; piping args looks like `... | bash -s -- --version 0.1.0`.
+- The default location is `~/.local/bin`: as long as that directory is on `PATH` the plugin finds
+  the binary (`PATH` is the last fallback); to move it use `setup({ bin = ... })`, or install the
+  CLI into the plugin directory:
+  `... | bash -s -- --bin-dir ~/.local/share/nvim/lazy/neovim-zedext/bin`.
+- Uninstall: `rm <bin-dir>/zedext`.
+
+### ② Build from source
+
+Requires Rust 1.85+ (`edition 2024`):
+
+```sh
+cargo build --release -p zedext-cli
+```
+
+The binary lands in `<repo>/target/release/zedext`: the plugin's second probe path picks it up with
+no `PATH` setup. Or let Cargo install it into `~/.cargo/bin` (the plugin finds it there too, when
+that directory is on `PATH`):
+
+```sh
+cargo install --path crates/cli
+```
+
+### ③ Plugin manager (pick one)
+
+**lazy.nvim** (the `build` hook fetches the binary as well):
+
+```lua
+{
+  "dalingng/neovim-zedext",
+  build = "bash install.sh --bin-dir ./bin",
+  config = function()
+    require("zedext").setup({})
+  end,
+}
+```
+
+`build` runs inside the plugin directory, so `./bin` is `<plugin dir>/bin/` and the plugin's first
+probe path hits it directly; the plugin directory is
+`~/.local/share/nvim/lazy/neovim-zedext`. The hook downloads from Releases, and this repository has
+no `v*` tag yet, so there is nothing to download — build it as in ② for now, or grab the archive
+manually (see appendix).
+
+**vim.pack** (Neovim 0.12+, no hooks: do ① or ② first):
+
+```lua
+vim.pack.add({ { src = "https://github.com/dalingng/neovim-zedext" } })
+```
+
+Plugin directory: `stdpath("data")/site/pack/core/opt/neovim-zedext`.
+
+**vim-plug** (`do` hook, same idea):
+
+```vim
+call plug#begin()
+Plug 'dalingng/neovim-zedext', { 'do': 'bash install.sh --bin-dir ./bin' }
+call plug#end()
+
+lua require("zedext").setup({})
+```
+
+Plugin directory: `~/.local/share/nvim/plugged/neovim-zedext` (change the root with
+`plug#begin('~/.vim/plugged')`).
+
+`setup({})` is optional: `plugin/zedext.lua` already registers `:ZedExt` and the default behaviour
+at startup, so the plugin works without calling it; if you do call it, make sure it runs before the
+first `FileType` (don't lazy-load it to `event = "VeryLazy"`), otherwise the first file you open
+will not be auto-enabled.
+
+### Other installation methods (appendix)
+
+**Plain clone into `start/` (zero config, any Neovim version)**:
+
+```sh
+git clone https://github.com/dalingng/neovim-zedext \
+  ~/.local/share/nvim/site/pack/plugins/start/neovim-zedext
+```
+
+Packages under `site/pack/<any name>/start/` are added to `runtimepath` at startup and their
+`plugin/` is sourced, so your `init.lua` needs **nothing at all** — open Neovim right after cloning
+and `:ZedExt` is there.
+
+**mini.deps**:
+
+```lua
+local MiniDeps = require("mini.deps")
+MiniDeps.add({ source = "dalingng/neovim-zedext" })
+require("zedext").setup({})
+```
+
+Plugin directory: `stdpath("data")/site/pack/deps/opt/neovim-zedext`.
+
+**dein.vim**:
+
+```vim
+call dein#add('dalingng/neovim-zedext')
+```
+
+Plugin directory: `~/.cache/dein/repos/github.com/dalingng/neovim-zedext`; to configure it add
+`lua require("zedext").setup({})`.
+
+**Offline / manual prebuilt download**: grab the archive for your platform from this repository's
+Releases (`zedext-<version>-<target>.tar.gz`) and unpack `zedext` into the plugin's `bin/`
+directory:
+
+```sh
+tar -xzf zedext-<version>-x86_64-unknown-linux-gnu.tar.gz -C <plugin dir>/bin/
+```
+
+Supported artifacts: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`,
+`aarch64-apple-darwin`. Linux builds require glibc ≥ 2.35, macOS builds require macOS 11+; older
+distributions should build from source, this release does not ship musl static binaries. Each
+release also carries `sha256sums.txt`, verify first:
+
+```sh
+sha256sum -c sha256sums.txt          # macOS: shasum -a 256 -c sha256sums.txt
+```
+
+Validation scope: plain clone and `vim.pack` were really installed in
+`tests/lua/e2e-install-methods.lua`; the Lua snippets for lazy.nvim / mini.deps were parsed; the
+vim-plug / dein vimscript was checked by hand (the plugin is independent of the package manager,
+`:ZedExt` does not rely on them).
+
+### How the plugin finds the CLI
+
+When `bin` is not given it probes in order (`lua/zedext/config.lua:62`), matching the table at the
+end of the README install section:
+
+| order | location |
+|---|---|
+| 0 | `setup({ bin = "/path/to/zedext" })` (explicit, beats everything) |
+| 1 | `<plugin dir>/bin/zedext` |
+| 2 | `<plugin dir>/target/release/zedext` |
+| 3 | `zedext` on `PATH` (`vim.fn.exepath`, last resort) |
+
+### How `data_dir` is chosen
+
+- The **plugin** only reads `stdpath("data")/zedext` (on Linux `~/.local/share/nvim/zedext`);
+  `setup({ data_dir })` overrides it;
+- The **CLI** given no `--data-dir` picks in order: the CLI default directory `XDG_DATA_HOME/zedext`
+  (use it when it has `extensions/`) → the Neovim side `stdpath("data")/zedext` (extensions
+  installed by the plugin live here) → if neither exists, the CLI default directory again;
+- When it falls back to the Neovim side it prints one stderr hint (once per process); an explicit
+  `--data-dir` probes nothing and prints nothing.
+
+So running `zedext plugin list` / `zedext dap run <id>` straight from a shell normally sees the
+copy the plugin installed, without passing `--data-dir` by hand; the probe only chooses a
+directory — it never creates, migrates or deletes any installed extension.
+
+## Quick start
+
+```lua
+require("zedext").setup()
+```
+
+Minimal flow:
+
+1. `:ZedExt` (or `<leader>zx`) opens the allowlist, type a keyword to filter;
+2. pick "Install / Update" → download the wasm, verify sha256, unpack into `data_dir`;
+3. pick "Enable" → resolve the LSP command and write `vim.lsp.config("zedext-<id>")`;
+4. open the matching file → the client attaches, completion / diagnostics come from the LSP the
+   extension declared.
+
+The LSP an extension needs must already be on `PATH`: for example install `taplo` before using the
+`toml` extension (`cargo install taplo-cli --locked`). With the LSP missing, `enable` reports
+`lsp_missing` (exit code 6); once installed, `:ZedExt refresh` clears the cache and try again.
+
+## Configuration
+
+Defaults of `require("zedext").setup(opts)` (`lua/zedext/config.lua:4-49`); repeated calls merge
+idempotently:
+
+| option | default | description |
+|---|---|---|
+| `bin` | `nil` | path to `zedext`; `nil` probes `bin/zedext` → `target/release/zedext` → `PATH` |
+| `data_dir` | `nil` | extension install root; `nil` uses `stdpath("data")/zedext` |
+| `conflict` | `"warn"` | clash with an existing `vim.lsp.config["zedext-<id>"]`: `warn` / `skip` / `force` |
+| `lsp_autostart` | `true` | whether to `vim.lsp.enable` right after enabling an extension |
+| `completion` | `true` | completion while typing; `false` touches neither options nor autocmds; steps aside when nvim-cmp / blink.cmp is detected |
+| `auto_enable` | `true` | auto-enable matching `supported` extensions by filetype when a file opens |
+| `picker` | `nil` | `nil` = auto (telescope → fzf-lua → snacks → built-in floating window); or `"telescope"` / `"fzf-lua"` / `"snacks"` / `"builtin"` / `"ui_select"` |
+| `native` | `false` | native language LSP presets: `false` / `true` / table, see "Native presets" |
+| `diagnostics` | `{ pull = {} }` | extension ids whose client must pull diagnostics, see "Pull diagnostics" |
+| `colors` | `false` | colorscheme: `false` / `"theme name"` / `true` to follow Zed / table, see "Theme" |
+| `keymaps` | three `<leader>z*` + seven `lsp` | keymaps, see "Keymaps"; `false` turns all off |
+
+`keymaps.lsp` defaults to `{ references = "grr", code_action = "gra" }`; the other LSP keymaps
+(`gd` / `gD` / `K` / `gl` / `<C-s>`) are fixed. `theme` / `zed_data` / `config_dir` in the `colors`
+table are defined at `lua/zedext/colors.lua:22`.
+
+Example:
+
+```lua
+require("zedext").setup({
+  data_dir = vim.fs.joinpath(vim.fn.stdpath("data"), "zedext"),
+  conflict = "skip",
+  picker = "fzf-lua",
+  auto_enable = false,
+  keymaps = {
+    lsp = { references = false }, -- don't bind grr
+  },
+  diagnostics = { pull = { "csharp" } },
+  colors = { theme = true, zed_data = "/mnt/data/zed" },
+})
+```
+
+## Language support: `zedext plugin`
+
+Installing extensions, installed versions and the status of required LSPs all belong to
+`zedext plugin`; MCP and DAP are unrelated.
+
+### `zedext plugin list`
+
+```console
+$ zedext plugin list
+id             name             status     installed  needs LSP              local
+emmylua        EmmyLua          pending    -          emmylua_ls            ✗
+zig            Zig              pending    -          zls                   ✗
+toml           TOML             supported  -          taplo                 /home/dng/.local/bin/taplo
+php            PHP              supported  -          intelephense          /home/dng/.local/bin/intelephense
+ruby           Ruby             supported  -          ruby-lsp              /home/dng/.local/bin/ruby-lsp
+csharp         C#               supported  -          csharp-ls             /home/dng/.local/bin/csharp-ls
+lua            Lua              pending    -          lua-language-server   /home/dng/.local/bin/lua-language-server
+```
+
+(The output above comes from a data_dir with no extensions installed yet, so `installed` is all
+`-`.)
+
+- `installed`: the version actually present in that data_dir, `-` means not installed;
+- `needs LSP`: the allowlist's `needs_lsp_binary`; `local` is the absolute path resolved on
+  `PATH`, `✗` means not found (this command downloads nothing);
+- `--json`: adds `installed` (a version string or `null`) and `lsp: { binary, path }` on top of the
+  original fields; the original fields are unchanged, for the plugin and scripts.
+
+`status` values: `pending` (awaiting admission, **must not be called "supported" in public**),
+`supported` (completion + diagnostics loop verified against a real LSP), `rejected` (tested and
+incompatible).
+
+### `zedext plugin install <id>`
+
+```console
+$ zedext plugin install csharp --data-dir ~/.local/share/nvim/zedext
+installed /home/dng/.local/share/nvim/zedext/extensions/csharp/1.3.0
+LSP csharp-ls: /home/dng/.local/bin/csharp-ls
+```
+
+Downloads `https://api.zed.dev/extensions/<id>/download` → verifies sha256 → unpacks into
+`<data_dir>/extensions/<id>/<version>/`. An LSP missing from `PATH` does not upgrade to a failure
+(the extension really is installed, exit code stays 0); it only reports which binary is missing and
+the command to check it.
+
+When `archive_sha256` is empty it only prints the measured value and exits 0; fill it in and rerun
+to unpack:
+
+```console
+$ zedext plugin install <id>
+Downloading https://api.zed.dev/extensions/<id>/download
+sha256 <64 hex digits>
+archive_sha256 for <id> in support.toml is empty; the measured value has been printed — fill it in and rerun install to unpack.
+```
+
+### `zedext plugin check <id>`
+
+Admission self-check: is the LSP there, can the extension resolve a command.
+
+```console
+$ zedext plugin check csharp --data-dir ~/.local/share/nvim/zedext
+{"command":"/home/dng/.local/bin/csharp-ls","id":"csharp","ok":true}
+```
+
+The old names `list` / `install` / `verify` are kept until 1.0; they print a one-line migration
+hint to stderr, and `--help` only shows `plugin`.
+
+### The LSP an extension needs: install it yourself
+
+| extension | status | required LSP |
+|---|---|---|
+| `toml` | supported | `taplo` (`cargo install taplo-cli --locked`) |
+| `php` | supported | `intelephense` (`npm i -g intelephense`) |
+| `ruby` | supported | `ruby-lsp` (`gem install ruby-lsp`) |
+| `csharp` | supported | `csharp-ls` (`dotnet tool install -g csharp-ls`) + .NET SDK; the project must contain a `.csproj` / `.sln` |
+| `emmylua` / `zig` / `lua` | pending | the corresponding `emmylua_ls` / `zls` / `lua-language-server`, not yet admitted |
+
+## MCP: for agents
+
+`zedext mcp` starts a stdio MCP server that exposes LSP definition / references / hover /
+diagnostics to agents, **no Neovim needed**. Prerequisites: the extension is installed,
+`zedext plugin check <id>` passes, `--data-dir` points at the right place.
+
+```console
+$ zedext mcp --help
+$ zedext mcp --data-dir ~/.local/share/nvim/zedext
+```
+
+Client configuration (standard `mcpServers` shape):
+
+```json
+{
+  "mcpServers": {
+    "zedext": {
+      "command": "zedext",
+      "args": ["mcp", "--data-dir", "/home/me/.local/share/nvim/zedext"]
+    }
+  }
+}
+```
+
+Four tools, all taking `{ file, line, column }` (1-based, `column` in bytes; `diagnostics` only
+needs `file`):
+
+| tool | LSP request it calls |
+|---|---|
+| `definition` | `textDocument/definition` |
+| `references` | `textDocument/references` (including the declaration itself) |
+| `hover` | `textDocument/hover` |
+| `diagnostics` | `textDocument/diagnostic` (pull; push-style servers read the delivered cache) |
+
+- **Frame format**: the MCP stdio transport is **one JSON per line** (JSON-lines), not LSP's
+  `Content-Length` header; we write JSON-lines only and accept both when reading.
+- Language servers are started lazily per "client + project root" and reused; on stdin EOF all
+  child processes are closed before exiting.
+- `definition` / `references` / `hover` wait up to 3 s and retry when the first query on a cold
+  server is empty (2 attempts, 1.5 s apart); `diagnostics` has a 30 s budget (read the
+  `publishDiagnostics` cache first, pull only if empty).
+- When the extension is missing it offers two ways out: install into the current `--data-dir`, or
+  point `--data-dir` at the Neovim side `stdpath("data")/zedext`.
+
+`--lsp` is a **debug footnote**: skip extension resolution and hand the command straight to this
+MCP process (`zedext mcp --lsp "csharp-ls"`); it affects this process only and is not an
+installation method.
+
+## Debugging (DAP)
+
+`zedext dap` has two entry points: `zedext dap <id>` only resolves the adapter launch command the
+extension declares (starts no process), `zedext dap run` really runs one debug session. Neither is
+an interactive debugging UI.
+
+### Resolve the adapter command only: `zedext dap <id>`
+
+`zedext dap` resolves the debug adapter the extension declares (`[debug_adapters.*]`, falling back
+to file names under `debug_adapter_schemas/*.json`); **resolves only — starts no process, opens no
+connection**.
+
+```sh
+zedext dap <id> --worktree <root> \
+  [--adapter <name>] [--config '<json>'] [--adapter-path <exe>] [--json]
+```
+
+- `--adapter` defaults to the first adapter the extension declares;
+- `--config` defaults to `{"request":"launch","program":"","args":[],"cwd":"<worktree>"}`;
+- In `get-dap-binary` the extension **only honours** an adapter path given through
+  `user-installed-path`; without it the extension downloads from GitHub (unsupported by the host).
+  So the CLI by default looks the adapter name up on `PATH` once, or you pass `--adapter-path`
+  explicitly;
+- Failure to resolve is `dap_unavailable` (exit code 7); on success `--json` prints
+  `{ command, arguments, envs, cwd, connection, requestArgs }`.
+
+Example: the csharp extension declares `netcoredbg`; with it installed locally:
+
+```sh
+zedext dap csharp --worktree . --adapter netcoredbg --adapter-path ~/.local/bin/netcoredbg --json
+```
+
+### Run a debug session: `zedext dap run`
+
+The use case is **one-shot batch**: set breakpoints → run to them → print the stack and locals →
+exit, with the exit code saying whether there is a snapshot. It serves agent-style loops (edit code
+→ run → stop at a breakpoint and look at variables → edit again), not a UI for stepping by hand:
+sessions do not survive across commands, there is no continue / step-in / breakpoint add or remove.
+For interactive debugging use nvim-dap; this plugin does not provide it.
+
+#### Parameters
+
+| argument | why it is needed |
+|---|---|
+| `--break <file>:<line>` | Breakpoints must all be given before the session starts (an adapter only allows setting them after the `initialized` event), and a run never adds breakpoints interactively; repeatable, relative paths resolve against `--worktree` |
+| `--steps <N>` | After stopping at a breakpoint, step N times automatically before taking the snapshot, saving the "stop once, run again" loop; if the program ends within N steps that is a normal exit (`state: running`) |
+| `--print <expression>` | The variables list is one level deep, so it cannot show results like `len(values)`; repeatable, each one is one REPL evaluation |
+| `--adapter-cmd <command>` | Use an existing adapter directly: given this, no extension resolution happens and the extension need not be installed (the `zedext dap run <id>` path requires `zedext plugin install` first); split shell-style, paired quotes work |
+| `--config <JSON>` | For `attach` or extra launch parameters (`cwd`, `args`, `env`…); the `request` field selects launch/attach, the other fields go to the adapter unchanged |
+| `--program <path>` | Overrides `program` from `--config`; `launch` needs a program under debug, missing it is a usage error (exit code 2) |
+| `--timeout <seconds>` | Total timeout of the whole session (default 30), kills the adapter when it fires; leave headroom for slow starters, and it is the agent-side anti-hang backstop |
+| `--json` | Structured output that scripts/agents parse directly: `state` + `adapter` + `stop` / `stack` / `variables` / `prints` |
+
+#### Example 1: text mode (stopped at a breakpoint)
+
+Prepare a debuggable program and debugpy (`python -m venv <venv> && <venv>/bin/pip install debugpy`):
+
+```python
+# sample.py
+def add(a, b):
+    total = a + b
+    return total
+
+
+def main():
+    values = [1, 2, 3]
+    total = sum(values)
+    result = add(total, 5)
+    print("result:", result)
+
+
+main()
+```
+
+```console
+$ cd /tmp/dap-demo
+$ zedext dap run --adapter-cmd "$VENV/bin/python -m debugpy.adapter" \
+    --program sample.py --break sample.py:2 --worktree .
+Adapter: /home/dng/.cache/zedext-dap-probe/venv/bin/python -m debugpy.adapter
+Stopped at /tmp/dap-demo/sample.py:2 (breakpoint)
+Stack:
+  #0 add  /tmp/dap-demo/sample.py:2
+  #1 main  /tmp/dap-demo/sample.py:9
+  #2 <module>  /tmp/dap-demo/sample.py:13
+Locals:
+  a = 6 (int)
+  b = 5 (int)
+$ echo $?
+10
+```
+
+Replace `$VENV` with your own venv path. Paths in the output are the absolute paths the adapter
+reports.
+
+#### Example 2: `--json` (same run, structured)
+
+```console
+$ zedext dap run --adapter-cmd "$VENV/bin/python -m debugpy.adapter" \
+    --program sample.py --break sample.py:2 --worktree . --json
+{
+  "adapter": {
+    "command": "/home/dng/.cache/zedext-dap-probe/venv/bin/python -m debugpy.adapter"
+  },
+  "stack": [
+    {
+      "file": "/tmp/dap-demo/sample.py",
+      "function": "add",
+      "line": 2
+    },
+    {
+      "file": "/tmp/dap-demo/sample.py",
+      "function": "main",
+      "line": 9
+    },
+    {
+      "file": "/tmp/dap-demo/sample.py",
+      "function": "<module>",
+      "line": 13
+    }
+  ],
+  "state": "stopped",
+  "stop": {
+    "file": "/tmp/dap-demo/sample.py",
+    "function": "add",
+    "line": 2,
+    "reason": "breakpoint"
+  },
+  "variables": [
+    {
+      "name": "a",
+      "type": "int",
+      "value": "6"
+    },
+    {
+      "name": "b",
+      "type": "int",
+      "value": "5"
+    }
+  ]
+}
+$ echo $?
+10
+```
+
+`stack` / `variables` appear only when `stopped`; `prints` appears only when `--print` is given.
+
+#### Example 3: `--steps` + `--print` (step twice, then evaluate)
+
+Stop at `sample.py:7` (where `values` is not assigned yet), step 2 times to line 9, then evaluate:
+
+```console
+$ zedext dap run --adapter-cmd "$VENV/bin/python -m debugpy.adapter" \
+    --program sample.py --break sample.py:7 --steps 2 \
+    --print 'values' --print 'total' --print 'len(values)' --print 'values[9]' \
+    --worktree .
+Adapter: /home/dng/.cache/zedext-dap-probe/venv/bin/python -m debugpy.adapter
+Stopped at /tmp/dap-demo/sample.py:9 (breakpoint)
+Stack:
+  #0 main  /tmp/dap-demo/sample.py:9
+  #1 <module>  /tmp/dap-demo/sample.py:13
+Locals:
+  total = 6 (int)
+  values = [1, 2, 3] (list)
+values = [1, 2, 3] (list)
+total = 6 (int)
+len(values) = 3 (int)
+values[9] = evaluation failed: Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+  IndexError: list index out of range
+(13)
+$ echo $?
+10
+```
+
+Two visible behaviours: `values` as a list only gets a one-line summary (elements are not
+expanded); a failed evaluation of `values[9]` **does not affect** the exit code or the first three
+prints — the error lands only on that entry (`prints[].error` in `--json`).
+
+With no breakpoint, or `--steps` running the program to the end, there is no snapshot but it is not
+an error:
+
+```console
+$ zedext dap run --adapter-cmd "$VENV/bin/python -m debugpy.adapter" --program sample.py --worktree .
+Adapter: /home/dng/.cache/zedext-dap-probe/venv/bin/python -m debugpy.adapter
+Program finished without stopping at a breakpoint
+$ echo $?
+0
+
+$ zedext dap run --adapter-cmd "$VENV/bin/python -m debugpy.adapter" \
+    --program sample.py --break sample.py:13 --steps 1 --worktree . --json
+{
+  "adapter": {
+    "command": "/home/dng/.cache/zedext-dap-probe/venv/bin/python -m debugpy.adapter"
+  },
+  "state": "running"
+}
+$ echo $?
+0
+```
+
+#### Exit codes
+
+| code | meaning | what the agent should do |
+|---|---|---|
+| 0 | the program finished: ran to the end (`state: exited`) or `--steps` exhausted (`state: running`) | no snapshot to read; for variables add a breakpoint or raise `--steps` and rerun |
+| 10 | still stopped at a breakpoint, `state: stopped` with stack and variables | read `stop` / `stack` / `variables` / `prints`, edit the code and rerun |
+| 7 | adapter unavailable: the command won't start, the extension is not installed, the extension declares no `debug_adapters` | install the adapter or change `--adapter-cmd`; retrying the same command is pointless |
+| 3 | timeout, or a bad protocol frame/response (the adapter answered `success: false`) | for a timeout raise `--timeout`; for protocol errors read "adapter stderr" at the end of stderr |
+| 2 | bad arguments: `--break` is not `<file>:<line>`, `--config` is not a JSON object, `request` is not launch/attach, `program` is missing | fix the arguments and rerun |
+
+#### Three semantics worth knowing
+
+- **`--steps` runs first, `--print` after**: step N times with `next` to the new location, then take
+  the snapshot and evaluate on that frame; so prints see the state after stepping.
+- **`--print` expressions go to the adapter verbatim**: debugpy interprets them as Python, dlv as
+  Go; the CLI does not translate or rewrite anything. A failed evaluation is not fatal: the error
+  goes into `prints[].error` (text mode prints "evaluation failed: …"), the other prints and the
+  exit code are unaffected.
+- **`variables` is one level only**: the scope is picked from "name is `Locals`" → "`presentationHint`
+  is `locals`" → "the first", and only that level's variables are listed: the value string is the
+  adapter's summary (`[1, 2, 3]`), the `(list)` after it is DAP's `type` field; members are not
+  expanded recursively — that keeps the output from growing from 2 KB to 8 KB.
+
+#### How to make a language debuggable
+
+| language | adapter | install | `--adapter-cmd` |
+|---|---|---|---|
+| C# | netcoredbg | unpack [netcoredbg releases](https://github.com/Samsung/netcoredbg/releases) into `PATH` | `netcoredbg --interpreter=vscode` |
+| Rust / C / C++ | lldb-dap | ships with the LLVM toolchain (`lldb-dap`); or the `lldb-dap` bundled with the codelldb extension | `lldb-dap` |
+| Go | dlv | `go install github.com/go-delve/delve/cmd/dlv@latest` | see below |
+| Python | debugpy | `python -m venv <venv> && <venv>/bin/pip install debugpy` | `<venv>/bin/python -m debugpy.adapter` |
+
+- The transport is **stdio only**: the adapter must exchange `Content-Length` frames on
+  stdin/stdout. dlv's `dap` subcommand listens on a TCP port by default (not stdio), so
+  `--adapter-cmd "dlv dap"` gets no frames and eventually times out; this release does not
+  implement a TCP transport.
+- Only debugpy has really been verified locally (1.8.22 / Python 3.14); the other three rows are
+  each tool's documented usage and **have not been run here**.
+- With `--adapter-cmd` given, the extension need not be installed. On the extension-resolution
+  path (`zedext dap run <id>`), the extension requires the adapter to be on `PATH`
+  (`worktree.which`) or declared in the extension schema; otherwise it falls back to downloading
+  from GitHub, which the host does not support, ending in exit code 7.
+
+#### Known limitations
+
+- Sessions do not persist across commands: one `dap run` starts one adapter process and exits when
+  done (after `disconnect` it closes stdin and kills it if it has not exited within 2 s). No
+  continue, step-in, breakpoint add/remove, variable expansion — those need an interactive
+  frontend.
+- `zedext dap run <id>` without `--data-dir` falls back as described in "How `data_dir` is chosen":
+  use the CLI default directory if it has `extensions/`, otherwise the plugin side
+  `stdpath("data")/zedext` with a one-line stderr hint. On this machine the plugin side has csharp
+  installed but not `netcoredbg`, so it fails at the adapter (not "extension not installed"):
+
+  ```console
+  $ zedext dap run csharp --program sample.py --worktree .
+  Hint: no --data-dir given, using the Neovim-side extension directory /home/dng/.local/share/nvim/zedext (extensions installed by the plugin live here)
+  Error: dap_unavailable: adapter netcoredbg unavailable: the extension requires the host to provide github.latest-github-release (not implemented in this release); no executable named netcoredbg found on PATH — put it on PATH or point --adapter-path at it
+  You can also pick the debug adapter command directly with --adapter-cmd
+  $ echo $?
+  7
+  ```
+- After `--steps` the `stop.reason` is still **the reason of the first** stop (`breakpoint` in the
+  example) and is not updated by stepping; `stop.file` / `stop.line` / `stack` are the current
+  frame.
+
+## Theme: Zed → Neovim colors
+
+Maps `style.syntax` (39 tokens) and the `editor.*` UI colors of Zed theme JSON onto Neovim
+highlights: classic syntax groups, treesitter captures (`@keyword` / `@function` / `@type` …), LSP
+semantic groups (`@lsp.type.*`), base UI (`Normal` / `LineNr` / `Pmenu` / `Diagnostic*` …). Alpha in
+`#rrggbbaa` is dropped (Neovim only understands `#rrggbb`); `font_style` italic / bold is carried
+over.
+
+Theme sources (`lua/zedext/colors.lua`):
+
+- `<zed_data>/extensions/installed/*/themes/*.json` (default `~/.local/share/zed`);
+- `<config_dir>/themes/*.json` and `<config_dir>/settings.json` (default `~/.config/zed`).
+
+Usage:
+
+```lua
+require("zedext").setup({ colors = false })                  -- default: leave the current colors alone
+require("zedext").setup({ colors = "LazyVim Moon" })         -- apply this theme at startup
+require("zedext").setup({ colors = true })                   -- follow Zed's current theme
+require("zedext").setup({ colors = {                          -- table form: override directories
+  theme = true,
+  zed_data = "/mnt/data/zed",
+  config_dir = "/mnt/config/zed",
+} })
+```
+
+```vim
+:ZedExt colors                 " list all themes in a floating window, pick to apply
+:ZedExt colors LazyVim Moon    " apply directly
+```
+
+After applying, `vim.g.colors_name = the theme name lowercased with hyphens` (e.g.
+`lazyvim-moon`), and a `ColorScheme` event is broadcast. The plugin does not take over treesitter:
+Neovim 0.12 turns treesitter highlighting off by default, enable it in your own config.
+
+## Keymaps
+
+`setup()` creates three default keymaps (all with `desc`):
+
+| key | effect |
+|---|---|
+| `<leader>zx` | extension list (install / enable / disable) |
+| `<leader>zr` | clear the resolution cache |
+| `<leader>zh` | `:checkhealth zedext` |
+
+When LSP attaches to a buffer it adds seven buffer-local mappings:
+
+| key | effect |
+|---|---|
+| `gd` | go to definition |
+| `gD` | go to declaration |
+| `K` | hover docs |
+| `gl` | diagnostics floating window |
+| `<C-s>` | function signature |
+| `gra` | code actions (floating window, Chinese annotations) |
+| `grr` | references list (floating window) |
+
+- An existing mapping with the same name is skipped (`K` is usually mapped by Neovim itself); but
+  `gra` / `grr` are Neovim built-in default mappings, so the built-ins are overridden by the
+  plugin while ones the user `set` are kept.
+- When a focusable floating window (`K` / `gl`) appears, the plugin adds buffer-local
+  `<Esc>` / `q` / `<C-c>` to the buffer current at that moment; with no floating window it passes
+  them through unchanged.
+- Turn off the whole group: `setup({ keymaps = { lsp = false } })`;
+- Touch only references / code actions:
+
+```lua
+setup({ keymaps = { lsp = { references = false } } })       -- unbind grr
+setup({ keymaps = { lsp = { references = "gr" } } })        -- rebind (gr is a prefix, needs timeoutlen)
+setup({ keymaps = { lsp = { code_action = false } } })      -- unbind gra
+setup({ keymaps = { lsp = { code_action = "ga" } } })       -- rebind gra
+```
+
+- Turn off everything: `setup({ keymaps = false })`; change one entry:
+
+```lua
+setup({ keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } } })
+```
+
+Keymaps are only created in `setup()` and repeated calls are idempotent; `plugin/zedext.lua` never
+overrides user mappings when it loads.
+
+### References list and code actions
+
+- `grr`: references / calls of the symbol under the cursor, each line `relative/path:line: code`,
+  definitions first, the rest sorted by file → line number; `↑`/`↓` (or `<C-n>`/`<C-p>`) move,
+  `<CR>` jumps and closes, `<Esc>`/`<C-c>`/`q` closes. With no LSP client or no references it only
+  notifies instead of opening an empty window.
+- `gra`: list of code actions, each line `Chinese annotation (the server's English name)`; disabled
+  actions are marked "(unavailable)". Execution (apply / resolve / disabled) goes entirely through
+  Neovim's original logic; the dictionary lives in `lua/zedext/code_action.lua`, you can extend or
+  trim it yourself.
+
+## Auto-enable
+
+`setup()` installs a `FileType` autocmd by default: when a file opens it resolves and enables the
+matching `supported` extension by the `filetypes` it declares, so startup no longer spawns
+everything. Each extension is resolved at most once per session (success and failure are both
+recorded), a failure is reported only once; filetypes no extension claims (`text` / `markdown` …)
+spawn no child process at all, and `pending` / `rejected` extensions are never auto-enabled. After
+installing an LSP, `:ZedExt refresh` (or `<leader>zr`) resets the failure records and retries.
+
+Disable with `setup({ auto_enable = false })`; manual `:ZedExt` enable / disable still works.
+
+`enable(id)` immediately attaches to already-open matching buffers, no `:e` needed. `root_dir`
+searches upward from the buffer for `.git` / `Cargo.toml` / `composer.json` / `Gemfile` /
+`package.json`, falls back to the file's own directory, and finally to cwd.
+
+## Native presets
+
+Auto-enable only translates Zed extensions. Go / Rust / TypeScript and the like are Zed built-in
+languages with no marketplace extension; the plugin ships a separate built-in preset table
+(`lua/zedext/native.lua`) — present means wired up, missing is skipped automatically, **off by
+default**:
+
+| client | command | filetypes |
+|---|---|---|
+| `gopls` | `gopls` | `go` / `gomod` / `gowork` / `gotmpl` |
+| `rust_analyzer` | `rust-analyzer` | `rust` |
+| `ts_ls` | `typescript-language-server --stdio` | `javascript` / `javascriptreact` / `typescript` / `typescriptreact` |
+| `vue_ls` | `vue-language-server --stdio` | `vue` |
+| `yaml_ls` | `yaml-language-server --stdio` | `yaml` |
+| `jsonls` | `vscode-json-language-server --stdio` | `json` / `jsonc` |
+| `cssls` | `vscode-css-language-server --stdio` | `css` / `scss` / `less` |
+
+```lua
+setup({ native = true })                                  -- turn on everything installed here
+setup({ native = { go = true, rust = false } })           -- pick by language / client name
+setup({ native = { gopls = { cmd = { "/opt/gopls" } } } }) -- override fields such as the command
+```
+
+Only presets whose executable exists get `vim.lsp.config` + `vim.lsp.enable`; a client of the same
+name that the user already configured is never overwritten.
+
+## Completion (on by default)
+
+LSP candidates used to stop at the "data layer": `vim.lsp.completion.enable` was never called and
+0.12's `'autocomplete'` defaults off, so typing popped nothing. `setup()` now wires it up itself
+(`lua/zedext/completion.lua`):
+
+- **0.12**: turn on `'autocomplete'`, append the missing
+  `menu` / `menuone` / `noselect` / `popup` to `'completeopt'`, append `o` to `'complete'` so every
+  character asks omnifunc once — **typing ordinary letters pops up**, the candidate window floats at
+  the cursor, no leading `.` needed.
+- **0.11**: there is no `'autocomplete'` (writing it gives `E539` / `Unknown option`), so it only
+  pops on the server's `triggerCharacters`; gopls only triggers on `.`, so **on 0.11 it is still
+  "dot to pop"**.
+- Both versions call `vim.lsp.completion.enable(true, client.id, bufnr,
+  { autotrigger = true })` on `LspAttach`: snippets expand and `textEdit` / `command` run only when
+  accepted with `<C-y>`.
+- Only **missing entries are appended**, your existing values are never overwritten; `omnifunc` /
+  `completefunc` are left alone (0.12 sets them itself to `v:lua.vim.lsp.omnifunc` on attach).
+
+Usage: type to get candidates → `<C-n>` / `<C-p>` to move up/down → `<C-y>` to accept (`<CR>` does
+not work, built-in completion only accepts `<C-y>`); `<C-e>` closes the popup and you keep typing.
+
+- Turn off: `setup({ completion = false })`; the three options `'autocomplete'` / `'completeopt'` /
+  `'complete'` and the autocmd are all left alone.
+- With **nvim-cmp** or **blink.cmp** installed it steps aside: if `vim.fn.exists(":CmpStatus") == 2`
+  or `require("blink.cmp")` succeeds it skips taking over and only logs one debug message; for
+  lazy.nvim setups that load at `InsertEnter`, it checks again on the first insert-mode entry and
+  restores the options it changed once it detects one.
+
+## Pull diagnostics
+
+Some LSPs only do pull diagnostics (e.g. `csharp-ls`): the server dynamically registers
+`textDocument/diagnostic`, and once the client advertises that capability it no longer pushes; but
+Neovim clients advertise the capability without accepting dynamic registration, so
+`server_capabilities` has no `diagnosticProvider` — the result is neither push nor pull.
+
+The plugin adds a channel: for extensions listed in `diagnostics.pull`, after attach it sends
+`textDocument/diagnostic` proactively through the low-level `client:request` (which skips
+capability checks) and hands the report to `vim.lsp.diagnostic.on_diagnostic`. Triggers: after
+`$/progress` reports end, after `BufWritePost` / `TextChanged` (500 ms debounce), and once right
+after attach (empty cold-start reports are re-pulled with a 2 s bound, at most 6 times), carrying
+`previousResultId`.
+
+Empty by default, so push-style servers (taplo / intelephense / ruby-lsp) are not pulled extra.
+csharp must be enabled explicitly:
+
+```lua
+require("zedext").setup({ diagnostics = { pull = { "csharp" } } })
+```
+
+## Lua API
+
+```lua
+local zedext = require("zedext")
+zedext.install(id)                 -- install / update an extension
+zedext.enable(id, { settings })    -- resolve and write vim.lsp.config("zedext-<id>")
+zedext.disable(id)                 -- disable
+zedext.list_extensions()           -- allowlist array
+zedext.resolve(id, worktree)       -- host resolution result
+zedext.refresh()                   -- clear the resolve cache
+zedext.explain_error(err, ext)     -- turn host errors into plain language
+require("zedext.picker").select(items, opts, on_choice) -- pick any list with the same picker
+```
+
+`resolve` returns on success:
+
+```lua
+{ id, command, args, env = {{k, v}, ...}, init_options,
+  workspace_configuration, abi, extension = { id, version } }
+```
+
+`enable()` assembles `cmd = {command, args...}`, turns `env` into a map, maps
+`workspace_configuration` onto `settings` (user-supplied `settings` are deep-merged over it). The
+`settings` given to `enable` are also passed to `resolve` as `--settings`; the extension's
+`get-settings` reads them in Zed's `LspSettings` shape.
+
+## CLI cheatsheet
+
+```console
+zedext plugin list [--json] [--data-dir P]
+zedext plugin install <id> [--data-dir P]
+zedext plugin check <id> [--worktree P] [--data-dir P]
+zedext resolve <id> --worktree <root> [--json] [--settings J]
+zedext dap <id> --worktree <root> [--adapter N] [--config J] [--adapter-path P] [--json]
+zedext dap run [--break F:L]… [--steps N] [--print E]… [--adapter-cmd CMD] \
+              [--program P] [--config J] [--timeout S] [--json] [ID]
+zedext mcp [--data-dir P] [--lsp CMD] [--settings J]
+```
+
+`--settings` accepts inline JSON or `@<file path>`. Exit codes:
+
+| code | meaning |
+|---|---|
+| 0 | success |
+| 2 | usage error / extension not in the allowlist / embedded allowlist corrupt |
+| 3 | ABI unsupported / wasm instantiation or call failed |
+| 4 | download, sha256 verification or unpack failed / extension not installed |
+| 5 | the extension asks the host to download the LSP (not supported in v1) |
+| 6 | LSP binary not on `PATH` |
+| 7 | debug adapter could not be resolved |
+| 10 | `zedext dap run` ended while still stopped at a breakpoint (snapshot available) |
+
+## Troubleshooting
+
+- **`requires_download` (exit code 5)**: the extension asks the host to download the LSP or other
+  files for it; not implemented in this release. Install the `needs_lsp_binary` into `PATH`
+  yourself, then `:ZedExt refresh`; if the extension puts the download on its required path (e.g.
+  `lua` 0.1.11), changing versions doesn't help either and it stays `pending`.
+- **`lsp_missing` (exit code 6)**: `command` is not on `PATH`. Install it and retry; the `local`
+  column of `zedext plugin list` shows the resolution result directly.
+- **`unsupported_abi` (exit code 3)**: the ABI the extension declares is outside `0.6.0–0.7.0`.
+- **sha256 mismatch (exit code 4)**: the download was truncated or rewritten by a proxy; delete
+  that extension directory and install again.
+- **`zedext` says the extension is not installed while the plugin has it**: the CLI default
+  directory `~/.local/share/zedext` is checked first, and if it has `extensions/` there is no
+  fallback to the plugin side. Either delete that old directory or pass
+  `--data-dir ~/.local/share/nvim/zedext` explicitly; on fallback stderr tells you which directory
+  was used.
+- **Allowlist changes don't take effect**: `support.toml` is embedded at compile time; only after
+  `cargo build --release -p zedext-cli` rebuilds does it count.
+- **csharp has no diagnostics**: it uses pull by default, needs
+  `setup({ diagnostics = { pull = { "csharp" } } })`; and the project must contain a `.csproj` /
+  `.sln`, a single `.cs` file won't work.
+- **Opening a file does nothing**: run `:ZedExt info` first to see the current filetype, the
+  matched extension and attached clients, then `:checkhealth zedext` for the CLI, `data_dir` and
+  required LSPs.
+- **Clashes with nvim-lspconfig**: by default it only `warn`s and does not overwrite; use
+  `conflict = "force"` to force overwrite.
+
+## Host boundaries
+
+- Only extensions declaring ABI `0.6.0–0.7.0` are supported (0.0.x and 0.8.0 are rejected
+  outright);
+- Only "LSP already on `PATH`" is supported: extensions that ask for automatic download return
+  `requires_download`;
+- Does not download LSPs; does not run grammars (Zed archives contain tree-sitter wasm); does not
+  use nodejs-wrapped extensions; does not use context servers / slash commands; DAP's `dap <id>`
+  only resolves the launch command, `dap run` starts one adapter process per debug session and
+  exits when done — nothing stays resident;
+- Does not read Zed's own settings files; settings only echo back the JSON the user passed
+  (`resolve --settings` / `enable(id, { settings = … })`).

@@ -243,19 +243,89 @@ Zed 扩展 manifest 能声明的类别（`zed/crates/extension/src/extension_man
 
 需要两样东西：**Lua 插件** + **`zedext` CLI 二进制**。
 
-### 1. 插件（用管理器装，不手动拷目录）
+### 1. 插件（任选一种装法）
 
-lazy.nvim（上面「快速开始」里的完整片段）、[vim.pack](https://neovim.io/doc/user/pack.html)、
-mini.deps、packer 都行——本插件只依赖 Neovim 自带的 `vim.lsp.config`，**没有 Lua 依赖**。
-插件目录必须在 `runtimepath` 里，CLI 探测按 `<插件目录>/bin/zedext` → `<插件目录>/target/release/zedext`
-→ `PATH` 里的 `zedext`（`vim.fn.exepath`）顺序找，都没命中就报「找不到 zedext CLI」。
+本插件只依赖 Neovim 自带的 `vim.lsp.config`，**没有 Lua 依赖**；`config.lua` 用 `debug.getinfo`
+定位自己所在的目录，再按 `<插件目录>/bin/zedext` → `<插件目录>/target/release/zedext` →
+`PATH` 里的 `zedext`（`vim.fn.exepath`）找 CLI。所以**装在哪、谁装的都行**，不用手设 `bin`
+（除非二进制既不在插件目录、也不在 `PATH`）。
 
-用 `vim.pack`（Neovim 0.12+）的话：
+两个共同的坑：
+
+1. **不写 `init.lua` 也能用**：`plugin/zedext.lua` 启动时已注册 `:ZedExt` 与默认行为，
+   `require("zedext").setup({})` 只是可选配置（改 `data_dir`、关功能、换键位）。零配置用户不必调它。
+2. **调了 `setup()` 就要让它赶在第一次 `FileType` 之前**：`FileType` autocmd 在 `setup()` 里装。
+   用管理器时别 lazy-load 到 `event = "VeryLazy"` 之后，否则打开的第一个文件不会被自动启用。
+
+#### A. 纯 clone 进 `start/`（零配置，任何 Neovim 版本）
+
+```sh
+git clone https://github.com/dalingng/neovim-zedext \
+  ~/.local/share/nvim/site/pack/plugins/start/neovim-zedext
+```
+
+`site/pack/<任意名>/start/` 下的包启动时自动进 `runtimepath` 并 source 它的 `plugin/`，
+所以 `init.lua` 里**什么都不用写**——装完直接开 Neovim 就有 `:ZedExt`。
+
+#### B. Neovim 0.12+ 内置 `vim.pack`
 
 ```lua
 vim.pack.add({ { src = "https://github.com/dalingng/neovim-zedext" } })
+```
+
+插件目录 `stdpath("data")/site/pack/core/opt/neovim-zedext`；要配置就再加
+`require("zedext").setup({})`。
+
+> A 与 B 在 `tests/lua/e2e-install-methods.lua` 里真装过：临时 `XDG_DATA_HOME` + 空
+> `XDG_CONFIG_HOME` 启动，断言 `:ZedExt` 已注册、`plugin_root()` 指向装出来的目录。
+
+#### C. lazy.nvim
+
+```lua
+return {
+  "dalingng/neovim-zedext",
+  config = function()
+    require("zedext").setup({})
+  end,
+}
+```
+
+插件目录 `~/.local/share/nvim/lazy/neovim-zedext`；完整片段见「快速开始」。
+
+#### D. mini.deps
+
+```lua
+local MiniDeps = require("mini.deps")
+MiniDeps.add({ source = "dalingng/neovim-zedext" })
 require("zedext").setup({})
 ```
+
+插件目录 `stdpath("data")/site/pack/deps/opt/neovim-zedext`。
+
+#### E. vim-plug
+
+```vim
+call plug#begin()
+Plug 'dalingng/neovim-zedext'
+call plug#end()
+
+lua require("zedext").setup({})
+```
+
+插件目录 `~/.local/share/nvim/plugged/neovim-zedext`（`plug#begin('~/.vim/plugged')` 可改）。
+
+#### F. dein.vim
+
+```vim
+call dein#add('dalingng/neovim-zedext')
+```
+
+插件目录 `~/.cache/dein/repos/github.com/dalingng/neovim-zedext`；要配置就加
+`lua require("zedext").setup({})`。
+
+> 验证范围：A、B 真装过；C（lazy.nvim）是本仓库一直主推的装法；C/D 的 Lua 片段在
+> `tests/lua/e2e-install-methods.lua` 里用 `loadstring` 解析过；E/F 的 vimscript 是人工核对，
+> 本机没真跑——插件与包管理器无关，`:ZedExt` 不依赖它们。
 
 ### 2. CLI（预编译二进制）
 

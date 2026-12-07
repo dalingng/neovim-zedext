@@ -11,6 +11,32 @@ neovim-zedext 把 Zed 的语言类扩展（wasm）翻译成 Neovim 的 LSP 配�
 
 ## 安装
 
+先装插件，再装 `zedext` CLI（插件不带二进制）。
+
+### 插件怎么装（任选一种，前两种不需要任何管理器）
+
+插件只依赖 Neovim 自带的 `vim.lsp.config`，装在哪都行——CLI 是插件**按自己所在的目录**去找的：
+`<插件目录>/bin/zedext` → `<插件目录>/target/release/zedext` → `PATH` 里的 `zedext`（`vim.fn.exepath`）。
+所以不用手设 `bin`，除非二进制既不在插件目录、也不在 `PATH`。
+
+**零配置就能用**：`plugin/zedext.lua` 启动时已注册 `:ZedExt` 与默认行为，`setup({})` 只是可选配置
+（改 `data_dir`、关功能、换键位）。不调它也能用；调了它就得让它赶在第一次 `FileType` 之前跑
+（别 lazy-load 到 `event = "VeryLazy"` 之后）。
+
+| 方式 | 命令 / 片段 | 插件目录 |
+|---|---|---|
+| A. 纯 clone 进 `start/` | `git clone <repo> ~/.local/share/nvim/site/pack/plugins/start/neovim-zedext` | 同上，启动即加载，`init.lua` 不用写 |
+| B. `vim.pack`（0.12+） | `vim.pack.add({ { src = "<repo>" } })` | `stdpath("data")/site/pack/core/opt/neovim-zedext` |
+| C. lazy.nvim | `{ "<repo>", config = function() require("zedext").setup({}) end }` | `~/.local/share/nvim/lazy/neovim-zedext` |
+| D. mini.deps | `MiniDeps.add({ source = "<repo>" })` | `stdpath("data")/site/pack/deps/opt/neovim-zedext` |
+| E. vim-plug | `Plug '<repo>'` | `~/.local/share/nvim/plugged/neovim-zedext` |
+| F. dein.vim | `call dein#add('<repo>')` | `~/.cache/dein/repos/github.com/dalingng/neovim-zedext` |
+
+`<repo>` = `dalingng/neovim-zedext`；每种方式的完整可复制片段见 [README「安装」](../README.md)。
+
+A 与 B 在 `tests/lua/e2e-install-methods.lua` 里真装过；C/D 的 Lua 片段解析过；E/F 的 vimscript
+是人工核对（插件与包管理器无关，`:ZedExt` 不依赖它们）。
+
 ### 一键安装脚本（Linux / macOS）
 
 ```sh

@@ -149,7 +149,7 @@ nvim --headless -u NONE -l tests/lua/run.lua
 
 本机实跑：Neovim 0.12.4 上 182 条 check 全 ok（0.11.6 是 181 条），末行 `PASSED`，退出码 0。
 
-另有六条独立脚本，同样 `nvim --headless -u NONE -l` 跑：
+另有多条独立脚本，同样 `nvim --headless -u NONE -l` 跑：
 
 - `tests/lua/defaults.lua`：默认值锚点——`native` / `colors` 默认开，`colors` 三档
   （`"syntax"` / `false` / `true`）的可观测差异（`nvim_get_hl` 的 `Normal` 变不变），
@@ -170,7 +170,15 @@ nvim --headless -u NONE -l tests/lua/run.lua
   留下原位置，`<C-v>` / `<C-x>` 的分屏方向（`winlayout()`），预览窗的几何与高亮行（宽终端
   右侧、窄终端下方、太小不显示），以及 `grr` 复用同一套预览；LSP 用 `buf_request_all` /
   `get_clients` 桩，不起子进程。
-
+- `tests/lua/git-gutter.lua`：git 显示层的最小闭环——真临时仓库里未改动时 `hunks` 是空表、零 sign，
+  改第 3 行后 `hunks[1]` 是 `change` / `start=3` / `count=1` 且 sign 落在第 3 行，删一行得到
+  `count=0` / `base_start=5` 的 `delete` 且 sign 落在相邻行；非仓库 / 未跟踪 / `git=false` / 缺 git
+  时 `hunks` 是 `nil` 而不是空表、零 sign、零 notify，`:checkhealth zedext` 分别写「已关闭」与缺 git。
+- `tests/lua/git-blame.lua`：行内 blame 与变更文件列表——相对时间四档（刚刚 / 分钟前 / 天前 / 只有作者），
+  光标停下后行末出一条 `virt_text_pos="eol"` 的 extmark、文本是「作者 · 时间」、光标换到另一行换成
+  该行作者、`User ZedextGitUpdate` 后立刻重画且同一时刻只有一条；`inline_blame = false` 与
+  `setup({ git = false })` 时零 extmark、零 git 调用、autocmd 已卸；`:ZedExt git status` 的前缀是
+  `M` / `?`、已暂存条目带括号说明、内置浮窗里再开一次拿到的是新数据。
 - `tests/lua/git-diff.lua`：git 只读查看——真临时仓库里 `]c` / `[c` 的落点（1 → 3 → 15、
   中间行 10 → 15 / 3、最后一处再按不动）、`<leader>zp` 展开的虚拟行文本是 HEAD 侧旧行且
   不改真实行、纯新增 hunk 静默不动、`:ZedExt git diff` 的内容与真 `git diff -- <path>`

@@ -169,7 +169,7 @@ Fixtures:
 
 Measured locally: all 182 checks ok on Neovim 0.12.4 (181 on 0.11.6), last line `PASSED`, exit code 0.
 
-Six more standalone scripts, also run with `nvim --headless -u NONE -l`:
+Several more standalone scripts, also run with `nvim --headless -u NONE -l`:
 
 - `tests/lua/defaults.lua`: default-value anchors — `native` / `colors` are on by default, the
   observable difference between the three `colors` levels (`"syntax"` / `false` / `true`, judged by
@@ -197,7 +197,20 @@ Six more standalone scripts, also run with `nvim --headless -u NONE -l`:
   (right of the list on a wide terminal, below it on a narrow one, hidden when too small), and `grr`
   reusing the same preview; the LSP is stubbed through `buf_request_all` / `get_clients` and starts
   no subprocess.
-
+- `tests/lua/git-gutter.lua`: the smallest closed loop of the git display layer — in a real temporary
+  repository an unmodified file yields an empty `hunks` table and no sign, editing line 3 yields a
+  `change` hunk with `start=3` / `count=1` and a sign on line 3, and deleting one line yields a
+  `delete` hunk with `count=0` / `base_start=5` and a sign on the neighbouring line; outside a
+  repository, for untracked files, with `git=false` and with git missing, `hunks` is `nil` rather
+  than an empty table, with no sign and no notification, and `:checkhealth zedext` prints "disabled"
+  or the missing-git hint respectively.
+- `tests/lua/git-blame.lua`: inline blame and the changed-files list — the four relative-time buckets
+  (just now / minutes / days / author only), one `virt_text_pos="eol"` extmark at the end of the line
+  once the cursor settles whose text reads "author · time", the author following the cursor to another
+  line, an immediate redraw after `User ZedextGitUpdate`, and never more than one extmark at a time;
+  with `inline_blame = false` and with `setup({ git = false })` there are no extmarks, no git calls and
+  the autocmds are gone; `:ZedExt git status` entries carry an `M` / `?` prefix, staged entries say so
+  in parentheses, and opening the built-in float again shows fresh data.
 - `tests/lua/git-diff.lua`: read-only git viewing — in a real temporary repository it pins where
   `]c` / `[c` land (1 to 3 to 15, from the middle line 10 to 15 / 3, and staying put on the last
   change), that the virtual lines expanded by `<leader>zp` carry the `HEAD` side text without touching

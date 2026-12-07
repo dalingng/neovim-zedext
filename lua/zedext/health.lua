@@ -45,10 +45,10 @@ function M.check()
     )
   else
     health.warn(
-      "从未调用 setup()：只有 :ZedExt 命令可用，键位 / 按 filetype 自动启用 / 补全 / native 预设都没接线",
+      "从未调用 setup()：只有 :ZedExt 命令可用，键位 / 按 filetype 自动启用 / 补全 / native 预设 / Zed 配色都没接线",
       {
         'require("zedext").setup({})',
-        "要 Go / Rust / TS 就写 setup({ native = true })（或 native = { go = true } 按需开）",
+        "默认会接上 native 预设（Go / Rust / TS 等，没装的自动跳过）与 Zed 当前配色；不想要就写 setup({ native = false, colors = false })",
       }
     )
   end
@@ -91,7 +91,8 @@ function M.check()
     return
   end
   for _, ext in ipairs(extensions) do
-    if ext.needs_lsp_binary then
+    -- JSON 的 null 解出来是 vim.NIL（在 Lua 里为真），没声明 LSP 的扩展会走到这里。
+    if type(ext.needs_lsp_binary) == "string" then
       if vim.fn.executable(ext.needs_lsp_binary) == 1 then
         health.ok(("%s 依赖的 LSP 已找到：%s"):format(ext.id, ext.needs_lsp_binary))
       else

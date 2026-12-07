@@ -18,13 +18,14 @@ M.defaults = {
   --- 选择器后端：nil 自动（telescope → fzf-lua → snacks → 内置浮窗），
   --- 也可写死 "telescope" | "fzf-lua" | "snacks" | "builtin" | "ui_select"。
   picker = nil,
-  --- 原生语言（Zed 内置、没有扩展的语言）的 LSP 预设：false 默认不开；
-  --- true 全开（装了的），表则按语言 / 客户端名挑，见 native.lua。
-  native = false,
+  --- 原生语言（Zed 内置、没有扩展的语言）的 LSP 预设：默认 true（本机装了的都接上，
+  --- 没装自动跳过）；false 全关，表则按语言 / 客户端名挑，见 native.lua。
+  native = true,
   diagnostics = { pull = {} }, --- 客户端侧主动 pull 诊断的扩展 id（默认空，见 diagnostics.lua）
-  --- 配色：false 默认（不擅自改用户配色）| 主题名 | true 跟随 Zed 当前主题 |
-  --- 表 = { theme = <上面三种之一>, zed_data, config_dir }，见 colors.lua。
-  colors = false,
+  --- 配色：默认 "syntax"（只铺 Zed 的语法色，保住终端底色 / 字色）；false 完全不动；
+  --- true 整片 Zed 主题（含背景）；也可以写主题名指定主题。
+  --- 表 = { theme = <上面几种之一>, zed_data, config_dir }，见 colors.lua。
+  colors = "syntax",
   --- 默认键位：setup() 时建立。false 关闭全部；单条设 false 关闭该条；
   --- 也可以只覆盖 rhs / desc。rhs 就是 vim.keymap.set 的第二个参数。
   keymaps = {
@@ -74,7 +75,8 @@ function M.find_bin()
   return nil
 end
 
---- colors 只认四种形状：false（关）、true（跟随 Zed）、主题名、表（表里的 theme 同上）。
+--- colors 只认四种形状：false（关）、true（跟随 Zed）、字符串（"syntax" 只上语法色 /
+--- 主题名）、表（表里的 theme 同上）。
 local function valid_colors(value)
   if value == nil or value == false or value == true or type(value) == "string" then
     return true

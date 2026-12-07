@@ -38,6 +38,11 @@ vim.cmd("runtime! plugin/zedext.lua")
 check(":ZedExt 命令已注册", vim.fn.exists(":ZedExt") == 2)
 
 local zedext = require("zedext")
+-- 默认值（native / colors 默认开）由 tests/lua/defaults.lua 钉死；这套测试验的是各处功能，
+-- 一律把这两个默认开项关掉，免得机器上装了 gopls / Zed 主题时行为跟着机器变。
+local config = require("zedext.config")
+config.defaults.native = false
+config.defaults.colors = false
 local data_dir = vim.fn.tempname() .. "/zedext"
 zedext.setup({
   bin = fake,
@@ -800,12 +805,13 @@ local function base_opts(extra)
   return vim.tbl_extend("force", opts, extra or {})
 end
 
--- ① 默认 false：一个预设都不注册
+-- ① 没配 native（本测试把默认值关掉了，真实默认 true 由 defaults.lua 钉）：
+-- 一个预设都不注册
 reset_lsp_config("gopls")
 enable_calls = {}
 zedext.setup(base_opts())
-check("native 默认 false 时不注册 gopls", vim.lsp.config.gopls == nil)
-check("native 默认 false 时不调 vim.lsp.enable", #enable_calls == 0, vim.inspect(enable_calls))
+check("没配 native 时不注册 gopls", vim.lsp.config.gopls == nil)
+check("没配 native 时不调 vim.lsp.enable", #enable_calls == 0, vim.inspect(enable_calls))
 
 -- ② 按语言名挑 + 覆盖 cmd（用 sh 当替身，没装 gopls 的机器也能断言）
 reset_lsp_config("gopls")
@@ -1456,11 +1462,6 @@ local before_color_notify = vim.notify
 vim.notify = function(message, level)
   color_notify[#color_notify + 1] = { msg = message, level = level }
 end
-
-check(
-  "配色：默认关闭（config.defaults.colors == false）",
-  require("zedext.config").defaults.colors == false
-)
 
 local discovered = colors.discover(fixture_opts)
 check(

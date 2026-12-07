@@ -310,8 +310,8 @@ Therefore:
 
 - **Mainstream languages do not go through extensions.** Rust/Go/Python/TS have no language-server extension
   in the marketplace at all (`api.zed.dev/extensions/rust` returns an empty array), so this plugin cannot
-  make them appear. Go / Rust / TS can use the plugin's built-in "native presets"
-  (`setup({ native = true })`, see "Native presets"); Python has no preset and needs nvim-lspconfig.
+  make them appear. Go / Rust / TS use the plugin's built-in "native presets" (on by default after
+  `setup()`, see "Native presets"); Python has no preset and needs nvim-lspconfig.
 - This plugin covers **long-tail language extensions** — languages where the community wraps an LSP into a
   Zed extension via `zed_extension_api`. `toml` works precisely because TOML is not on the native list.
 
@@ -382,10 +382,21 @@ Plug 'dalingng/neovim-zedext', { 'do': 'bash install.sh --bin-dir ./bin' }
 ```
 
 The plugin only depends on Neovim ≥ 0.11's `vim.lsp.config`; `plugin/zedext.lua` only registers
-`:ZedExt` — keymaps, automatic per-filetype enabling, completion and the `native` presets all need
-`setup()` — so call `setup({})` once (pass `native = { go = true }` or `native = true` for Go / Rust /
-TS) before the first `FileType`, i.e. do not lazy-load past `VeryLazy`; without `setup()`,
-`:checkhealth zedext` warns.
+`:ZedExt` — keymaps, automatic per-filetype enabling, completion, the `native` presets and Zed colors
+all need `setup()` — so call `setup({})` once before the first `FileType`, i.e. do not lazy-load past
+`VeryLazy`; without `setup()`, `:checkhealth zedext` warns.
+
+After that `setup({})` two things are on out of the box: the native presets installed here (`gopls` /
+`rust-analyzer` / `ts_ls` …) are wired up, and colors use only Zed's syntax colors, **keeping your
+terminal's background and foreground**. To change that:
+
+```lua
+require("zedext").setup({})                          -- default: native presets + Zed syntax colors
+require("zedext").setup({ native = false })          -- no native presets
+require("zedext").setup({ colors = false })          -- leave colors completely alone
+require("zedext").setup({ colors = true })           -- the whole Zed theme (background included)
+require("zedext").setup({ colors = "LazyVim Moon" }) -- one specific Zed theme
+```
 Other managers (mini.deps / dein.vim), a local clone directory (`rtp` / `pack/*/start/` / lazy `dir`,
 pick one — see ④) and offline manual installs are covered in the
 [user guide · install](doc/user-guide.en.md#install).
@@ -458,11 +469,13 @@ The path above only translates **Zed extensions**. Go / Rust / TypeScript are bu
 marketplace extension — so the plugin offers a second path **that is not a Zed extension**: a built-in
 filetype → common LSP table; presets are wired only if installed and skipped otherwise.
 
-Off by **default** (it will not start LSPs for you); enable it with:
+On by **default**: `setup({})` wires up every preset installed here, and skips the rest, so it never
+starts a process that does not exist. To turn them off, pick a subset, or override a command:
 
 ```lua
 require("zedext").setup({
-  native = true,                        -- all presets (whichever are installed here)
+  -- native = true,                        -- the default: all presets (whichever are installed here)
+  -- native = false,                       -- turn them all off
   -- native = { go = true, rust = false },          -- pick by language / client name
   -- native = { gopls = { cmd = { "/opt/gopls" } } }, -- also override fields such as the command
 })
@@ -479,7 +492,8 @@ require("zedext").setup({
 | `cssls` | `vscode-css-language-server --stdio` | css / scss / less | `.git` |
 
 - Only presets with `vim.fn.executable(cmd[1]) == 1` get `vim.lsp.config` + `vim.lsp.enable`; **not
-  installed means skipped**, and `:ZedExt info` says "gopls not installed (missing gopls)".
+  installed means skipped**, and the `native=` line of `:checkhealth zedext` (as does `:ZedExt info`)
+  reports "missing gopls".
 - If you already configured a client with the same name in `vim.lsp.config` (your own `gopls`, say), it is
   **not overridden**; the two do not fight.
 - `root_dir` uses a function: project markers → file directory → cwd, so even a single file (no `go.mod`)
@@ -547,7 +561,7 @@ plugin retries by itself; measured cold start takes **4.3–11.4 s** to get 4 di
 zero diagnostics when pull is off (see `tests/lua/e2e-csharp-pull.lua`). csharp's status is computed
 automatically: 1.3.0 installed with an ABI inside the window means `parsable`, nobody marks it by hand.
 
-### Colors (Zed themes, off by default)
+### Colors (Zed themes, syntax colors only by default)
 
 A Zed theme is JSON (`themes[].style.syntax` has 39 tokens plus UI colors such as `editor.foreground` /
 `editor.background`); the plugin reads it directly and maps it to Neovim highlight groups: classic syntax
@@ -556,23 +570,31 @@ highlights (`@lsp.type.*`) and base UI (`Normal`/`LineNr`/`Pmenu`/`Diagnostic*`�
 `#rrggbbaa` is truncated (Neovim highlights do not accept alpha), and `font_style = italic` /
 `font_weight >= 700` become `italic` / `bold`.
 
+The default is `"syntax"`: only syntax / semantic colors are written and **the fg and bg of
+`Normal`/`NormalNC`/`NormalFloat` are never touched**, so the terminal's background, foreground and
+transparency survive — this is the "follow your terminal colors" level.
+
 ```lua
 require("zedext").setup({
-  colors = false,            -- default: leave your current colors alone
-  -- colors = "LazyVim Moon",   -- apply this Zed theme at startup
-  -- colors = true,             -- follow Zed's current theme (reads ~/.config/zed/settings.json)
-  -- colors = { theme = true, zed_data = "/mnt/data/zed" }, -- table form: override the Zed data/config dirs
+  -- colors = "syntax",         -- default: syntax colors only, terminal colors kept
+  -- colors = false,            -- leave your current colors alone
+  -- colors = true,             -- the whole Zed theme (background and Normal included)
+  -- colors = "LazyVim Moon",   -- one specific Zed theme, whole theme too
+  -- colors = { theme = "syntax", zed_data = "/mnt/data/zed" }, -- table form: override the Zed data/config dirs
 })
 ```
 
+- Light or dark: `theme.mode` in `settings.json` wins when it says `"light"` / `"dark"`; `"system"` (or
+  no `mode`) uses `$COLORFGBG` (terminals set it to `foreground;background`) as an approximation, then
+  `vim.o.background`, then dark. `:set background=light` triggers a re-apply, no restart needed.
 - Where themes come from: `<zed-data>/extensions/installed/*/themes/*.json` (installed Zed theme
   extensions; `~/.local/share/zed` by default) and `~/.config/zed/themes/*.json` (themes you placed
-  yourself); multiple themes in one file are all expanded. A missing Zed directory degrades quietly
-  (the default `false` does not touch colors anyway).
+  yourself); multiple themes in one file are all expanded. When no theme can be read (no Zed, no theme
+  in `settings.json`) it quietly keeps the current colors and emits at most one info.
 - `:ZedExt colors` with no argument → floating window listing all themes (name + dark/light); selecting
-  applies immediately. `:ZedExt colors LazyVim Moon` applies directly. After applying, `vim.g.colors_name`
-  is the lowercased hyphenated theme name (`lazyvim-moon`), and a `ColorScheme` event is broadcast (lualine
-  and similar recolor automatically).
+  applies immediately (whole theme). `:ZedExt colors LazyVim Moon` applies directly. In whole-theme mode
+  `vim.g.colors_name` is the lowercased hyphenated theme name (`lazyvim-moon`), and a `ColorScheme` event
+  is broadcast (lualine and similar recolor automatically); the `"syntax"` level sets neither.
 - Colors only: it does not take over treesitter. Neovim 0.12 disables treesitter highlighting by default;
   enable it in your own config (`vim.treesitter.start()` or nvim-treesitter's `highlight.enable`).
 

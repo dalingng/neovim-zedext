@@ -274,9 +274,9 @@ Zed 把语言支持分成两类，这个切面决定了本插件的能力边界�
 所以：
 
 - **主流语言不走扩展**。Rust/Go/Python/TS 在 marketplace 里根本没有对应的语言服务器扩展
-  （`api.zed.dev/extensions/rust` 直接返回空数组），装上本插件也变不出来。Go / Rust / TS 可以
-  用插件内置的「原生语言预设」（`setup({ native = true })`，见「原生语言预设」一节）；Python
-  没有预设，得自己上 nvim-lspconfig。
+  （`api.zed.dev/extensions/rust` 直接返回空数组），装上本插件也变不出来。Go / Rust / TS 走插件
+  内置的「原生语言预设」（`setup()` 后默认开，见「原生语言预设」一节）；Python 没有预设，得自己
+  上 nvim-lspconfig。
 - 本插件吃的是**长尾语言扩展**——那些社区用 `zed_extension_api` 写、把 LSP 包装成 Zed 扩展的
   语言。`toml` 能成，正因为 TOML 不在原生列表里。
 
@@ -342,7 +342,17 @@ vim.pack.add({ { src = "https://github.com/dalingng/neovim-zedext" } })
 Plug 'dalingng/neovim-zedext', { 'do': 'bash install.sh --bin-dir ./bin' }
 ```
 
-插件只依赖 Neovim ≥ 0.11 的 `vim.lsp.config`；`plugin/zedext.lua` 只注册 `:ZedExt`，**键位 / 自动按 filetype 启用 / 补全 / `native` 预设都要调了 `setup()` 才生效**，正常用法是调一次 `setup({})`（要 Go / Rust / TS 带 `native = { go = true }` 或 `native = true`），且要赶在第一次 `FileType` 前，别 lazy-load 到 `VeryLazy` 之后；不调 `setup()` 时 `:checkhealth zedext` 会警告。
+插件只依赖 Neovim ≥ 0.11 的 `vim.lsp.config`；`plugin/zedext.lua` 只注册 `:ZedExt`，**键位 / 自动按 filetype 启用 / 补全 / `native` 预设 / Zed 配色都要调了 `setup()` 才生效**，正常用法是调一次 `setup({})`，且要赶在第一次 `FileType` 前，别 lazy-load 到 `VeryLazy` 之后；不调 `setup()` 时 `:checkhealth zedext` 会警告。
+
+调完 `setup({})` 默认就有两件事：本机装了的 `gopls` / `rust-analyzer` / `ts_ls` 等原生预设自动接上，配色只铺 Zed 的语法色、**保留你终端的底色与字色**。想改：
+
+```lua
+require("zedext").setup({})                          -- 默认：原生预设 + Zed 语法色
+require("zedext").setup({ native = false })          -- 不要原生预设
+require("zedext").setup({ colors = false })          -- 配色完全不动
+require("zedext").setup({ colors = true })           -- 整片 Zed 主题（含背景）
+require("zedext").setup({ colors = "LazyVim Moon" }) -- 指定一个 Zed 主题
+```
 其他管理器（mini.deps / dein.vim）、本地 clone 目录（`rtp` / `pack/*/start/` / lazy `dir` 三选一，见 ④）与离线手动装法见 [用户指南 · 安装](doc/user-guide.md#安装)。
 
 | 顺序 | 位置 |
@@ -408,11 +418,13 @@ LSP 命令解析不出来时 `enable` 会报 `lsp_missing`（退出码 6）并�
 里没有对应扩展——所以插件另给一条**不属于 Zed 扩展**的路径：内置一份
 filetype → 常见 LSP 的表，装了就接上，没装自动跳过。
 
-默认 **关**（不替你起 LSP）；要开：
+默认 **开**：`setup({})` 就会把本机装了的预设接上，没装的自动跳过，不会替你起一个不存在的
+进程。要关、要挑、要改命令：
 
 ```lua
 require("zedext").setup({
-  native = true,                        -- 全部预设（本机装了的那些）
+  -- native = true,                        -- 默认值：全部预设（本机装了的那些）
+  -- native = false,                       -- 全关
   -- native = { go = true, rust = false },          -- 按语言 / 客户端名挑
   -- native = { gopls = { cmd = { "/opt/gopls" } } }, -- 顺便覆盖命令等字段
 })
@@ -429,7 +441,7 @@ require("zedext").setup({
 | `cssls` | `vscode-css-language-server --stdio` | css / scss / less | `.git` |
 
 - 只对 `vim.fn.executable(cmd[1]) == 1` 的预设 `vim.lsp.config` + `vim.lsp.enable`；**没装就跳过**，
-  `:ZedExt info` 会写「gopls 没装（缺 gopls）」。
+  `:checkhealth zedext` 的 `native=` 那行会写「缺 gopls」，`:ZedExt info` 也一样。
 - 你已经在 `vim.lsp.config` 里配过同名客户端（比如自己调的 `gopls`）就**不覆盖**，两边不打架。
 - `root_dir` 用函数找根：项目标记 → 文件所在目录 → cwd，单文件（没有 `go.mod`）也能起。
 - 两套路径互不干扰：`.toml` 仍由 `zedext-toml` 接管，`.go` 由原生预设接管。
@@ -489,7 +501,7 @@ cold start 时服务端载入工程要几秒，插件会自己补拉；冷启动
 不开 pull 时 20 s 零诊断（对照见 `tests/lua/e2e-csharp-pull.lua`）。csharp 的状态是自动判定的：
 装了 1.3.0 且 ABI 在窗口内就是 `parsable`，不需要谁去清单里手工标。
 
-### 配色（Zed 主题，默认关闭）
+### 配色（Zed 主题，默认只上语法色）
 
 Zed 主题是一份 JSON（`themes[].style.syntax` 的 39 个 token + `editor.foreground` /
 `editor.background` 这些 UI 色），插件直接读它、映射成 Neovim 的 highlight 组：传统语法组
@@ -498,21 +510,28 @@ LSP 语义高亮（`@lsp.type.*`）和基础 UI（`Normal`/`LineNr`/`Pmenu`/`Dia
 `#rrggbbaa` 的 alpha 会被截掉（Neovim 的 hl 不认 alpha），`font_style = italic` /
 `font_weight >= 700` 会翻成 `italic` / `bold`。
 
+默认 `"syntax"`：只上语法 / 语义色，**`Normal`/`NormalNC`/`NormalFloat` 的 fg、bg 一个都不动**，
+所以终端自己的底色、字色、透明背景都还在——「跟随终端配色」就是这个档。
+
 ```lua
 require("zedext").setup({
-  colors = false,            -- 默认：不动你现在的配色
-  -- colors = "LazyVim Moon",   -- 启动就用这个 Zed 主题
-  -- colors = true,             -- 跟随 Zed 的当前主题（读 ~/.config/zed/settings.json）
-  -- colors = { theme = true, zed_data = "/mnt/data/zed" }, -- 表形式：可覆盖 Zed 数据/配置目录
+  -- colors = "syntax",         -- 默认：只上语法色，终端配色不动
+  -- colors = false,            -- 完全不动你现在的配色
+  -- colors = true,             -- 整片 Zed 主题（含背景与 Normal）
+  -- colors = "LazyVim Moon",   -- 指定一个 Zed 主题，同样整片
+  -- colors = { theme = "syntax", zed_data = "/mnt/data/zed" }, -- 表形式：可覆盖 Zed 数据/配置目录
 })
 ```
 
+- 明暗怎么跟：`settings.json` 的 `theme.mode` 写 `"light"`/`"dark"` 就照写；`"system"`（或没写
+  `mode`）时用 `$COLORFGBG`（终端会设成 `前景;背景`）近似，没有就退回 `vim.o.background`，再没有
+  就 dark。切 `:set background=light` 会触发重刷，不用重启。
 - 主题从哪来：`<zed-data>/extensions/installed/*/themes/*.json`（装的 Zed 主题扩展，默认
   `~/.local/share/zed`）与 `~/.config/zed/themes/*.json`（自己放的主题），一个文件里的多个主题
-  全部展开；Zed 目录不存在时安静降级（默认 false 本来也不动配色）。
-- `:ZedExt colors` 无参 → 浮窗列全部主题（名字 + dark/light），选中立即生效；`:ZedExt colors
-  LazyVim Moon` 直接应用。应用后 `vim.g.colors_name` 是主题名的小写连字符形式
-  （`lazyvim-moon`），并广播 `ColorScheme`（lualine 这类会自动换色）。
+  全部展开；Zed 目录不存在或读不到当前主题时安静保持现状，最多一条 info。
+- `:ZedExt colors` 无参 → 浮窗列全部主题（名字 + dark/light），选中立即生效（整片）；`:ZedExt
+  colors LazyVim Moon` 直接应用。整片模式应用后 `vim.g.colors_name` 是主题名的小写连字符形式
+  （`lazyvim-moon`），并广播 `ColorScheme`（lualine 这类会自动换色）；`"syntax"` 档不设它。
 - 只管配色，不接管 treesitter：Neovim 0.12 默认关掉 treesitter 高亮，需要你自己在配置层
   开（`vim.treesitter.start()` 或 nvim-treesitter 的 `highlight.enable`）。
 

@@ -107,13 +107,14 @@ check(
   rendered()
 )
 
--- ② 调过 setup()：warn 消失，ok 分支带出 auto_enable 与 native 客户端。
+-- ② 调过 setup()：warn 消失，ok 分支带出 auto_enable 与 native 客户端（默认开）。
 reported = {}
+-- native 不传：默认开，这里正好验默认值；colors 关掉，免得跟着本机 Zed 主题跑。
 zedext.setup({
   bin = "/bin/true",
   data_dir = vim.fn.tempname() .. "/zedext-health",
   auto_enable = true,
-  native = { go = true },
+  colors = false,
 })
 health.check()
 check("setup 后不再有那条 warn", find_level("warn", "setup") == nil, rendered())
@@ -127,6 +128,23 @@ check(
 check(
   "ok 行带出 native 客户端 gopls",
   ok ~= nil and ok.msg:find("gopls", 1, true) ~= nil,
+  rendered()
+)
+
+-- ③ 扩展清单里 needs_lsp_binary 是 JSON null（解出来是 vim.NIL，在 Lua 里为真）：
+-- 没有 LSP 的扩展（sql / gotmpl）不能让 checkhealth 抛 E1174。
+zedext.list_extensions = function()
+  return {
+    { id = "sql", needs_lsp_binary = vim.NIL },
+    { id = "toml", needs_lsp_binary = "taplo" },
+  }
+end
+reported = {}
+local ok_check, check_err = pcall(health.check)
+check("清单里有 JSON null 的 needs_lsp_binary 时不抛错", ok_check, tostring(check_err))
+check(
+  "有 LSP 声明的扩展照常出结论",
+  find_level("ok", "toml 依赖的 LSP") ~= nil or find_level("warn", "toml 依赖的 LSP") ~= nil,
   rendered()
 )
 

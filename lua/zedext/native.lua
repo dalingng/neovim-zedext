@@ -2,10 +2,12 @@
 ---
 --- zedext 只翻译 Zed 扩展（PHP / Ruby / TOML / C# 这类）；Go / Rust / TS 是 Zed 自己内置
 --- 的语言，marketplace 里没有扩展，装了也找不到。所以这里另给一条不属于 Zed
---- 扩展的路径：内置一份 filetype → 常见 LSP 的表，用户开了就用（默认不开，不擅自替用户起 LSP）。
+--- 扩展的路径：内置一份 filetype → 常见 LSP 的表，默认开，只接本机装了的（没装自动跳过，
+--- 用户自己配过同名客户端也不覆盖）。
 ---
 --- 用法：
----   native = true                       全部预设（装了的）
+---   native = true                       全部预设（装了的），默认值
+---   native = false                      全关
 ---   native = { go = true, rust = false } 按语言 / 客户端名挑
 ---   native = { gopls = { cmd = { "/opt/gopls" } } } 覆盖命令等字段
 local M = {}
@@ -205,7 +207,7 @@ function M.hint(filetype)
   elseif M.active then
     return name .. " 未启用"
   end
-  return ("%s 未开（setup({ native = true }) 打开）"):format(name)
+  return ("%s 未开（配置里 native = false）"):format(name)
 end
 
 return M

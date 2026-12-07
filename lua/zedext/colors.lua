@@ -1,10 +1,13 @@
 --- Zed 主题 → Neovim 配色：发现主题、读 JSONC 设置、把 style.syntax 映射成 highlight。
---- 纯 Lua、不联网；`colors` 默认 false（不擅自改用户配色），Zed 目录不存在就安静降级。
+--- 纯 Lua、不联网；`colors` 默认 "syntax"（只铺 Zed 语法色，保住终端底色），读不到就安静保持现状。
 local M = {}
 
 local function notify(msg, level)
   vim.notify("zedext: " .. msg, level)
 end
+
+--- 正在按 background 变化重刷：这轮不许再写 background，否则 OptionSet 自激。
+local reapplying = false
 
 -- ══ 路径 ═══════════════════════════════════════════════════════════════════
 -- Zed 在 Linux 上按 XDG 放数据与配置：~/.local/share/zed、~/.config/zed。
@@ -194,8 +197,22 @@ function M.load(entry)
 end
 
 -- ══ 跟随当前主题 ═══════════════════════════════════════════════════════════
+--- 当前是深色还是浅色：`$COLORFGBG`（xterm / konsole 等会设成 `前景;背景`，背景 0 附近算
+--- 深色、15 附近算浅色）→ `vim.o.background` → dark。Neovim 本身拿不到 OS 的明暗。
+function M.background_kind()
+  local fgbg = vim.env.COLORFGBG
+  if type(fgbg) == "string" then
+    local index = tonumber(fgbg:match("%d*;(%d+)$") or "")
+    if index ~= nil then
+      return index < 8 and "dark" or "light"
+    end
+  end
+  return vim.o.background == "light" and "light" or "dark"
+end
+
 --- settings.theme 可能是名字，也可能是 { mode, dark, light }；返回主题名。
-function M.theme_name_from_settings(settings)
+--- `mode` 只有明确写 light / dark 时才照它；"system"（或没写）按 background 选变体。
+function M.theme_name_from_settings(settings, background)
   local theme = type(settings) == "table" and settings.theme or nil
   if type(theme) == "string" then
     return theme ~= "" and theme or nil
@@ -205,6 +222,13 @@ function M.theme_name_from_settings(settings)
   end
   local mode = theme.mode
   if mode == "light" then
+    return theme.light or theme.dark
+  end
+  if mode == "dark" then
+    return theme.dark or theme.light
+  end
+  local kind = background or M.background_kind()
+  if kind == "light" then
     return theme.light or theme.dark
   end
   return theme.dark or theme.light
@@ -422,7 +446,8 @@ local UI_GROUPS = {
 }
 
 --- 主题 JSON → { group = hl 属性表 }。纯函数，测试直接断值。
-function M.highlights(theme)
+--- `syntax_only` 时只出语法 / LSP 语义组，不出 UI 组（保住终端底色与前景）。
+function M.highlights(theme, syntax_only)
   local style = type(theme) == "table" and theme.style or nil
   if type(style) ~= "table" then
     return {}
@@ -451,6 +476,9 @@ function M.highlights(theme)
       groups[group] = hl
     end
   end
+  if syntax_only then
+    return groups
+  end
   for group, refs in pairs(UI_GROUPS) do
     local hl = { fg = M.hex(style[refs.fg]), bg = M.hex(style[refs.bg]) }
     hl.bold = refs.bold or nil
@@ -468,10 +496,19 @@ function M.slug(name)
 end
 
 --- 写进 Neovim：背景、清旧色、逐组 nvim_set_hl、广播 ColorScheme。
-function M.apply_groups(theme, groups)
-  local appearance = theme.appearance == "light" and "light" or "dark"
+--- `syntax_only` 只写给了色的组，不清高亮、不改 background——终端底色与前景原样保留。
+function M.apply_groups(theme, groups, syntax_only)
   vim.o.termguicolors = true
-  vim.o.background = appearance
+  if syntax_only then
+    for group, hl in pairs(groups) do
+      pcall(vim.api.nvim_set_hl, 0, group, hl)
+    end
+    return true
+  end
+  local appearance = theme.appearance == "light" and "light" or "dark"
+  if not reapplying then
+    vim.o.background = appearance
+  end
   pcall(vim.cmd, "highlight clear")
   if vim.fn.exists("syntax_on") == 1 then
     pcall(vim.cmd, "syntax reset")
@@ -485,7 +522,8 @@ function M.apply_groups(theme, groups)
 end
 
 --- 应用一个主题：可以是发现项、也可以是主题名。返回 true 或 nil, 原因。
-function M.apply(theme, opts)
+--- `syntax_only` 时只铺语法色，不动 Normal / NormalNC / NormalFloat 与背景。
+function M.apply(theme, opts, syntax_only)
   local entry = theme
   if type(theme) == "string" then
     local err
@@ -507,41 +545,68 @@ function M.apply(theme, opts)
   if not full then
     return nil, err
   end
-  local groups = M.highlights(full)
+  local groups = M.highlights(full, syntax_only)
   if next(groups) == nil then
     return nil, ("主题「%s」没有可用的 style.syntax"):format(entry.name or "?")
   end
   return M.apply_groups({
     name = entry.name or full.name or "zed",
     appearance = entry.appearance or full.appearance,
-  }, groups)
+  }, groups, syntax_only)
 end
 
---- setup({ colors = ... })：false/nil 关闭、字符串=主题名、true=跟随 Zed 当前主题、
---- 表={ theme, zed_data, config_dir }。启动时调用一次，失败只 warn 不炸。
+--- 跟随 Zed 当前主题（true / "syntax"）时，明暗一变就按同一路径重刷一次。
+--- `opts` 是 colors 表的目录覆盖项；读不到主题就保持现状，不再吵（重刷本身不改 background）。
+local function watch_background(opts, syntax_only)
+  vim.api.nvim_create_autocmd("OptionSet", {
+    pattern = "background",
+    group = vim.api.nvim_create_augroup("zedext_colors", { clear = true }),
+    callback = function()
+      local name = M.current_theme_name(opts)
+      if not name then
+        return
+      end
+      reapplying = true
+      local ok, err = M.apply(name, opts, syntax_only)
+      reapplying = false
+      if not ok and err then
+        notify(("%s；配色保持现状"):format(err), vim.log.levels.INFO)
+      end
+    end,
+  })
+end
+
+--- setup({ colors = ... })：false/nil 关闭、true 跟随 Zed 当前主题（整片）、"syntax" 只铺语法色
+--- （默认值）、字符串=指定主题名、表={ theme, zed_data, config_dir }。启动时调用一次，失败只提示不炸。
 function M.setup(value)
-  local wanted = value
-  if type(value) == "table" then
-    wanted = value.theme
-  end
+  local wanted = type(value) == "table" and value.theme or value
+  local opts = type(value) == "table" and value or nil
   if wanted == nil or wanted == false then
+    pcall(vim.api.nvim_del_augroup_by_name, "zedext_colors")
     return
   end
+  local syntax_only = wanted == "syntax"
   local name = wanted
-  if wanted == true then
+  if wanted == true or syntax_only then
     local err
-    name, err = M.current_theme_name()
+    name, err = M.current_theme_name(opts)
     if not name then
       notify(
-        ("跟随 Zed 主题失败：%s"):format(err or "读不到当前主题"),
-        vim.log.levels.WARN
+        ("跟随 Zed 主题失败（%s），配色保持现状；不想跟随就写 colors = false"):format(
+          err or "读不到当前主题"
+        ),
+        vim.log.levels.INFO
       )
       return
     end
   end
-  local ok, err = M.apply(name, type(value) == "table" and value or nil)
+  local ok, err = M.apply(name, opts, syntax_only)
   if not ok then
-    notify(err, vim.log.levels.WARN)
+    notify(("%s；配色保持现状"):format(err or "应用失败"), vim.log.levels.INFO)
+    return
+  end
+  if wanted == true or syntax_only then
+    watch_background(opts, syntax_only)
   end
   return ok
 end

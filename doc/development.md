@@ -147,7 +147,16 @@ nvim --headless -u NONE -l tests/lua/run.lua
   exit，其余请求回 `null`）；runner 在临时目录生成一个 shell 包装脚本再交给 Neovim，用来验证
   真进程 attach 与退出无残留。
 
-本机实跑：155 条 check 全 ok，末行 `PASSED`，退出码 0。
+本机实跑：169 条 check 全 ok，末行 `PASSED`，退出码 0。
+
+另有两条独立脚本，同样 `nvim --headless -u NONE -l` 跑：
+
+- `tests/lua/defaults.lua`：默认值锚点——`native` / `colors` 默认开，`colors` 三档
+  （`"syntax"` / `false` / `true`）的可观测差异（`nvim_get_hl` 的 `Normal` 变不变），
+  `$COLORFGBG` 与 `OptionSet background` 的明暗跟随，以及「读不到 Zed 主题时安静降级」。
+  它自己把 `XDG_DATA_HOME` / `XDG_CONFIG_HOME` 指到临时目录，不读本机真实 Zed 配置。
+- `tests/lua/health.lua`：`:checkhealth zedext` 的 setup 检查（headless 下把 `vim.health`
+  换成收集器；真渲染在 TUI 里看）。
 
 ### e2e 脚本
 
@@ -245,7 +254,7 @@ target/release/zedext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy
   CLI 缺省按适配器名在 `PATH` 找一次，或由 `--adapter-path` 显式指定
   （`crates/cli/src/commands.rs:704-707`）。
 - Neovim 的 highlight 只认 `#rrggbb`，Zed 主题里的 `#rrggbbaa` 会被截掉 alpha
-  （`lua/zedext/colors.lua:228-235`）。
+  （`lua/zedext/colors.lua:254-261`）。
 - 宿主不下载 LSP：扩展要求自动下载时返回 `requires_download`（退出码 5），先自己装好
   `needs_lsp_binary`。
 - 缺省 data_dir 是**探测**出来的，不是固定值：`resolve_data_dir()`（`crates/cli/src/commands.rs:884-896`）
@@ -295,7 +304,9 @@ GitHub 2026-11-02 下线 `macos-14` 镜像被取消（零步骤），CI 已换 `
 - 提交前按改动范围跑检查；全量检查在推送/发布前跑一次：
   `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、
   `cargo test --workspace`、`luacheck lua plugin tests/lua`、
-  `stylua --check lua plugin tests/lua`、`nvim --headless -u NONE -l tests/lua/run.lua`。
+  `stylua --check lua plugin tests/lua`、`nvim --headless -u NONE -l tests/lua/run.lua`、
+  `nvim --headless -u NONE -l tests/lua/defaults.lua`、
+  `nvim --headless -u NONE -l tests/lua/health.lua`。
 - CI 的 Lua job 跑 Neovim `stable` 与 `v0.11.3` 双版本（`.github/workflows/ci.yml:20-25`），
   本地至少用当前版本跑一遍；插件最低支持 0.11。
 - 交付写清「结果 + 改动文件:行 + 验证证据 + 遗留风险」；跨模块/API 变更先在 Thread 定方案。

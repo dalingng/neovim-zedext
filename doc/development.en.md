@@ -167,7 +167,18 @@ Fixtures:
   in a temporary directory and hands that to Neovim, which verifies attaching to a real process and
   that nothing is left behind on exit.
 
-Measured locally: all 155 checks ok, last line `PASSED`, exit code 0.
+Measured locally: all 169 checks ok, last line `PASSED`, exit code 0.
+
+Two more standalone scripts, also run with `nvim --headless -u NONE -l`:
+
+- `tests/lua/defaults.lua`: default-value anchors — `native` / `colors` are on by default, the
+  observable difference between the three `colors` levels (`"syntax"` / `false` / `true`, judged by
+  whether `nvim_get_hl`'s `Normal` changes), light/dark following via `$COLORFGBG` and
+  `OptionSet background`, and the quiet degradation when no Zed theme can be read. It points
+  `XDG_DATA_HOME` / `XDG_CONFIG_HOME` at a temporary directory, so it never reads the local Zed
+  configuration.
+- `tests/lua/health.lua`: the setup check of `:checkhealth zedext` (headless swaps `vim.health` for a
+  collector; the real rendering is checked in a TUI).
 
 ### e2e scripts
 
@@ -277,7 +288,7 @@ target/release/zedext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy
   adapter up in `PATH` by name once, or `--adapter-path` names it explicitly
   (`crates/cli/src/commands.rs:704-707`).
 - Neovim's highlights only understand `#rrggbb`, so `#rrggbbaa` in Zed themes loses its alpha
-  channel (`lua/zedext/colors.lua:228-235`).
+  channel (`lua/zedext/colors.lua:254-261`).
 - The host does not download LSPs: when an extension asks for an automatic download it returns
   `requires_download` (exit code 5), so install `needs_lsp_binary` yourself first.
 - The default data_dir is **probed**, not a fixed value: `resolve_data_dir()`
@@ -336,7 +347,9 @@ Human decides on.
   pushing or releasing: `cargo fmt --all -- --check`,
   `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`,
   `luacheck lua plugin tests/lua`, `stylua --check lua plugin tests/lua`,
-  `nvim --headless -u NONE -l tests/lua/run.lua`.
+  `nvim --headless -u NONE -l tests/lua/run.lua`,
+  `nvim --headless -u NONE -l tests/lua/defaults.lua`,
+  `nvim --headless -u NONE -l tests/lua/health.lua`.
 - The Lua job in CI runs both Neovim `stable` and `v0.11.3` (`.github/workflows/ci.yml:20-25`), so
   run it at least once locally on your current version; the plugin requires 0.11 or newer.
 - Deliver as "result + changed files:lines + verification evidence + remaining risks"; settle

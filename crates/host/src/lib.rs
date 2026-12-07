@@ -370,7 +370,7 @@ fn instantiate_extension(
     timeout: Duration,
 ) -> Result<(Store<HostState>, Extension, abi::AbiVersion), HostError> {
     let wasm = std::fs::read(wasm_path).map_err(|err| HostError::Wasm {
-        message: format!("cannot read {}: {err}", wasm_path.display()),
+        message: format!("读取 {} 失败: {err}", wasm_path.display()),
     })?;
     let abi = abi::read_abi_version(&wasm).map_err(|err| HostError::Wasm {
         message: format!("{}: {err}", wasm_path.display()),

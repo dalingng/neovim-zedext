@@ -792,12 +792,7 @@ fn cmd_resolve(
             };
             let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
             if !wasm_path.is_file() {
-                eprintln!(
-                    "错误: 扩展未安装（缺少 {}），先跑 `zedext plugin install {}`",
-                    wasm_path.display(),
-                    ext.id
-                );
-                return EXIT_DOWNLOAD;
+                return report_missing_wasm(&ext.id, &wasm_path);
             }
             (ext.version.clone(), language_server.clone(), wasm_path)
         }
@@ -832,6 +827,9 @@ fn cmd_resolve(
             };
             let wasm_path = install_dir.join("extension.wasm");
             if !wasm_path.is_file() {
+                if ext.abi().is_some() {
+                    return report_missing_wasm(id, &wasm_path);
+                }
                 eprintln!("错误: 扩展 {id} 没有 extension.wasm（纯语法扩展，不提供 LSP）");
                 return EXIT_USAGE;
             }
@@ -893,6 +891,16 @@ fn print_resolve_result(request: &ResolveRequest<'_>, as_json: bool) -> i32 {
     }
 }
 
+/// 「已装但缺 `extension.wasm`」的统一出口：`check` / `resolve` / `preflight` 共用一条文案
+/// 与一个退出码（`EXIT_DOWNLOAD`），免得同一个残缺安装给出三种错误。
+fn report_missing_wasm(id: &str, wasm_path: &Path) -> i32 {
+    eprintln!(
+        "错误: 扩展未安装（缺少 {}），先跑 `zedext plugin install {id}`",
+        wasm_path.display()
+    );
+    EXIT_DOWNLOAD
+}
+
 fn cmd_verify(id: &str, worktree: Option<&Path>, data_dir: Option<&Path>) -> i32 {
     let list = match SupportList::embedded() {
         Ok(list) => list,
@@ -911,6 +919,18 @@ fn cmd_verify(id: &str, worktree: Option<&Path>, data_dir: Option<&Path>) -> i32
 
 /// 白名单内的准入自检：行为与摘门禁之前一致。
 fn verify_listed(ext: &Extension, data_dir: &Path, worktree: &Path) -> i32 {
+    let Some(language_server) = ext.language_servers.first() else {
+        eprintln!(
+            "错误: 扩展 {} 在 support.toml 里没有 language_servers",
+            ext.id
+        );
+        return EXIT_USAGE;
+    };
+    // 缺 wasm 比缺 LSP 二进制更靠前：残缺安装先修好，再谈外部二进制。
+    let wasm_path = installed_wasm_path(data_dir, &ext.id, &ext.version);
+    if !wasm_path.is_file() {
+        return report_missing_wasm(&ext.id, &wasm_path);
+    }
     if let Some(binary) = &ext.needs_lsp_binary
         && let Err(err) = ensure_lsp_available(binary)
     {
@@ -921,14 +941,6 @@ fn verify_listed(ext: &Extension, data_dir: &Path, worktree: &Path) -> i32 {
         eprintln!("错误: {err}");
         return EXIT_LSP_MISSING;
     }
-    let Some(language_server) = ext.language_servers.first() else {
-        eprintln!(
-            "错误: 扩展 {} 在 support.toml 里没有 language_servers",
-            ext.id
-        );
-        return EXIT_USAGE;
-    };
-    let wasm_path = installed_wasm_path(data_dir, &ext.id, &ext.version);
     let request = ResolveRequest {
         id: &ext.id,
         version: &ext.version,
@@ -993,6 +1005,15 @@ fn verify_installed(id: &str, data_dir: &Path, worktree: &Path) -> i32 {
         );
         return EXIT_USAGE;
     };
+    // 与 `verify_listed` 同序：缺 wasm 先于缺二进制报。
+    let wasm_path = install_dir.join("extension.wasm");
+    if !wasm_path.is_file() {
+        if ext.abi().is_some() {
+            return report_missing_wasm(id, &wasm_path);
+        }
+        eprintln!("错误: 扩展 {id} 没有 extension.wasm（纯语法扩展，不提供 LSP）");
+        return EXIT_USAGE;
+    }
     if let Some(binary) = ext.default_binary()
         && let Err(err) = ensure_lsp_available(binary)
     {
@@ -1002,11 +1023,6 @@ fn verify_installed(id: &str, data_dir: &Path, worktree: &Path) -> i32 {
         );
         eprintln!("错误: {err}");
         return EXIT_LSP_MISSING;
-    }
-    let wasm_path = install_dir.join("extension.wasm");
-    if !wasm_path.is_file() {
-        eprintln!("错误: 扩展 {id} 没有 extension.wasm（纯语法扩展，不提供 LSP）");
-        return EXIT_USAGE;
     }
     let request = ResolveRequest {
         id,
@@ -1244,6 +1260,11 @@ fn cmd_preflight(id: &str, as_json: bool, data_dir: Option<&Path>) -> i32 {
             return EXIT_DOWNLOAD;
         }
     };
+    // 声明了 lib 却没有 wasm，是安装残缺而不是「纯语法扩展」：与 check / resolve 同码同文案。
+    let wasm_path = install_dir.join("extension.wasm");
+    if ext.abi().is_some() && !wasm_path.is_file() {
+        return report_missing_wasm(id, &wasm_path);
+    }
     let report = preflight_report(&install_dir, &ext);
     if as_json {
         match serde_json::to_string_pretty(&report.to_json()) {
@@ -2199,6 +2220,55 @@ mod tests {
         out.push(section.len() as u8);
         out.extend_from_slice(&section);
         out
+    }
+
+    /// 「已装但缺 extension.wasm」是同一个残缺安装：三个子命令必须同码同文案。
+    #[test]
+    fn missing_wasm_install_uses_one_exit_code_everywhere() {
+        let base = std::env::temp_dir().join(format!("zedext-missing-wasm-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        let worktree = std::env::temp_dir();
+        // 清单内：版本取 support.toml 里钉的那个（toml 1.1.0）。
+        write_demo_extension(
+            &base,
+            "toml",
+            "1.1.0",
+            "id = \"toml\"\nversion = \"1.1.0\"\n[lib]\nversion = \"0.7.0\"\n[language_servers.taplo]\nlanguages = [\"TOML\"]\n",
+        );
+        // 清单外：同一形状的另一份。
+        write_demo_extension(
+            &base,
+            "demo",
+            "0.1.0",
+            "id = \"demo\"\nversion = \"0.1.0\"\n[lib]\nversion = \"0.7.0\"\n[language_servers.demo-ls]\nlanguages = [\"Demo\"]\n",
+        );
+        for id in ["toml", "demo"] {
+            assert_eq!(
+                cmd_verify(id, Some(&worktree), Some(&base)),
+                EXIT_DOWNLOAD,
+                "{id}: check 缺 wasm 应与 resolve 同码"
+            );
+            assert_eq!(
+                cmd_resolve(id, &worktree, Some(&base), None, false),
+                EXIT_DOWNLOAD,
+                "{id}: resolve 缺 wasm"
+            );
+            assert_eq!(
+                cmd_preflight(id, false, Some(&base)),
+                EXIT_DOWNLOAD,
+                "{id}: preflight 缺 wasm 应与 resolve 同码"
+            );
+        }
+        // 不带 `[lib] version` 的才是真纯语法扩展，不算残缺安装。
+        write_demo_extension(
+            &base,
+            "syntax",
+            "0.0.1",
+            "id = \"syntax\"\nversion = \"0.0.1\"\nlanguages = [\"languages/syntax\"]\n[lib]\n",
+        );
+        assert_eq!(cmd_verify("syntax", Some(&worktree), Some(&base)), EXIT_OK);
+        assert_eq!(cmd_preflight("syntax", false, Some(&base)), EXIT_OK);
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]

@@ -141,11 +141,11 @@ fn read_within_root(root: &Path, requested: &str) -> Result<String, String> {
     let candidate = root.join(requested);
     let resolved = candidate
         .canonicalize()
-        .map_err(|err| format!("cannot read {requested}: {err}"))?;
+        .map_err(|err| format!("读取 {requested} 失败: {err}"))?;
     if !resolved.starts_with(&root) {
         return Err(format!("path escapes worktree: {requested}"));
     }
-    std::fs::read_to_string(&resolved).map_err(|err| format!("cannot read {requested}: {err}"))
+    std::fs::read_to_string(&resolved).map_err(|err| format!("读取 {requested} 失败: {err}"))
 }
 
 impl HostWorktree for HostState {

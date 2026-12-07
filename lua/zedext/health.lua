@@ -43,7 +43,7 @@ function M.check()
 
   local extensions = zedext.list_extensions()
   if not extensions then
-    health.warn("无法读取白名单（CLI 不可用）")
+    health.warn("无法读取扩展清单（CLI 不可用）")
     return
   end
   for _, ext in ipairs(extensions) do

@@ -81,9 +81,22 @@ fn handshake_lists_tools_and_exits_cleanly_on_eof() {
 
 #[test]
 fn missing_extension_error_names_both_ways_out() {
-    // 空 data-dir 保证扩展一定是「没装」，不受本机环境影响。
+    // 造一个「manifest 在、wasm 不在」的已装目录：索引能按 .cs 命中 csharp，但解析前就
+    // 会撞到「没装 wasm」，正好走到「两条出路」那条错误。
     let dir = std::env::temp_dir().join(format!("zedext-mcp-empty-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("建临时目录");
+    std::fs::remove_dir_all(&dir).ok();
+    let install = dir.join("extensions/csharp/1.0.0");
+    std::fs::create_dir_all(install.join("languages/csharp")).expect("建临时目录");
+    std::fs::write(
+        install.join("extension.toml"),
+        "id = \"csharp\"\nname = \"C#\"\nversion = \"1.0.0\"\nlanguages = [\"languages/csharp\"]\n[lib]\nversion = \"0.7.0\"\n[language_servers.csharp-ls]\nlanguages = [\"CSharp\"]\n",
+    )
+    .expect("写 extension.toml");
+    std::fs::write(
+        install.join("languages/csharp/config.toml"),
+        "name = \"CSharp\"\ngrammar = \"c_sharp\"\npath_suffixes = [\"cs\"]\n",
+    )
+    .expect("写 config.toml");
     let file = dir.join("Main.cs");
     std::fs::write(&file, "class Main {}\n").expect("写临时文件");
 
@@ -106,6 +119,33 @@ fn missing_extension_error_names_both_ways_out() {
         "{text}"
     );
     assert!(text.contains("zedext mcp --data-dir"), "{text}");
+    assert_eq!(mcp.close(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unknown_language_says_install_or_override() {
+    // 什么都没装：报错要指向「装一个」或 `--lsp`，而不是含糊的「找不到扩展」。
+    let dir = std::env::temp_dir().join(format!("zedext-mcp-noserver-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).expect("建临时目录");
+    let file = dir.join("hello.zzz");
+    std::fs::write(&file, "x\n").expect("写临时文件");
+    let mut mcp = Mcp::start_with(&["--data-dir", dir.to_str().expect("路径")]);
+    let reply = mcp.call(
+        1,
+        "tools/call",
+        json!({
+            "name": "definition",
+            "arguments": { "file": file.to_str().expect("路径"), "line": 1, "column": 1 },
+        }),
+    );
+    assert_eq!(reply["result"]["isError"], true);
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .expect("text");
+    assert!(text.contains("zedext plugin install"), "{text}");
+    assert!(text.contains("--lsp"), "{text}");
     assert_eq!(mcp.close(), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -2,7 +2,7 @@
 
 [中文](development.md) · [English](development.en.md)
 
-面向要改这个仓库的人：目录结构、扩展执行链路、新增白名单扩展、测试、调试模块、发布与改动规矩。
+面向要改这个仓库的人：目录结构、扩展执行链路、接一个新扩展、测试、调试模块、发布与改动规矩。
 用户向的安装与使用见 [user-guide.md](user-guide.md)。
 
 ## 1. 项目结构
@@ -13,17 +13,16 @@ Cargo workspace（`Cargo.toml`：edition 2024、`rust-version = "1.85"`）：
 |---|---|
 | `crates/cli` | `zedext` 二进制（包名 `zedext-cli`），子命令 `plugin` / `resolve` / `mcp` / `dap`；入口 `crates/cli/src/main.rs`，命令实现在 `crates/cli/src/commands.rs`，MCP 在 `crates/cli/src/mcp/`，DAP 在 `crates/cli/src/dap/`（`mod.rs` 编排、`client.rs` 传输与状态机） |
 | `crates/host` | `zedext-host`：wasmtime 组件宿主 + Zed ABI 绑定；`crates/host/src/bindings.rs` 生成绑定，`crates/host/src/lib.rs` 负责实例化与解析，`crates/host/src/state.rs` 实现 host imports，`crates/host/src/abi.rs` 读 `zed:api-version` 自定义段 |
-| `crates/registry` | `zedext-registry`：`support.toml` 模型（`model.rs`，编译期 `include_str!` 嵌入）、下载（`download.rs`，`https://api.zed.dev/extensions/<id>/download`）、解包（`unpack.rs`） |
+| `crates/registry` | `zedext-registry`：已装扩展的 manifest 读取与判定（`manifest.rs`）、市场目录缓存（`catalog.rs`，`https://api.zed.dev/extensions?max_schema_version=1`）、下载（`download.rs`，`https://api.zed.dev/extensions/<id>/download`）、解包（`unpack.rs`） |
 | `crates/host/wit/` | 从 Zed `crates/extension_api/wit/since_v0.6.0/` 复制的 WIT（Apache-2.0，见同目录 `LICENSE-APACHE`）；`extension.wit` 定义 `world extension` |
 | `lua/zedext/` | Neovim 插件实现：`init.lua`（setup / resolve / enable）、`config.lua`（默认值）、`completion.lua`（打字补全）、`list.lua`、`picker.lua`、`colors.lua`、`diagnostics.lua`、`health.lua` 等 |
 | `plugin/zedext.lua` | 插件入口：定义 `:ZedExt` 命令，把 `refresh` / `info` / `colors` 分派到 `lua/zedext/` |
-| `support.toml` | 白名单（仓库根，编译期嵌入 CLI） |
 | `tests/lua/` | Lua headless 测试：自写 runner `run.lua`、夹具 `fake-zedext` 与 `fake-lsp.js`、`e2e-*.lua` |
 | `.github/workflows/` | `ci.yml`（Rust + Lua 双 job）与 `release.yml`（tag `v*` 发布） |
 | `doc/` | 本文件与用户文档 `user-guide.md`；`zedext.txt` 只是 `:h zedext` 的索引页 |
 
-Rust 侧依赖边界：`crates/host` 不依赖 `crates/registry`；扩展元数据由 CLI 读白名单后以
-`ResolveRequest` 传入（`crates/host/src/lib.rs:24-38`）。
+Rust 侧依赖边界：`crates/host` 不依赖 `crates/registry`；扩展元数据由 CLI 读已装目录里的
+`extension.toml` 后以 `ResolveRequest` 传入（`crates/host/src/lib.rs:24-38`）。
 
 ## 2. 扩展是怎么被执行的
 
@@ -69,57 +68,31 @@ Rust 侧依赖边界：`crates/host` 不依赖 `crates/registry`；扩展元数�
 `lsp` / `common` / `context-server` / `slash-command` 的 host trait 是空实现：只要求类型存在，
 本版不提供实际能力。
 
-## 3. 怎么新增一个白名单扩展
+## 3. 接一个新扩展要做什么（仓库里没有白名单了）
 
-准入判据（五条，缺一条只能留在 `pending`，见 README「准入记录」）：`zedext plugin check <id>`
-通过、LSP 能起、补全有真实候选、诊断真实送达、退出无残留进程。
+装扩展不再需要在仓库里登记任何东西：`zedext plugin install <id>` 装市场最新版，状态由已装目录里的
+`extension.toml` 现算（判定规则见 README「状态判定」）。仓库只提供解析与判定逻辑，元数据全部来自扩展包：
 
-`support.toml` 一条 `[[extension]]` 的字段（类型见 `crates/registry/src/model.rs:15-41`）：
-
-| 字段 | 含义 |
+| 来源 | 用途 |
 |---|---|
-| `id` / `name` / `version` | 扩展标识、展示名、**我们测过的版本**（也是安装目录名） |
-| `abi` | wasm 声明的 `zed:api-version` 主版本；本版只收 `0.6.0`–`0.7.0` |
-| `archive_sha256` | 归档的 sha256；`supported` 必须非空，留空时 install 只打印实测值 |
-| `status` | `pending` / `supported` / `rejected`（`rejected` 用于已测但不兼容的负例） |
-| `capabilities` | 本版只填 `["lsp"]` |
-| `language_servers` | 扩展 `extension.toml` 里声明的 server 名，`resolve` 取第一个 |
-| `needs_lsp_binary` | 真正要装进 `PATH` 的 LSP 可执行名，`plugin list` / `check` / health 用它 |
-| `known_limits` | 已知限制，只作文档记录（代码不据此分支） |
-| `host_imports` | 扩展实际用到的 host imports，只作记录（代码不据此分支） |
-| `filetypes` | `[extension.filetypes]` 表：Zed 语言名 → Neovim filetype；自动启用按这些值匹配 |
+| `extension.toml` 的 `[lib] version` | wasm ABI（`crates/host/src/abi.rs` 再校验一次），不在 `0.6.0–0.7.0` 即 `broken` |
+| `[language_servers.<name>]` | 默认 server 取第一个 `opt_in_languages` 为空的，键名进 `plugin list` 的 `needs LSP` 列 |
+| `languages/*/config.toml` 的 `path_suffixes` | 合成 Neovim filetype（`filetypes_from_manifest`），自动启用按这些值匹配 |
+| 目录条目的 `wasm_api_version` | `plugin catalog` 的三态（`parsable` / `incompatible` / `no-wasm`），目录条目还没装、读不到 manifest |
 
-新增流程：
+让一个新扩展真正可用，走一遍：
 
-1. 在 `support.toml` 追加条目，`archive_sha256 = ""` 先留空；
-2. 跑 `zedext plugin install <id> --data-dir /tmp/zedext-admission`：下载并打印实测
-   `sha256 <hex>`，**不解包**，退出码 0；
-3. 把 sha256 回填 `archive_sha256`，重跑同一条命令，解包到
-   `<data-dir>/extensions/<id>/<version>/`（`extension.toml` + `extension.wasm`）；
-4. 装好 LSP 后跑 `zedext plugin check <id> --data-dir /tmp/zedext-admission`，再用
-   `tests/lua/e2e-admission*.lua` 跑真 LSP 闭环（见第 4 节）；
-5. 白名单是**编译期嵌入**的（`crates/registry/src/model.rs:6`，`include_str!`），改完必须重编
-   CLI：`cargo build --release -p zedext-cli`；只改文件不重编，跑的还是旧白名单。
+1. `zedext plugin install <id> --data-dir /tmp/zedext-probe`：解包到
+   `<data-dir>/extensions/<id>/<version>/` 并打印实测 sha256；要钉版本就把这个值写下来，下次加
+   `--sha256 <hex>` 让它自己校验；
+2. 装好 LSP 后跑 `zedext plugin check <id> --data-dir /tmp/zedext-probe`；`plugin list` 里
+   `status` 应为 `parsable`、`本机` 列给出绝对路径，否则按 `broken` 的三条原因逐个查；
+3. 真 LSP 闭环用 `tests/lua/e2e-admission*.lua` 跑（见第 4 节），新扩展照现有脚本加一个；
+4. 跑通了把证据追加到 README「实测记录」——那是记录，不是门禁，**不要在代码里按 id 分支**。
 
-写条目的模板（字段名以 `support.toml` 现有条目为准，别自造）：
-
-```toml
-[[extension]]
-id = "demo"
-name = "Demo"
-version = "1.2.3"
-abi = "0.7.0"
-archive_sha256 = "<64 位十六进制>"
-status = "pending"
-capabilities = ["lsp"]
-language_servers = ["demo-ls"]
-needs_lsp_binary = "demo_ls"
-known_limits = ["需自备 LSP"]
-host_imports = ["worktree.which", "get-settings"]
-
-[extension.filetypes]
-Demo = "demo"
-```
+扩展把下载或外部进程放在必经路径上（`download-file`、`github.*`、`process.run-command`）时，本版宿主
+一律返回 `unsupported host import`，`resolve` 报 `requires_download`（退出码 5）；这类扩展要等对应
+import 实现，见第 2 节。
 
 ## 4. 测试策略
 
@@ -127,28 +100,29 @@ Demo = "demo"
 
 覆盖三个 crate 的单测与集成测试：
 
-- `crates/cli/tests/plugin_cli.rs`、`crates/cli/tests/mcp_stdio.rs`：CLI 解析、白名单输出、MCP 帧；
+- `crates/cli/tests/plugin_cli.rs`、`crates/cli/tests/mcp_stdio.rs`：CLI 解析、`plugin list` 的状态与 JSON 字段、MCP 帧；
 - `crates/cli/src/dap/`：假适配器测两种 `initialized` 顺序、`--adapter-cmd` 切分、断点分组、`--config` 解析、退出码映射；
 - `crates/host/tests/abi_rejection.rs`：合成了一个声明 `0.0.6` 的最小 wasm，断言被拒绝；
 - `crates/host/tests/real_extensions.rs`：用本机已装扩展跑真实 wasm；未设 `ZEDEXT_TEST_DATA_DIR`
   或扩展缺失时整组跳过，CI 无网络也能跑；
-- `crates/registry`：`support.toml` 解析与字段约束（`supported` 必须有 sha256 等）。
+- `crates/registry`：`extension.toml` 解析、默认 server 选取、状态判定与目录缓存（`manifest.rs` / `catalog.rs`）。
 
-本机实跑（2026-12-07，`6daca37` 的仓库根；文档改动不影响测试）：
+本机实跑（2026-12-07，`feat/drop-support-toml` 分支；文档改动不影响测试）：
 
 ```console
 $ cargo test --workspace
 ...
-test result: ok. 40 passed; 0 failed; 0 ignored; ...  # zedext-cli 单测（含 dap）
-test result: ok. 5 passed; 0 failed; ...              # mcp_stdio
-test result: ok. 3 passed; 0 failed; ...              # plugin_cli
-test result: ok. 24 passed; 0 failed; ...             # zedext-host 单测
+test result: ok. 52 passed; 0 failed; 0 ignored; ...  # zedext-cli 单测（含 dap / plugin list / catalog）
+test result: ok. 8 passed; 0 failed; ...              # dap_run
+test result: ok. 6 passed; 0 failed; ...              # mcp_stdio
+test result: ok. 4 passed; 0 failed; ...              # plugin_cli（临时 data-dir 造 manifest 夹具）
+test result: ok. 25 passed; 0 failed; ...             # zedext-host 单测
 test result: ok. 1 passed; 0 failed; ...              # abi_rejection
 test result: ok. 1 passed; 0 failed; ...              # real_extensions（未设 data dir，内部跳过）
-test result: ok. 13 passed; 0 failed; ...             # zedext-registry
+test result: ok. 22 passed; 0 failed; ...             # zedext-registry（manifest / catalog）
 ```
 
-7 个测试目标共 87 个测试通过。
+8 个测试目标共 119 个测试通过。
 
 ### Lua：`tests/lua/run.lua`（自写 runner，不引 plenary/busted）
 
@@ -180,7 +154,7 @@ nvim --headless -u NONE -l tests/lua/run.lua
 `tests/lua/` 下的端到端脚本分两类：
 
 - `e2e-real.lua`（假 LSP 进程 + 真 CLI/wasm）、`e2e-csharp-pull.lua`（csharp pull 诊断）；
-- 四个真 LSP 准入脚本：`e2e-admission.lua`（toml/taplo）、`e2e-admission-php.lua`
+- 四个真 LSP 实测脚本：`e2e-admission.lua`（toml/taplo）、`e2e-admission-php.lua`
   （intelephense）、`e2e-admission-ruby.lua`（ruby-lsp）、`e2e-admission-csharp.lua`
   （csharp-ls + dotnet），要求 PATH 里有对应 LSP。
 
@@ -216,7 +190,7 @@ seq 记账、`run_to_first_stop` / `step_once` / `wait_stop`），不认 CLI 参
 
 | 步骤 | 函数 | 做什么 |
 |---|---|---|
-| 适配器 | `adapter_command()` | `--adapter-cmd` 直接切分；否则读白名单、查已装 wasm、`discover_adapters`、`WasmtimeHost::resolve_dap` 取命令 |
+| 适配器 | `adapter_command()` | `--adapter-cmd` 直接切分；否则取已装版本目录、查 wasm、`discover_adapters`、`WasmtimeHost::resolve_dap` 取命令 |
 | 配置 | `launch_config()` | 从 `--config` 抠出 `request`（launch/attach），其余字段原样作为 DAP 参数；`--program` 覆盖 `program` |
 | 断点 | `breakpoint_groups()` | `--break` 按文件分组（`BTreeMap`），相对路径按 `--worktree` 解析 |
 | 建会话 | `StdioTransport::spawn` + `Session::new` | 起适配器进程，stdout 由读线程按帧送 channel，stderr 留最后 4 KiB |
@@ -279,8 +253,8 @@ target/release/zedext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy
   `stdpath("data")/zedext`（有 `extensions/`）→ CLI 缺省」挑目录，`pick_data_dir()` 是其中的纯函数
   （`crates/cli/src/commands.rs:869-882`）；走到 Neovim 侧才在 stderr 提示一次。插件侧固定
   `stdpath("data")/zedext`。写测试时别假设两边是同一个目录。
-- `support.toml` 编译期嵌入：改白名单后必须 `cargo build --release -p zedext-cli`，否则
-  `zedext` 还是旧列表。
+- 仓库里不含任何扩展元数据：`plugin list` 只列已装目录里的 `extension.toml`，一条没装就只有表头。
+  写测试时夹具必须自己造 manifest（见 `crates/cli/tests/plugin_cli.rs` 的 `write_extension`）。
 
 ## 7. 发布流程
 

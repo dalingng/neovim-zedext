@@ -6,14 +6,15 @@
 配套一个 CLI `zedext`：下载扩展、校验、解包、用自研 wasmtime 宿主解析出 LSP 启动命令；
 除 `zedext mcp`（给 agent 的 stdio MCP server，按需手动起）外**不跑常驻服务**。
 
-**本插件不默认启用任何语言**：`support.toml` 是「已验证清单」——记着钉死的版本与期望 sha256，
-清单外的扩展一样能装（装最新版、打印实测 sha256）。你在 `:ZedExt` 里挑着装、挑着启用，装哪门只有
-哪门生效（和 Zed 里装扩展是同一个动作）。
+**本插件不默认启用任何语言**：Zed 市场里的扩展任意一个都能装——装最新版、打印实测 sha256，
+要钉版本就自己加 `--sha256`。装完按扩展自带的 `extension.toml` 静态判定状态
+（`parsable` / `language-only` / `broken`），你在 `:ZedExt` 里挑着装、挑着启用，装哪门只有哪门生效
+（和 Zed 里装扩展是同一个动作）。
 
 > **状态：阶段 2（真实 wasmtime 宿主，只做 0.6.0 世界）。**
 > 支持扩展声明 ABI **0.6.0–0.7.0**（生态里 0.7.0 占约 59%，两者合计约 68%）；
-> 其它版本明确返回 `unsupported_abi`（退出码 3）。只有 `status = "supported"` 的条目算验证过，
-> 其余 `pending` 不构成"已支持"承诺。
+> 其它版本明确返回 `unsupported_abi`（退出码 3）。状态由 `plugin list` 现算（`parsable` /
+> `language-only` / `broken`），"我们实测过哪些"只是记录，不构成任何准入承诺。
 
 ## 快速开始（三步）
 
@@ -68,32 +69,35 @@ nvim --headless "+lua print(vim.inspect(require('zedext.config').find_bin()))" +
 
 ## 管理语言支持（`zedext plugin`）
 
-语言支持（扩展 / 它要用的 LSP 二进制 / 准入自检）全归 `zedext plugin` 管，跟 MCP、DAP 没关系。
+语言支持（扩展 / 它要用的 LSP 二进制 / 自检）全归 `zedext plugin` 管，跟 MCP、DAP 没关系。
 插件固定用 `stdpath("data")/zedext`（Linux 上是 `~/.local/share/nvim/zedext`）；CLI 不给
 `--data-dir` 时先看 `~/.local/share/zedext`，没有已装扩展就回落到插件那份并在 stderr 提示一行。
 
-### `zedext plugin list`：白名单 + 已装版本 + 本机 LSP
+### `zedext plugin list`：已装扩展 + 版本 + 本机 LSP
 
 ```console
 $ zedext plugin list --data-dir ~/.local/share/nvim/zedext
-id             name             status     installed  needs LSP             本机
-emmylua        EmmyLua          pending    -          emmylua_ls            ✗
-zig            Zig              pending    -          zls                   ✗
-toml           TOML             supported  1.1.0      taplo                 /home/dng/.local/bin/taplo
-php            PHP              supported  0.5.4      intelephense          /home/dng/.local/bin/intelephense
-ruby           Ruby             supported  0.16.22    ruby-lsp              /home/dng/.local/bin/ruby-lsp
-csharp         C#               supported  1.3.0      csharp-ls             /home/dng/.local/bin/csharp-ls
-lua            Lua              pending    -          lua-language-server   /home/dng/.local/bin/lua-language-server
+id             name             status          installed  needs LSP             本机
+csharp         C#               parsable        1.3.0      csharp-ls             /home/dng/.local/bin/csharp-ls
+php            PHP              parsable        0.5.4      intelephense          /home/dng/.local/bin/intelephense
+ruby           Ruby             parsable        0.16.22    ruby-lsp              /home/dng/.local/bin/ruby-lsp
+sql            SQL              language-only   1.1.8      -                     ✗
+toml           TOML             parsable        1.1.0      taplo                 /home/dng/.local/bin/taplo
 ```
 
-- `installed` 是**这个 data-dir 里**实际装着的版本，`-` 表示没装；
-- `needs LSP` 来自 `support.toml` 的 `needs_lsp_binary`，`本机` 是 `PATH` 里解析到的绝对路径，
-  `✗` 表示没找到（这条命令不下载任何东西）；
-- `--json` 给插件和脚本用：在原 `list --json` 的字段上**追加** `installed`（版本字符串或
-  `null`）与 `lsp: { binary, path }`，原有字段一个不改；
-- 白名单**外**但已装的扩展也会列出来（`status` 是 `unknown`，`needs LSP` 给 `-`）：`filetypes`
-  从扩展自带的 `languages/*/config.toml` 的 `path_suffixes` 合成，插件就拿它映射 Neovim
-  filetype，装 `sql` / `neocmake` 这类扩展 Lua 侧不用改一行。
+- 只列**这个 data-dir 里真的装着的**扩展（`installed` 是版本号），一条没装就是空表；
+- `status` 是静态判定的三态：`parsable`（manifest 可读 + ABI 在 0.6.0–0.7.0 + 有默认 server）、
+  `language-only`（纯语法，有高亮无 LSP）、`broken`（manifest 读不出 / ABI 越界 / 所有 server
+  都要用户 opt-in）；
+- `needs LSP` 取扩展 `[language_servers.<name>]` 的键（与它声明的语言同名时给 `-`，那种情况只有
+  `check` 跑一次解析才拿得到真名字），`本机` 是 `PATH` 里解析到的绝对路径，`✗` 表示没找到
+  （这条命令不下载任何东西）；
+- `--json` 给插件和脚本用：字段集固定（`id` / `name` / `version` / `abi` / `archive_sha256` /
+  `status` / `capabilities` / `language_servers` / `needs_lsp_binary` / `known_limits` /
+  `host_imports` / `filetypes` / `installed` / `lsp{binary,path,required}`），取不到的给
+  `null` / 空数组，键一个不少；
+- `filetypes` 从扩展自带的 `languages/*/config.toml` 的 `path_suffixes` 合成，插件就拿它映射
+  Neovim filetype，装 `sql` / `neocmake` 这类扩展 Lua 侧不用改一行。
 
 ### `zedext plugin install <id>`：装扩展，顺手交代 LSP 缺什么
 
@@ -112,12 +116,12 @@ LSP zls: ✗ 不在 PATH
 缺少 LSP 二进制 zls；装好后用 `zedext plugin check zig --data-dir /tmp/zedext-readme-30` 复核（安装方式见下表）
 ```
 
-不限制装哪个扩展，白名单只决定「钉死版本 + 校验哪个 sha256」：
+不限制装哪个扩展，一律装市场上的最新版：
 
-- **白名单内**：`https://api.zed.dev/extensions/<id>/<version>/download`，装 `support.toml` 钉的
-  那个版本并校验 `archive_sha256`（不符即失败，信息里带期望与实测）；
-- **白名单外**：`https://api.zed.dev/extensions/<id>/download` 装最新版，打印实测 sha256；要钉
-  版本就自己加 `--sha256 <hex>` 校验。
+- 下载入口 `https://api.zed.dev/extensions/<id>/download`，装完打印实测 sha256；
+- 要钉版本就把 sha256 自己记下来，下次加 `--sha256 <hex>` 校验（不符即失败，信息里带期望与实测）；
+- **没有「版本 + sha 钉死」能力了**：下载入口永远给最新版，sha 只对具体版本有效，所以仓库里不再
+  维护任何版本表。
 
 ```console
 $ zedext plugin install sql --data-dir /tmp/zedext-readme-56
@@ -128,10 +132,10 @@ installed /tmp/zedext-readme-56/extensions/sql/1.1.8
 版本号不用预先知道：解包后从扩展自带的 `extension.toml` 读，落到
 `<data_dir>/extensions/<id>/<version>/`。
 
-### `zedext plugin check <id>`：准入自检
+### `zedext plugin check <id>`：自检
 
 等价于旧版的 `verify`（旧名保留到 1.0），输出与 JSON 结构完全不变（LSP 在不在、扩展能不能解析出命令）。
-白名单外的扩展照样能自检：读已装目录的 manifest 取 server，跑一次解析拿命令；纯语法扩展没有外部
+任何已装扩展都能自检：读已装目录的 manifest 取 server，跑一次解析拿命令；纯语法扩展没有外部
 依赖，直接算通过（`{"ok":true,"command":null}`）：
 
 ```console
@@ -161,9 +165,9 @@ snippets: 不可用：未声明或文件缺失
 ```console
 $ zedext plugin catalog --data-dir ~/.local/share/nvim/zedext
 language (365)
-html                     HTML                         0.3.2              unknown
-toml                     TOML                         1.1.0              supported
-java                     Java                         6.8.30     [已装]  unknown
+html                     HTML                         0.3.2              parsable
+toml                     TOML                         1.1.0              parsable
+java                     Java                         6.8.30     [已装]  parsable
 
 dap (15)
 ...
@@ -175,22 +179,23 @@ snippets (44)
 数据源 `https://api.zed.dev/extensions?max_schema_version=1`，缓存在 `<data_dir>/catalog.json`，
 24 小时内不重复拉网（`--refresh` 强制刷新；网络失败回落到旧缓存并提示，不硬失败）。
 `--json` 契约：`{"extensions":[{"id","name","version","abi","categories","installed","status",
-"reason"}]}`——`categories` ⊆ `["language","dap","snippets"]` 取自 `provides`，`status` 沿用白名单
-取值、白名单外一律 `unknown`，`reason` 给能静态判定的不可用原因（如 ABI 越界），没问题时是 `null`。
+"reason"}]}`——`categories` ⊆ `["language","dap","snippets"]` 取自 `provides`，`status` 是
+`parsable` / `incompatible`（ABI 越界）/ `no-wasm`（纯语法扩展，没有 wasm 组件），`reason` 给能
+静态判定的不可用原因，没问题时是 `null`。
 
 ### 扩展要用的 LSP：得自己装
 
-`support.toml` 每条都有 `needs_lsp_binary`，本仓库**不代下载**（没有稳定的下载来源表）：
+本仓库**不代下载 LSP**（没有稳定的下载来源表），扩展声明的键就是二进制名：
 
 | 扩展 | 状态 | 需要装好的 LSP |
 |---|---|---|
-| `toml` | supported | `taplo`（`cargo install taplo-cli` / npm / 发行版包） |
-| `php` | supported | `intelephense`（`npm i -g intelephense`） |
-| `ruby` | supported | `ruby-lsp`（`gem install ruby-lsp`） |
-| `csharp` | supported | `csharp-ls`（`dotnet tool install -g csharp-ls`）+ .NET SDK；诊断要开 `diagnostics = { pull = { "csharp" } }` |
-| `emmylua` | pending | 需自备 `emmylua_ls`（扩展支持在 PATH 缺失时自动下载 LSP，第一版不支持） |
-| `zig` | pending | 需自备 `zls`（同上） |
-| `lua` | pending | 需自备 `lua-language-server`；扩展取 LSP 时必然请求 `github.latest-github-release`，第一版宿主不实现该 import，暂不可用 |
+| `toml` | parsable | `taplo`（`cargo install taplo-cli` / npm / 发行版包） |
+| `php` | parsable | `intelephense`（`npm i -g intelephense`） |
+| `ruby` | parsable | `ruby-lsp`（`gem install ruby-lsp`） |
+| `csharp` | parsable | `csharp-ls`（`dotnet tool install -g csharp-ls`）+ .NET SDK；诊断要开 `diagnostics = { pull = { "csharp" } }` |
+| `emmylua` | parsable | 需自备 `emmylua_ls`（扩展支持在 PATH 缺失时自动下载 LSP，第一版不支持） |
+| `zig` | parsable | 需自备 `zls`（同上） |
+| `lua` | broken | 需自备 `lua-language-server`；扩展取 LSP 时必然请求 `github.latest-github-release`，第一版宿主不实现该 import，`resolve` 必报 `requires_download` |
 
 旧名 `zedext list` / `zedext install` / `zedext verify` 保留到 1.0，执行时在 stderr 提示一次迁移；
 `zedext --help` 里只出现 `plugin`。
@@ -284,10 +289,9 @@ Zed 扩展 manifest 能声明的类别（`zed/crates/extension/src/extension_man
 
 | 部分 | 作用 |
 |---|---|
-| Lua 插件 | `:ZedExt` 白名单列表、安装/启用/停用、写 `vim.lsp.config` / `vim.lsp.enable` |
+| Lua 插件 | `:ZedExt` 已装扩展列表、安装/启用/停用、写 `vim.lsp.config` / `vim.lsp.enable` |
 | `zedext` CLI | `list` / `install` / `resolve` / `verify`，每次调用起停 |
 | `crates/host` | wasmtime 组件宿主：实例化扩展 wasm、实现 0.6.0 世界的全部 import、取 LSP 命令 |
-| `support.toml` | 白名单：只收我们逐个测过的语言类扩展 |
 
 ## 安装
 
@@ -344,8 +348,8 @@ Plug 'dalingng/neovim-zedext', { 'do': 'bash install.sh --bin-dir ./bin' }
 4) 打开对应文件                  → 客户端 attach，补全/诊断来自扩展声明的那个 LSP
 ```
 
-有的扩展依赖的 LSP 需要你自己先装（白名单里会标 `needs_lsp_binary`）：扩展 → LSP 的完整
-对照表见「管理语言支持（`zedext plugin`）」一节。
+有的扩展依赖的 LSP 需要你自己先装（`plugin list` 的 `needs LSP` 列非 `-` 就说明要它）：扩展 → LSP
+的完整对照表见「管理语言支持（`zedext plugin`）」一节。
 
 LSP 不在 PATH 时 `enable` 会报 `lsp_missing`（退出码 6）并给出缺哪个二进制。装好后
 `:ZedExt refresh` 清一次解析缓存，或重启 nvim。
@@ -373,19 +377,19 @@ LSP 不在 PATH 时 `enable` 会报 `lsp_missing`（退出码 6）并给出缺�
 ### 自动启用（按文件类型）
 
 装好并用 `:ZedExt` 启用扩展后，不需要每次手动开：`setup()` 会装一个 `FileType` autocmd，
-**打开文件时**才按白名单里 `supported` 扩展声明的 `filetypes` 解析并启用对应语言，启动阶段
+**打开文件时**才按状态为 `parsable` 的已装扩展声明的 `filetypes` 解析并启用对应语言，启动阶段
 不再全量 spawn 子进程。
 
 - 每个扩展每会话**最多解析一次**（成功或失败都记账，不会每开一个文件都 spawn）；
   失败只提示一次，装好 LSP 后 `:ZedExt refresh`（或 `<leader>zr`）可重试。
-- 没有扩展认领的 filetype（`text` / `markdown` 等）**一个子进程都不起**；`pending` /
-  `rejected` 的扩展不会被自动启用。
+- 没有扩展认领的 filetype（`text` / `markdown` 等）**一个子进程都不起**；`language-only` /
+  `broken` 的扩展不会被自动启用。
 - 完全关闭：`setup({ auto_enable = false })`；手动在 `:ZedExt` 里启用/停用的路径不受影响。
 
 ### 原生语言预设（Go / Rust / TS 这些没有扩展的）
 
 上面那条路径只翻译 **Zed 扩展**。Go / Rust / TypeScript 这类是 Zed 内置语言，marketplace
-里没有扩展，白名单里永远不会有它们——所以插件另给一条**不属于 Zed 扩展**的路径：内置一份
+里没有对应扩展——所以插件另给一条**不属于 Zed 扩展**的路径：内置一份
 filetype → 常见 LSP 的表，装了就接上，没装自动跳过。
 
 默认 **关**（不替你起 LSP）；要开：
@@ -461,8 +465,8 @@ require("zedext").setup({
 
 开了之后 `csharp` 的语法/语义诊断（真 csharp-ls 给出）会正常出现在 `vim.diagnostic` 里。
 cold start 时服务端载入工程要几秒，插件会自己补拉；冷启动实测 **4.3–11.4 s** 拿到 4 条诊断，
-不开 pull 时 20 s 零诊断（对照见 `tests/lua/e2e-csharp-pull.lua`）。白名单里 csharp 因此已复牌为
-`supported`（见「已准入：csharp 1.3.0」）。
+不开 pull 时 20 s 零诊断（对照见 `tests/lua/e2e-csharp-pull.lua`）。csharp 的状态是自动判定的：
+装了 1.3.0 且 ABI 在窗口内就是 `parsable`，不需要谁去清单里手工标。
 
 ### 配色（Zed 主题，默认关闭）
 
@@ -601,9 +605,9 @@ require("zedext").setup({
 ## CLI
 
 ```text
-zedext plugin list [--json] [--data-dir P]             # 白名单 + 已装（含白名单外）+ 本机 LSP 状态
+zedext plugin list [--json] [--data-dir P]             # 已装扩展 + 版本 + 本机 LSP 状态
 zedext plugin install <id> [--sha256 HEX] [--data-dir P]  # 装扩展：清单内钉版本+sha，清单外装最新版
-zedext plugin check <id> [--worktree P] [--data-dir P] # 准入自检：LSP 二进制 + 宿主解析
+zedext plugin check <id> [--worktree P] [--data-dir P] # 自检：LSP 二进制 + 宿主解析
 zedext plugin preflight <id> [--json] [--data-dir P]   # 静态自检：language / lsp / dap / snippets
 zedext plugin catalog [--json] [--refresh] [--data-dir P]  # 市场目录 + 已装状态（缓存 24 h）
 zedext resolve <id> --worktree <root> [--json] [--settings J]  # 真实实例化扩展，取 LSP 命令
@@ -618,7 +622,7 @@ zedext mcp [--data-dir P] [--lsp CMD] [--settings J]   # stdio MCP server（见�
 （`--lsp "csharp-ls"`），`--settings` 同时当扩展的 LSP settings 与 `--lsp` 的
 `initializationOptions`。`find_bin()` 之外它不读 Neovim 的任何状态，所以 agent 侧不需要 nvim。
 
-`plugin install` 时若 `support.toml` 的 `archive_sha256` 为空，只打印实测 sha256 并以 0 退出
+`plugin install` 一律打印实测 sha256；要钉版本就加 `--sha256` 自己校验
 （供回填），回填后重跑才会解包到 `<data_dir>/extensions/<id>/<version>/`；装完会报它需要的 LSP
 状态（缺了只提示，退出码不变）。
 
@@ -662,7 +666,7 @@ zedext mcp [--data-dir P] [--lsp CMD] [--settings J]   # stdio MCP server（见�
 | 码 | 含义 |
 |---|---|
 | 0 | 成功 |
-| 2 | 用法错误 / 内嵌白名单损坏 |
+| 2 | 用法错误 / manifest 不支持 |
 | 3 | ABI 不支持 / wasm 实例化或调用失败 |
 | 4 | 下载失败 / sha256 不符 / 解包失败 / 安装缺失 |
 | 5 | 扩展要求宿主自动下载 LSP（第一版不支持） |
@@ -757,23 +761,28 @@ Lua 侧把 `command + args` 拼成 `vim.lsp.config.cmd`，`env` 列表转成 map
 再空就是真的没有。诊断另有 30 s 预算：先读 `publishDiagnostics` 缓存，空才主动 pull（push 型
 服务端偶发延迟送达时还是会先拿到空结果，等下一轮再问即可）。
 
-## 白名单
+## 状态判定
 
-`support.toml` 由仓库维护，不跟随上游 registry 自动收。字段与准入门槛见设计文档。
-准入必须同时满足：`zedext plugin check` 通过、LSP 能起、补全/诊断有真实响应、filetype 映射正确、退出无残留。
-第一版只收语言类扩展；主题、grammar、DAP、MCP/slash command 一律不收。
+**仓库里不再维护任何白名单**（原来那份 `support.toml` 已删）：装哪个扩展、装什么版本全由市场和用户决定，
+`zedext` 只按已装目录里的 `extension.toml` 静态判定，判定结果写在 `plugin list --json` 的 `status`：
 
-`status` 取值：`pending`（待准入）、`supported`（已用真 LSP 跑通闭环，见下节）、
-`rejected`（已测但不兼容）。白名单里不再保留"负例扩展"：ABI 不兼容必须被拒绝这条路径
-由离线测试 `crates/host/tests/abi_rejection.rs` 覆盖（合成一个声明 `0.0.6` 的最小 wasm，
-断言 `UnsupportedAbi{got:"0.0.6"}`），不需要装旧扩展、不需要网络。
+- `parsable`：manifest 可读 + `[lib] version` 在宿主支持的 `0.6.0–0.7.0` + 有不要求 opt-in 的默认
+  server。这一类才会被「自动启用」接管。
+- `language-only`：manifest 可读、没有 `language_servers`——纯语法扩展，有高亮、没有 LSP。
+- `broken`：manifest 读不出、ABI 越界、或所有 server 都声明在 `opt_in_languages` 里（本版不替用户挑）。
 
-## 准入记录
+市场目录（`plugin catalog`）另走一套：`parsable` / `incompatible`（ABI 越界）/ `no-wasm`（纯语法，
+没有 wasm 组件）——目录条目可能还没装，读不到 manifest，只能按目录自带的 `wasm_api_version` 判。
 
-判据五条，缺一条只能留在 `pending`：`zedext plugin check` 通过、LSP 能起、**补全有真实候选**、
-**诊断真实送达**、退出无残留进程。
+ABI 不兼容必须被拒绝这条路径由离线测试 `crates/host/tests/abi_rejection.rs` 覆盖（合成一个声明
+`0.0.6` 的最小 wasm，断言 `UnsupportedAbi{got:"0.0.6"}`），不需要装旧扩展、不需要网络。
 
-### 已准入：toml 1.1.0
+## 实测记录
+
+下面是我们自己逐个跑过的扩展（真 CLI + 真 wasm + **真 LSP**）。这些记录不再充当门禁——它们的价值是
+「装完应该看到什么」，以及踩过的坑；状态由 `plugin list` 现算，不靠谁在这份文档里手工标。
+
+### 实测：toml 1.1.0
 
 `wasm_api_version` 0.7.0，LSP 为上游 `taplo lsp stdio`。
 
@@ -815,7 +824,7 @@ attach 会等它超时（失败只打 warning，不影响本地 `#:schema` 校�
 不发 `workspaceFolders`，`taplo` 会把文档判成 `excluded`——既不校验也不补全。现在固定用
 resolve 所用的同一个 worktree 根。
 
-### 已准入：php 0.5.4
+### 实测：php 0.5.4
 
 `wasm_api_version` 0.7.0，LSP 为 `intelephense --stdio`（扩展声明里第一个 language server）。
 
@@ -864,10 +873,10 @@ zedext resolve php --worktree . --data-dir ~/.local/share/nvim/zedext \
 Neovim 侧写 `require("zedext").enable("php", { settings = … })` 走同一条路，用户 settings 会深合并
 覆盖扩展模板；`init_options` 仍只包含扩展自己生成的部分。
 
-### 已准入：ruby 0.16.22
+### 实测：ruby 0.16.22
 
 `wasm_api_version` 0.7.0。扩展声明了 8 个 language server（fuzzy-ruby-server / herb / kanayago /
-rubocop / ruby-lsp / solargraph / sorbet / steep），白名单只选 `ruby-lsp`：`zedext resolve` 拿到的
+rubocop / ruby-lsp / solargraph / sorbet / steep），我们只认 `ruby-lsp`：`zedext resolve` 拿到的
 就是 `which("ruby-lsp")` 的结果。
 
 | 项 | 证据 |
@@ -901,10 +910,10 @@ ruby-lsp 建索引，后续毫秒级）。
   再断言「无残留」。测试的 worktree 根固定到 Neovim 缓存目录（`stdpath("cache")/zedext-e2e-ruby`），
   既复用 bundle 缓存又不往仓库里写东西。
 
-### 已准入：csharp 1.3.0（补全 + pull 诊断）
+### 实测：csharp 1.3.0（补全 + pull 诊断）
 
 `wasm_api_version` 0.7.0。扩展声明 3 个 language server（csharp-ls / omnisharp / roslyn），全绑语言
-`CSharp`，白名单只选 `csharp-ls`：取 LSP 的顺序是 `lsp.csharp-ls.binary.path` → `worktree.which("csharp-ls")`
+`CSharp`，我们只认 `csharp-ls`：取 LSP 的顺序是 `lsp.csharp-ls.binary.path` → `worktree.which("csharp-ls")`
 → 从 NuGet 下载，本机装了 `csharp-ls` 就不会碰下载那条路。
 
 | 项 | 结果 |
@@ -945,7 +954,7 @@ ZEDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZEDEXT_BIN=target/release/zedext \
   表现为零诊断。裸 stdio 探针（不宣告该能力）**5.7 s** 就能收到 `publishDiagnostics`——**差异在客户端
   能力宣告，不在等待时间**。插件侧 #17 用低层 `client:request` 绕开能力检查（见「pull 诊断」），
   冷启动 **4.3–11.4 s** 拿到 4 条真诊断、不开 pull 时 20 s 零诊断，`tests/lua/e2e-csharp-pull.lua`
-  三轮对照可复现，所以这条不再挡准入。
+  三轮对照可复现，所以这条不再是判定障碍。
 - **必须有工程文件**：csharp-ls 按 workspace 根找 `.csproj` / `.fsproj` / `.sln`，找不到直接崩
   （`Unhandled exception: no or .csproj/.fsproj or sln files found on <dir>`，进程 signal 6）。
   单个 `.cs` 文件用不了，项目里得有一个最小 csproj。测试用 `dotnet new console` 等价的最小
@@ -954,7 +963,7 @@ ZEDEXT_TEST_DATA_DIR="$XDG_DATA_HOME/zedext" ZEDEXT_BIN=target/release/zedext \
   目录）。`tests/lua/e2e-admission-csharp.lua` 的工程固定建在 `stdpath("cache")/zedext-e2e-csharp`，
   每轮先整棵删掉（保证冷启动），不往仓库里写东西。
 
-### 未准入：lua 0.1.11（扩展取 LSP 的写法绕不过 GitHub）
+### 未通过：lua 0.1.11（扩展取 LSP 的写法绕不过 GitHub）
 
 `wasm_api_version` 0.7.0，`language_servers = ["lua-language-server"]`。本机 `~/.local/bin/lua-language-server`
 是 3.19.1，`zedext resolve lua` 仍然只有一条失败：
@@ -981,8 +990,8 @@ latest_github_release(LuaLS/lua-language-server) called      ← 紧随其后，
 ```
 
 把 `unwrap_or` 换成 `unwrap_or_else` 就能短路，这是扩展的写法问题，不是宿主缺能力。第一版不实现
-`github.*` 与 `download-file`，所以 lua 只能留在 `pending`：`install` 可装、`resolve` 必报
-`requires_download`（退出码 5），`zedext plugin list` 里它是 `pending`、`installed` 是 `-`。要真正支持，得先开一张实现
+`github.*` 与 `download-file`，所以 lua 扩展装得上但解析不了：`install` 成功、`resolve` 必报
+`requires_download`（退出码 5），`zedext plugin list` 里它是 `broken`。要真正支持，得先开一张实现
 `github.latest-github-release` 的卡（GitHub API 在本机可达，`api.github.com` 实测 200）。
 
 ## 已知限制（第一版）
@@ -1046,7 +1055,7 @@ ZEDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext ZEDEXT_BIN=target/release/zedext \
   nvim --headless -u NONE -l tests/lua/e2e-real.lua
 ```
 
-准入闭环（真 CLI + 真 wasm + **真 LSP**；toml 要 PATH 里有 `taplo`，php 要 `intelephense`，
+实测闭环（真 CLI + 真 wasm + **真 LSP**；toml 要 PATH 里有 `taplo`，php 要 `intelephense`，
 ruby 要 `ruby-lsp`，csharp 要 `csharp-ls` 与 `dotnet`）：
 
 ```sh

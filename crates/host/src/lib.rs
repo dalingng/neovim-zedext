@@ -25,7 +25,7 @@ use crate::state::{HostState, which_in};
 #[derive(Debug, Clone)]
 pub struct ResolveRequest<'a> {
     pub id: &'a str,
-    /// 白名单里的扩展版本（写进结果，便于排查）。
+    /// 已装扩展的版本（写进结果，便于排查）。
     pub version: &'a str,
     /// 已解包的 `extension.wasm` 路径。
     pub wasm_path: &'a Path,
@@ -68,7 +68,7 @@ pub struct ExtensionRef {
 #[derive(Debug, Clone)]
 pub struct DapRequest<'a> {
     pub id: &'a str,
-    /// 白名单里的扩展版本（写进结果，便于排查）。
+    /// 已装扩展的版本（写进结果，便于排查）。
     pub version: &'a str,
     /// 已解包的 `extension.wasm` 路径。
     pub wasm_path: &'a Path,
@@ -209,7 +209,7 @@ pub trait Host {
     fn resolve(&self, request: &ResolveRequest<'_>) -> Result<ResolvedConfig, HostError>;
 }
 
-/// ABI 支持范围（`support.toml` 与错误信息共用这一处）。
+/// ABI 支持范围（catalog、`plugin list` 的静态状态与错误信息共用这一处）。
 pub const SUPPORTED_WORLDS: &[&str] = &["0.6.0-0.7.0"];
 
 /// 真实 wasmtime 宿主。只做 0.6.0 一个世界。

@@ -1,7 +1,7 @@
 --- 原生语言的 LSP 预设。
 ---
 --- zedext 只翻译 Zed 扩展（PHP / Ruby / TOML / C# 这类）；Go / Rust / TS 是 Zed 自己内置
---- 的语言，marketplace 里没有扩展，白名单里永远不会有它们。所以这里另给一条不属于 Zed
+--- 的语言，marketplace 里没有扩展，装了也找不到。所以这里另给一条不属于 Zed
 --- 扩展的路径：内置一份 filetype → 常见 LSP 的表，用户开了就用（默认不开，不擅自替用户起 LSP）。
 ---
 --- 用法：

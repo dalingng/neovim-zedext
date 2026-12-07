@@ -13,7 +13,7 @@ M.defaults = {
   --- 打字自动补全：0.12 的 'autocomplete' + vim.lsp.completion，候选窗浮在光标处。
   --- false 完全不碰选项与 autocmd；检测到 nvim-cmp / blink.cmp 时自动让位（见 completion.lua）。
   completion = true,
-  --- 打开文件时按 filetype 自动启用匹配的白名单扩展（每个扩展最多解析一次）。
+  --- 打开文件时按 filetype 自动启用匹配的已装扩展（每个扩展最多解析一次）。
   auto_enable = true,
   --- 选择器后端：nil 自动（telescope → fzf-lua → snacks → 内置浮窗），
   --- 也可写死 "telescope" | "fzf-lua" | "snacks" | "builtin" | "ui_select"。

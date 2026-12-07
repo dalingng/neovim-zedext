@@ -3,7 +3,7 @@
 [中文](development.md) · [English](development.en.md)
 
 For people who want to change this repository: directory layout, how an extension is executed,
-adding an allowlisted extension, testing, the debug module, releases, and the rules for making
+wiring up a new extension, testing, the debug module, releases, and the rules for making
 changes.
 Installation and day-to-day use are covered by [user-guide.en.md](user-guide.en.md).
 
@@ -15,18 +15,17 @@ Cargo workspace (`Cargo.toml`: edition 2024, `rust-version = "1.85"`):
 |---|---|
 | `crates/cli` | the `zedext` binary (package name `zedext-cli`), subcommands `plugin` / `resolve` / `mcp` / `dap`; entry point `crates/cli/src/main.rs`, command implementations in `crates/cli/src/commands.rs`, MCP in `crates/cli/src/mcp/`, DAP in `crates/cli/src/dap/` (`mod.rs` orchestrates, `client.rs` handles transport and the state machine) |
 | `crates/host` | `zedext-host`: the wasmtime component host and the Zed ABI bindings; `crates/host/src/bindings.rs` generates the bindings, `crates/host/src/lib.rs` instantiates and resolves, `crates/host/src/state.rs` implements the host imports, `crates/host/src/abi.rs` reads the `zed:api-version` custom section |
-| `crates/registry` | `zedext-registry`: the `support.toml` model (`model.rs`, embedded at compile time with `include_str!`), download (`download.rs`, `https://api.zed.dev/extensions/<id>/download`), unpack (`unpack.rs`) |
+| `crates/registry` | `zedext-registry`: reading and judging the installed manifest (`manifest.rs`), the marketplace catalog cache (`catalog.rs`, `https://api.zed.dev/extensions?max_schema_version=1`), download (`download.rs`, `https://api.zed.dev/extensions/<id>/download`), unpack (`unpack.rs`) |
 | `crates/host/wit/` | WIT copied from Zed's `crates/extension_api/wit/since_v0.6.0/` (Apache-2.0, see `LICENSE-APACHE` in the same directory); `extension.wit` defines `world extension` |
 | `lua/zedext/` | the Neovim plugin: `init.lua` (setup / resolve / enable), `config.lua` (defaults), `completion.lua` (typing completion), `list.lua`, `picker.lua`, `colors.lua`, `diagnostics.lua`, `health.lua`, and so on |
 | `plugin/zedext.lua` | plugin entry point: defines the `:ZedExt` command and dispatches `refresh` / `info` / `colors` into `lua/zedext/` |
-| `support.toml` | the allowlist (repository root, embedded into the CLI at compile time) |
 | `tests/lua/` | Lua headless tests: hand-written runner `run.lua`, fixtures `fake-zedext` and `fake-lsp.js`, `e2e-*.lua` |
 | `.github/workflows/` | `ci.yml` (one Rust job and one Lua job) and `release.yml` (release on `v*` tags) |
 | `doc/` | this file and the user documentation `user-guide.md`; `zedext.txt` is only the index page for `:h zedext` |
 
 Dependency boundary on the Rust side: `crates/host` does not depend on `crates/registry`; the CLI
-reads the allowlist and passes the extension metadata in as a `ResolveRequest`
-(`crates/host/src/lib.rs:24-38`).
+reads the `extension.toml` in the install directory and passes the extension metadata in as a
+`ResolveRequest` (`crates/host/src/lib.rs:24-38`).
 
 ## 2. How an extension is executed
 
@@ -79,62 +78,36 @@ still succeed.
 The `lsp` / `common` / `context-server` / `slash-command` host traits are empty implementations:
 they only require the types to exist, and this version provides no actual capability.
 
-## 3. Adding an allowlisted extension
+## 3. Wiring up a new extension (there is no allowlist any more)
 
-Admission criteria (five of them; miss one and the extension has to stay `pending`, see the
-allowlist record in the README): `zedext plugin check <id>` passes, the LSP starts, completion
-produces real candidates, diagnostics are actually delivered, and no processes are left behind on
-exit.
+Installing an extension no longer registers anything in this repository: `zedext plugin install <id>`
+installs the latest marketplace version, and the status is computed from the `extension.toml` in the
+install directory (the rules are in the README's "Status derivation"). The repository only provides the
+resolution and judgement logic; all metadata comes from the extension package:
 
-Fields of one `[[extension]]` entry in `support.toml` (types in
-`crates/registry/src/model.rs:15-41`):
-
-| Field | Meaning |
+| Source | Use |
 |---|---|
-| `id` / `name` / `version` | extension identifier, display name, and **the version we tested** (which is also the installation directory name) |
-| `abi` | major version of the `zed:api-version` the wasm declares; this version accepts `0.6.0`–`0.7.0` only |
-| `archive_sha256` | sha256 of the archive; non-empty for `supported`, and when left empty `install` only prints the measured value |
-| `status` | `pending` / `supported` / `rejected` (`rejected` is for negative cases that were tested and are incompatible) |
-| `capabilities` | only `["lsp"]` in this version |
-| `language_servers` | server names declared in the extension's `extension.toml`; `resolve` takes the first |
-| `needs_lsp_binary` | the LSP executable name that really has to be on `PATH`; used by `plugin list` / `check` / health |
-| `known_limits` | known limitations, recorded for documentation only (the code does not branch on them) |
-| `host_imports` | the host imports the extension actually uses, recorded only (the code does not branch on them) |
-| `filetypes` | the `[extension.filetypes]` table: Zed language name → Neovim filetype; auto-enable matches on these values |
+| `[lib] version` in `extension.toml` | the wasm ABI (`crates/host/src/abi.rs` checks it again); outside `0.6.0–0.7.0` means `broken` |
+| `[language_servers.<name>]` | the default server is the first one whose `opt_in_languages` is empty, and its key becomes the `needs LSP` column of `plugin list` |
+| `path_suffixes` in `languages/*/config.toml` | synthesized into Neovim filetypes (`filetypes_from_manifest`); auto-enable matches on these values |
+| `wasm_api_version` of a catalog entry | the three catalog states (`parsable` / `incompatible` / `no-wasm`), because a catalog entry may not be installed and has no readable manifest |
 
-Workflow for a new extension:
+To make a new extension actually usable, walk this once:
 
-1. Append an entry to `support.toml` with `archive_sha256 = ""` left empty for now;
-2. Run `zedext plugin install <id> --data-dir /tmp/zedext-admission`: it downloads and prints the
-   measured `sha256 <hex>`, **without unpacking**, exit code 0;
-3. Put that sha256 back into `archive_sha256` and run the same command again; this time it unpacks
-   into `<data-dir>/extensions/<id>/<version>/` (`extension.toml` + `extension.wasm`);
-4. With the LSP installed, run `zedext plugin check <id> --data-dir /tmp/zedext-admission`, then
-   exercise the whole LSP loop with `tests/lua/e2e-admission*.lua` (see section 4);
-5. The allowlist is **embedded at compile time** (`crates/registry/src/model.rs:6`, `include_str!`),
-   so after changing it you must rebuild the CLI: `cargo build --release -p zedext-cli`. Editing the
-   file without rebuilding still runs the old allowlist.
+1. `zedext plugin install <id> --data-dir /tmp/zedext-probe`: it unpacks into
+   `<data-dir>/extensions/<id>/<version>/` and prints the measured sha256; to pin a version, write that
+   value down and pass `--sha256 <hex>` next time so it verifies for you;
+2. with the LSP installed run `zedext plugin check <id> --data-dir /tmp/zedext-probe`; in `plugin list`
+   the `status` should be `parsable` and the `local` column should show an absolute path — otherwise work
+   through the three `broken` causes one by one;
+3. exercise the real LSP loop with `tests/lua/e2e-admission*.lua` (see section 4), adding a new script
+   for a new extension by following the existing ones;
+4. once it passes, append the evidence to the README's "Measured records" — that is a record, not a gate,
+   and **never branch on an id in code**.
 
-Template for an entry (use the field names that already exist in `support.toml`; do not invent new
-ones):
-
-```toml
-[[extension]]
-id = "demo"
-name = "Demo"
-version = "1.2.3"
-abi = "0.7.0"
-archive_sha256 = "<64 hex digits>"
-status = "pending"
-capabilities = ["lsp"]
-language_servers = ["demo-ls"]
-needs_lsp_binary = "demo_ls"
-known_limits = ["bring your own LSP"]
-host_imports = ["worktree.which", "get-settings"]
-
-[extension.filetypes]
-Demo = "demo"
-```
+When an extension puts the download or an external process on its required path (`download-file`,
+`github.*`, `process.run-command`), this host answers `unsupported host import` and `resolve` reports
+`requires_download` (exit code 5); such an extension has to wait for that import, see section 2.
 
 ## 4. Testing strategy
 
@@ -142,11 +115,11 @@ Demo = "demo"
 
 Covers the unit and integration tests of all three crates:
 
-- `crates/cli/tests/plugin_cli.rs`, `crates/cli/tests/mcp_stdio.rs`: CLI parsing, allowlist output, MCP framing;
+- `crates/cli/tests/plugin_cli.rs`, `crates/cli/tests/mcp_stdio.rs`: CLI parsing, `plugin list` status and JSON fields, MCP framing;
 - `crates/cli/src/dap/`: fake adapters exercise both `initialized` orders, `--adapter-cmd` splitting, breakpoint grouping, `--config` parsing, exit code mapping;
 - `crates/host/tests/abi_rejection.rs`: builds a minimal wasm declaring `0.0.6` and asserts that it is rejected;
 - `crates/host/tests/real_extensions.rs`: runs real wasm from extensions installed locally; without `ZEDEXT_TEST_DATA_DIR` or when the extensions are missing the whole group is skipped, so it also runs in CI without network;
-- `crates/registry`: `support.toml` parsing and field constraints (`supported` must carry a sha256, and so on).
+- `crates/registry`: `extension.toml` parsing, default server selection, status derivation and the catalog cache (`manifest.rs` / `catalog.rs`).
 
 Measured locally (2026-12-07, repository root at `6daca37`; documentation changes do not affect the
 tests):
@@ -154,16 +127,17 @@ tests):
 ```console
 $ cargo test --workspace
 ...
-test result: ok. 40 passed; 0 failed; 0 ignored; ...  # zedext-cli unit tests (including dap)
-test result: ok. 5 passed; 0 failed; ...              # mcp_stdio
-test result: ok. 3 passed; 0 failed; ...              # plugin_cli
-test result: ok. 24 passed; 0 failed; ...             # zedext-host unit tests
+test result: ok. 52 passed; 0 failed; 0 ignored; ...  # zedext-cli unit tests (incl. dap / plugin list / catalog)
+test result: ok. 8 passed; 0 failed; ...              # dap_run
+test result: ok. 6 passed; 0 failed; ...              # mcp_stdio
+test result: ok. 4 passed; 0 failed; ...              # plugin_cli (manifest fixtures in a temp data dir)
+test result: ok. 25 passed; 0 failed; ...             # zedext-host unit tests
 test result: ok. 1 passed; 0 failed; ...              # abi_rejection
 test result: ok. 1 passed; 0 failed; ...              # real_extensions (no data dir, skipped internally)
-test result: ok. 13 passed; 0 failed; ...             # zedext-registry
+test result: ok. 22 passed; 0 failed; ...             # zedext-registry (manifest / catalog)
 ```
 
-7 test targets, 87 tests passing.
+8 test targets, 119 tests passing.
 
 ### Lua: `tests/lua/run.lua` (hand-written runner, no plenary/busted)
 
@@ -200,7 +174,7 @@ Measured locally: all 155 checks ok, last line `PASSED`, exit code 0.
 The end-to-end scripts under `tests/lua/` come in two groups:
 
 - `e2e-real.lua` (fake LSP process + real CLI/wasm), `e2e-csharp-pull.lua` (csharp pull diagnostics);
-- four real-LSP admission scripts: `e2e-admission.lua` (toml/taplo), `e2e-admission-php.lua`
+- four real-LSP measurement scripts: `e2e-admission.lua` (toml/taplo), `e2e-admission-php.lua`
   (intelephense), `e2e-admission-ruby.lua` (ruby-lsp), `e2e-admission-csharp.lua`
   (csharp-ls + dotnet); these expect the matching LSP to be on `PATH`.
 
@@ -238,7 +212,7 @@ One run through `mod.rs`:
 
 | Step | Function | What it does |
 |---|---|---|
-| Adapter | `adapter_command()` | `--adapter-cmd` is split as given; otherwise read the allowlist, look up the installed wasm, run `discover_adapters` and get the command from `WasmtimeHost::resolve_dap` |
+| Adapter | `adapter_command()` | `--adapter-cmd` is split as given; otherwise take the installed version directory, look up the wasm, run `discover_adapters` and get the command from `WasmtimeHost::resolve_dap` |
 | Config | `launch_config()` | Pulls `request` (launch/attach) out of `--config` and passes the remaining fields through as DAP arguments; `--program` overrides `program` |
 | Breakpoints | `breakpoint_groups()` | `--break` entries are grouped by file (`BTreeMap`); relative paths resolve against `--worktree` |
 | Session | `StdioTransport::spawn` + `Session::new` | Starts the adapter process; a reader thread sends stdout frames over a channel, stderr keeps the last 4 KiB |
@@ -313,8 +287,9 @@ target/release/zedext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy
   pure function behind it (`crates/cli/src/commands.rs:869-882`); only when it lands on the Neovim
   side does it print one hint to stderr. The plugin side always uses `stdpath("data")/zedext`. Do not
   assume in tests that both sides are the same directory.
-- `support.toml` is embedded at compile time: after changing the allowlist you must run
-  `cargo build --release -p zedext-cli`, otherwise `zedext` still carries the old list.
+- the repository carries no extension metadata at all: `plugin list` only lists the `extension.toml`
+  found in the install directory, and with nothing installed you get the header alone. Test fixtures
+  must therefore build their own manifest (see `write_extension` in `crates/cli/tests/plugin_cli.rs`).
 
 ## 7. Release process
 

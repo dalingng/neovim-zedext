@@ -68,7 +68,7 @@ local function tail(text, limit)
   return text:sub(-(limit or 400))
 end
 
---- 白名单条目（来自 CLI 的 support.toml），失败返回 nil, err。
+--- 已装扩展清单（`zedext plugin list --json`，状态由 CLI 静态判定），失败返回 nil, err。
 function M.list_extensions()
   local r = M.run_cli({ "plugin", "list", "--json", "--data-dir", config.ensure().data_dir })
   if r.code ~= 0 then
@@ -301,7 +301,7 @@ function M.set_enabled(id, value)
   vim.fn.writefile({ vim.json.encode(data) }, path)
 end
 
---- support.toml 的 filetypes 是 { ZedLanguage = nvim_filetype } 映射，取去重后的值。
+--- CLI 给的 filetypes 是 { ZedLanguage = nvim_filetype } 映射，取去重后的值。
 local function filetypes_of(ext)
   local out, seen = {}, {}
   for _, ft in pairs(ext.filetypes or {}) do
@@ -386,7 +386,10 @@ function M.enable(id, enable_opts)
   local opts = config.ensure()
   local ext = M.find_extension(id)
   if not ext then
-    notify(("扩展 %s 不在白名单中"):format(id), vim.log.levels.ERROR)
+    notify(
+      ("扩展 %s 没装（`zedext plugin list` 可见已装清单）"):format(id),
+      vim.log.levels.ERROR
+    )
     return false
   end
   local root = root_for_buffer(0)
@@ -471,8 +474,9 @@ function M.disable(id)
   return true
 end
 
---- 自动启用：setup() 装 FileType autocmd，按白名单扩展声明的 filetypes 懒启用。
---- 只处理 status = supported 的扩展（pending / rejected 不自动碰）。
+--- 自动启用：setup() 装 FileType autocmd，按已装扩展声明的 filetypes 懒启用。
+--- 只处理 status = parsable 的扩展（manifest 可读、ABI 在窗口内、有默认 server）；
+--- language-only / broken 不自动碰。
 local AUTO_GROUP = "zedext_auto_enable"
 
 --- 构建 filetype -> 扩展 id 索引；失败返回 nil, err。
@@ -483,7 +487,7 @@ local function build_auto_index()
   end
   local index = {}
   for _, ext in ipairs(extensions) do
-    if ext.status == "supported" then
+    if ext.status == "parsable" then
       for _, ft in ipairs(filetypes_of(ext)) do
         index[ft] = index[ft] or ext.id
       end
@@ -506,7 +510,7 @@ local function auto_enable_buffer(bufnr)
     if not index then
       auto_index = false
       notify(
-        ("自动启用不可用：%s"):format(err or "读取白名单失败"),
+        ("自动启用不可用：%s"):format(err or "读取扩展清单失败"),
         vim.log.levels.WARN
       )
       return

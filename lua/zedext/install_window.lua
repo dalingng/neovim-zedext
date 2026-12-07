@@ -171,7 +171,8 @@ function M.open()
       return "ZedExtInstalled"
     elseif d.bad then
       return "ZedExtUnavailable"
-    elseif d.status == "pending" then
+    elseif d.status == "parsable" then
+      -- 没装又「可解析」= 装下去就能用，用黄色提醒这是可选项。
       return "ZedExtPending"
     end
   end

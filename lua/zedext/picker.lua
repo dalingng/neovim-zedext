@@ -1,7 +1,7 @@
 --- :ZedExt 的选择器：有 telescope.nvim / fzf-lua / snacks.nvim 就用，都没有就用内置浮窗。
 ---
 --- 为什么要这一层：`vim.ui.select` 的默认实现是命令行提示 + 数字输入，没有窗口、不能筛选，
---- 白名单一多就没法用。这里给出统一入口 `M.select(items, opts, on_choice)`，后端按可用性挑，
+--- 条目一多就没法用。这里给出统一入口 `M.select(items, opts, on_choice)`，后端按可用性挑，
 --- 且任何后端出错都回退到内置浮窗（所以「没装插件」永远不会炸）。
 local M = {}
 
@@ -95,7 +95,7 @@ local function telescope_select(items, opts, on_choice)
   pickers
     .new({}, {
       prompt_title = opts.prompt or "选择",
-      -- 空查询时也要保持白名单原本的顺序（telescope 默认 descending 会倒过来）
+      -- 空查询时也要保持传入时的顺序（telescope 默认 descending 会倒过来）
       sorting_strategy = "ascending",
       finder = finders.new_table({
         results = entries,

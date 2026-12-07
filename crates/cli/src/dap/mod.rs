@@ -12,11 +12,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use zedext_host::state::which_in;
-use zedext_host::{DapRequest, WasmtimeHost, installed_wasm_path};
-use zedext_registry::SupportList;
+use zedext_host::{DapRequest, WasmtimeHost};
+use zedext_registry::manifest;
 
 use crate::commands::{
-    EXIT_OK, EXIT_STOPPED, discover_adapters, install_dest, parse_dap_config, resolve_data_dir,
+    EXIT_OK, EXIT_STOPPED, discover_adapters, parse_dap_config, resolve_data_dir,
 };
 use client::{DapError, RunPlan, Session, StdioTransport, StopOutcome};
 
@@ -177,29 +177,26 @@ fn adapter_command(options: &Options) -> Result<(String, Vec<String>), DapError>
             "缺扩展 id：`zedext dap run <id>`，或用 --adapter-cmd 直接指定调试适配器".into(),
         )
     })?;
-    let list = SupportList::embedded()
-        .map_err(|err| DapError::Protocol(format!("内嵌 support.toml 解析失败: {err}")))?;
-    let Some(ext) = list.find(id) else {
+    // 门禁只剩「装没装」：适配器从已装目录的 manifest 推（DAP 功能扩展归后续卡）。
+    let data_dir = resolve_data_dir(options.data_dir.as_deref());
+    let Some(version) = manifest::latest_installed_version(&data_dir, id) else {
         return Err(DapError::AdapterUnavailable(format!(
-            "扩展 {id} 不在白名单 support.toml 中"
+            "扩展 {id} 未安装（找不到 {}），先跑 `zedext plugin install {id}`；或直接用 --adapter-cmd 指定适配器",
+            data_dir.join("extensions").join(id).display()
         )));
     };
-    let data_dir = resolve_data_dir(options.data_dir.as_deref());
-    let wasm_path = installed_wasm_path(&data_dir, &ext.id, &ext.version);
+    let install_dir = manifest::install_dir(&data_dir, id, &version);
+    let wasm_path = install_dir.join("extension.wasm");
     if !wasm_path.is_file() {
         return Err(DapError::AdapterUnavailable(format!(
-            "扩展 {} 未安装（缺少 {}），先跑 `zedext plugin install {}`；或直接用 --adapter-cmd 指定适配器",
-            ext.id,
-            wasm_path.display(),
-            ext.id
+            "扩展 {id} 没有 extension.wasm（{}），先跑 `zedext plugin install {id}`；或直接用 --adapter-cmd 指定适配器",
+            wasm_path.display()
         )));
     }
-    let install_dir = install_dest(&data_dir, ext);
     let declared = discover_adapters(&install_dir);
     let Some(adapter) = declared.first() else {
         return Err(DapError::AdapterUnavailable(format!(
-            "扩展 {} 没有声明 debug_adapters，也没有 debug_adapter_schemas；用 --adapter-cmd 直接指定",
-            ext.id
+            "扩展 {id} 没有声明 debug_adapters，也没有 debug_adapter_schemas；用 --adapter-cmd 直接指定"
         )));
     };
     let config =
@@ -207,8 +204,8 @@ fn adapter_command(options: &Options) -> Result<(String, Vec<String>), DapError>
     let user_installed_path =
         which_in(adapter, None).map(|path| path.to_string_lossy().into_owned());
     let request = DapRequest {
-        id: &ext.id,
-        version: &ext.version,
+        id,
+        version: &version,
         wasm_path: &wasm_path,
         adapter,
         config,

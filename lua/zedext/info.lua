@@ -1,7 +1,7 @@
 --- `:ZedExt info`：一行说清当前 buffer 的语言状态（谁在管这个文件）。
 local M = {}
 
---- 当前 buffer 命中的白名单扩展 id。
+--- 当前 buffer 命中的已装扩展 id。
 --- 优先看已经 attach 上来的客户端；没有就看启用过的扩展里谁声明了这个 filetype
 --- （配置在、buffer 没接上时也能看出来）。
 local function extension_id(filetype, clients)

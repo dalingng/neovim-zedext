@@ -16,7 +16,8 @@ function M.actions_for(ext)
       end,
     },
   }
-  if ext.status == "rejected" then
+  -- ABI 越界（catalog）或 manifest 读不出：给了也只能装，启用也起不来，只留安装一项。
+  if ext.status == "incompatible" or ext.status == "broken" then
     return actions
   end
   if enabled then
@@ -37,9 +38,10 @@ function M.actions_for(ext)
   return actions
 end
 
---- 条目的结构化描述：状态文案（已验证 / 未准入 / ABI 不兼容 / CLI 给的 reason）与颜色分组。
---- catalog 条目与白名单条目（plugin list --json）都能喂进来；`reason` 是 JSON null 时
---- vim.json.decode 给的是 vim.NIL，这里统一归一成 nil。
+--- 条目的结构化描述：状态文案与颜色分组。状态值域由 CLI 给：
+--- `plugin list --json` 是 parsable / language-only / broken（已装 manifest 静态判定），
+--- `plugin catalog --json` 是 parsable / incompatible / no-wasm（市场目录，还没装）。
+--- `reason` 是 JSON null 时 vim.json.decode 给的是 vim.NIL，这里统一归一成 nil。
 function M.describe(ext)
   local reason = ext.reason
   if reason == vim.NIL then
@@ -55,20 +57,30 @@ function M.describe(ext)
     categories = ext.categories,
     suffix = "",
   }
-  if status == "supported" then
-    d.label = "已验证"
-    d.suffix = "（已验证）"
-  elseif status == "pending" then
-    d.label = "未准入"
-    d.suffix = "（未准入）"
-  elseif status == "rejected" then
+  if status == "parsable" then
+    d.label = "可解析"
+    d.suffix = "（可解析）"
+  elseif status == "language-only" or status == "no-wasm" then
+    d.label = "纯语法"
+    d.suffix = "（纯语法，无 LSP）"
+  elseif status == "incompatible" then
     d.label = "ABI 不兼容"
-    d.suffix = "（ABI 不兼容，仅作负例）"
+    d.suffix = "（ABI 不兼容）"
+  elseif status == "broken" then
+    d.label = "不可用"
+    d.suffix = "（不可用）"
   elseif type(reason) == "string" and reason ~= "" then
     d.label = reason
   end
-  -- 不可用（红）：ABI 拒收，或 CLI 给了能静态判定的原因
-  d.bad = status == "rejected" or (d.label ~= nil and status ~= "supported" and status ~= "pending")
+  -- 不可用（红）：ABI 越界、manifest 读不出，或 CLI 给了能静态判定的原因
+  d.bad = status == "incompatible"
+    or status == "broken"
+    or (
+      d.label ~= nil
+      and status ~= "parsable"
+      and status ~= "language-only"
+      and status ~= "no-wasm"
+    )
   return d
 end
 

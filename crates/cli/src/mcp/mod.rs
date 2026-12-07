@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use zedext_host::{Host, ResolveRequest, WasmtimeHost, installed_wasm_path};
-use zedext_registry::{Extension, SupportList};
+use zedext_registry::manifest;
 
 use lsp::{LspCommand, Server};
 
@@ -604,13 +604,82 @@ struct Sessions {
     /// 缓存是必须的：wasm 扩展解析一次要几秒，不缓存就变成「每个工具调用都重新
     /// 实例化一次扩展 wasm」，实测每请求多 5.5 s。
     commands: HashMap<(PathBuf, String), (String, LspCommand)>,
-    list: SupportList,
+    /// 已装扩展的语言服务器索引（按 `path_suffixes` 匹配文件名，见 `InstalledServer`）。
+    installed: Vec<InstalledServer>,
+}
+
+/// 已装扩展的一个语言服务器：`path_suffixes` → 默认 server。
+///
+/// 仓库里没有「filetype → 扩展」的表，这里扫已装目录：
+/// `<data_dir>/extensions/*/*/extension.toml` 与它的 `languages/*/config.toml`：
+/// 文件名后缀命中就取这个扩展的默认 server，后面仍走同一个 `ResolveRequest`。
+struct InstalledServer {
+    id: String,
+    version: String,
+    install_dir: PathBuf,
+    server: String,
+    /// 小写后缀，长的排前面（`Cargo.lock` 要压过 `lock`）。
+    suffixes: Vec<String>,
+}
+
+impl InstalledServer {
+    fn matches(&self, file: &Path) -> bool {
+        let Some(name) = file.file_name().and_then(|name| name.to_str()) else {
+            return false;
+        };
+        let name = name.to_lowercase();
+        self.suffixes.iter().any(|suffix| name.ends_with(suffix))
+    }
+}
+
+/// 扫已装目录，按「后缀 → 默认 server」建索引；读不出 manifest、或所有 server 都要
+/// opt-in 的扩展直接跳过（它们本来也解析不出命令）。
+fn installed_servers(data_dir: &Path) -> Vec<InstalledServer> {
+    let mut out = Vec::new();
+    for id in crate::commands::installed_extension_ids(data_dir) {
+        let Some(version) = manifest::latest_installed_version(data_dir, &id) else {
+            continue;
+        };
+        let install_dir = manifest::install_dir(data_dir, &id, &version);
+        let Ok(ext) = manifest::ExtensionManifest::load(&install_dir) else {
+            continue;
+        };
+        let Some(server) = ext.default_server() else {
+            continue;
+        };
+        let mut suffixes: Vec<String> = Vec::new();
+        for entry in ext.language_configs(&install_dir) {
+            let Ok(config) = entry.config else {
+                continue;
+            };
+            suffixes.extend(
+                config
+                    .path_suffixes
+                    .iter()
+                    .map(|suffix| suffix.to_lowercase()),
+            );
+        }
+        if suffixes.is_empty() {
+            continue;
+        }
+        suffixes.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
+        suffixes.dedup();
+        out.push(InstalledServer {
+            id,
+            version,
+            install_dir,
+            server: server.to_string(),
+            suffixes,
+        });
+    }
+    out
 }
 
 impl Sessions {
     fn new(options: Options) -> Result<Self, String> {
-        let list =
-            SupportList::embedded().map_err(|err| format!("内嵌 support.toml 解析失败: {err}"))?;
+        let installed = installed_servers(&crate::commands::resolve_data_dir(
+            options.data_dir.as_deref(),
+        ));
         let settings = parse_settings(options.settings.as_deref())?;
         let override_lsp = options.lsp.as_deref().map(|raw| {
             let mut parts = raw.split_whitespace();
@@ -630,7 +699,7 @@ impl Sessions {
             settings,
             servers: HashMap::new(),
             commands: HashMap::new(),
-            list,
+            installed,
         })
     }
 
@@ -671,42 +740,25 @@ impl Sessions {
         if let Some(command) = &self.override_lsp {
             return Ok((command.command.clone(), command.clone()));
         }
-        let extension = self
-            .list
-            .extension
-            .iter()
-            .find(|ext| ext.filetypes().iter().any(|ft| ft == language_id))
-            .ok_or_else(|| {
-                format!(
-                    "{} 的语言（{language_id}）不在扩展白名单里：用 --lsp 手动指定 LSP 命令",
-                    file.display()
-                )
-            })?;
-        let Some(language_server) = extension.language_servers.first() else {
+        let data_dir = crate::commands::resolve_data_dir(self.data_dir.as_deref());
+        let Some(found) = self.installed.iter().find(|server| server.matches(file)) else {
             return Err(format!(
-                "扩展 {} 在 support.toml 里没有 language_servers",
-                extension.id
+                "{} 的语言（{language_id}）找不到已装扩展：先 `zedext plugin install <id>`，或用 --lsp 手动指定 LSP 命令",
+                file.display()
             ));
         };
-        if extension.status != "supported" {
-            return Err(format!(
-                "扩展 {} 状态是 {}，不在 supported 白名单：用 --lsp 手动指定",
-                extension.id, extension.status
-            ));
-        }
-        let data_dir = crate::commands::resolve_data_dir(self.data_dir.as_deref());
-        let wasm_path = installed_wasm_path(&data_dir, &extension.id, &extension.version);
+        let wasm_path = found.install_dir.join("extension.wasm");
         if !wasm_path.is_file() {
             return Err(missing_extension_message(
-                &extension.id,
-                &extension.version,
+                &found.id,
+                &found.version,
                 &wasm_path,
                 &data_dir,
             ));
         }
-        let config = self.resolve_extension(extension, &wasm_path, root, language_server)?;
+        let config = self.resolve_extension(found, &wasm_path, root)?;
         Ok((
-            extension.id.clone(),
+            found.id.clone(),
             LspCommand {
                 command: config.command,
                 args: config.args,
@@ -719,17 +771,16 @@ impl Sessions {
 
     fn resolve_extension(
         &self,
-        extension: &Extension,
+        extension: &InstalledServer,
         wasm_path: &Path,
         root: &Path,
-        language_server: &str,
     ) -> Result<zedext_host::ResolvedConfig, String> {
         let request = ResolveRequest {
             id: &extension.id,
             version: &extension.version,
             wasm_path,
             worktree_root: root,
-            language_server,
+            language_server: &extension.server,
             settings: self.settings.clone(),
         };
         WasmtimeHost::default()

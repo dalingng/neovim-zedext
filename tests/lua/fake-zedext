@@ -6,7 +6,7 @@
 # FAKE_RESOLVE_COMMAND 覆盖解析出的 LSP 命令（测试用真进程验证 buffer attach）；
 # FAKE_CALL_LOG 指向的文件会追加每次调用（`<command> <args...>`，每行一次），测试据此
 # 断言自动启用只 resolve 了该解析的扩展；FAKE_LIST_JSON 覆盖 `plugin list --json` 的输出
-# （模拟更多 supported 扩展，不影响默认的两条夹具）；FAKE_INSTALL_SLEEP 让 install 睡几秒，
+# （模拟更多 parsable 扩展，不影响默认的两条夹具）；FAKE_INSTALL_SLEEP 让 install 睡几秒，
 # 用来验证异步安装期间事件循环还在转。
 set -u
 
@@ -33,7 +33,7 @@ case "${1:-}" in
     "version": "0.1.0",
     "abi": "0.7.0",
     "archive_sha256": "",
-    "status": "pending",
+    "status": "parsable",
     "capabilities": ["lsp"],
     "language_servers": ["demo-ls"],
     "needs_lsp_binary": "demo_ls",
@@ -47,7 +47,7 @@ case "${1:-}" in
     "version": "0.0.1",
     "abi": "0.0.6",
     "archive_sha256": "",
-    "status": "rejected",
+    "status": "broken",
     "capabilities": [],
     "language_servers": ["olddemo-ls"],
     "needs_lsp_binary": "olddemo_ls",

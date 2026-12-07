@@ -64,12 +64,12 @@ check("再次 setup 恢复默认键位", vim.fn.maparg("<leader>zx", "n") ~= "")
 
 local exts = zedext.list_extensions()
 check(
-  "list 返回两条（demo + rejected 负例）",
-  exts ~= nil and #exts == 2 and exts[1].id == "demo" and exts[2].status == "rejected"
+  "list 返回两条（demo + broken 负例）",
+  exts ~= nil and #exts == 2 and exts[1].id == "demo" and exts[2].status == "broken"
 )
 
 -- :ZedExt / :ZedExt install 打开安装窗口（分类 / 输入过滤 / 已装筛选在
--- e2e-install-window.lua 里细测）；这里只验契约：开窗、行文案带 pending / rejected 标记。
+-- e2e-install-window.lua 里细测）；这里只验契约：开窗、行文案带 parsable / incompatible 标记。
 local orig_select = vim.ui.select
 vim.env.FAKE_CATALOG_JSON = vim.json.encode({
   extensions = {
@@ -80,7 +80,7 @@ vim.env.FAKE_CATALOG_JSON = vim.json.encode({
       abi = "0.7.0",
       categories = { "language" },
       installed = false,
-      status = "pending",
+      status = "parsable",
       reason = vim.NIL,
     },
     {
@@ -90,7 +90,7 @@ vim.env.FAKE_CATALOG_JSON = vim.json.encode({
       abi = "0.0.6",
       categories = { "language" },
       installed = false,
-      status = "rejected",
+      status = "incompatible",
       reason = vim.NIL,
     },
   },
@@ -103,9 +103,9 @@ check(
 )
 local rows = window and window.labels() or {}
 check(
-  "窗口行文案带 pending / rejected 标记",
+  "窗口行文案带 parsable / incompatible 标记",
   #rows == 2
-    and rows[1]:find("未准入", 1, true) ~= nil
+    and rows[1]:find("可解析", 1, true) ~= nil
     and rows[2]:find("ABI 不兼容", 1, true) ~= nil,
   vim.inspect(rows)
 )
@@ -260,7 +260,7 @@ check(
 
 local info_line = require("zedext.info").line(open_buf)
 check(
-  ":ZedExt info 报出命中的白名单扩展与已 attach 的客户端",
+  ":ZedExt info 报出命中的已装扩展与已 attach 的客户端",
   info_line:find("zedext%-demo") ~= nil and info_line:find("LSP: zedext%-demo") ~= nil,
   info_line
 )
@@ -310,19 +310,36 @@ check(
   msg
 )
 
--- 列表渲染：supported 要能一眼看出「已验证」，其余状态不加这句。
+-- 列表渲染：parsable 标「可解析」，language-only 标「纯语法」，broken 标「不可用」并归红。
 local list = require("zedext.list")
-local supported_text = list.format_extension({
+local parsable_text = list.format_extension({
   id = "toml",
   name = "TOML",
   version = "1.1.0",
-  status = "supported",
+  status = "parsable",
 })
 check(
-  "supported 标注为（已验证）",
-  supported_text:find("已验证") ~= nil and supported_text:find("未准入") == nil,
-  supported_text
+  "parsable 标注为（可解析）",
+  parsable_text:find("可解析", 1, true) ~= nil,
+  parsable_text
 )
+local syntax_text = list.format_extension({
+  id = "sql",
+  name = "SQL",
+  version = "0.0.1",
+  status = "language-only",
+})
+check(
+  "language-only 标注为（纯语法，无 LSP）",
+  syntax_text:find("纯语法", 1, true) ~= nil,
+  syntax_text
+)
+check(
+  "broken 是红色分组且标注不可用",
+  list.describe({ id = "x", status = "broken" }).bad == true
+    and list.format_extension({ id = "x", status = "broken" }):find("不可用", 1, true) ~= nil
+)
+check("parsable 不是红色分组", list.describe({ id = "x", status = "parsable" }).bad == false)
 
 -- LSP 键位：LspAttach 后只给 zedext-* 客户端建 buffer-local 映射；不覆盖用户映射；
 -- keymaps.lsp / keymaps=false 两级开关。
@@ -402,8 +419,8 @@ end
 zedext.disable("demo")
 check("disable 清除 enabled 状态", zedext.is_enabled("demo") == false)
 
--- 自动启用：setup 装 FileType autocmd，按白名单 supported 扩展的 filetypes 懒加载。
--- FAKE_LIST_JSON 提供 supported 扩展（默认夹具只有 pending/rejected）；
+-- 自动启用：setup 装 FileType autocmd，按已装 parsable 扩展的 filetypes 懒加载。
+-- FAKE_LIST_JSON 提供 parsable 扩展（默认夹具是 parsable/broken）；
 -- FAKE_CALL_LOG 数 resolve 次数，断言每个扩展每会话最多解析一次、无关 filetype 不解析。
 local auto_dir = vim.fn.tempname()
 local auto_log = vim.fn.tempname()
@@ -416,7 +433,7 @@ vim.env.FAKE_LIST_JSON = vim.json.encode({
     version = "0.5.4",
     abi = "0.7.0",
     archive_sha256 = "",
-    status = "supported",
+    status = "parsable",
     capabilities = { "lsp" },
     language_servers = { "intelephense" },
     needs_lsp_binary = "intelephense",
@@ -430,7 +447,7 @@ vim.env.FAKE_LIST_JSON = vim.json.encode({
     version = "1.1.0",
     abi = "0.7.0",
     archive_sha256 = "",
-    status = "supported",
+    status = "parsable",
     capabilities = { "lsp" },
     language_servers = { "taplo" },
     needs_lsp_binary = "taplo",
@@ -561,7 +578,7 @@ end
 
 local chosen = "unset"
 local handle = picker.builtin(demo_items, {
-  prompt = "Zed 扩展（白名单）",
+  prompt = "Zed 扩展（已装）",
   format_item = format_item,
 }, function(choice)
   chosen = choice
@@ -852,7 +869,7 @@ vim.cmd("enew")
 vim.bo.filetype = "demo"
 local configured_line = info.line(0)
 check(
-  "info 显示已启用但未 attach 的白名单扩展",
+  "info 显示已启用但未 attach 的已装扩展",
   configured_line:find("zedext%-demo（已启用，未 attach）") ~= nil,
   configured_line
 )

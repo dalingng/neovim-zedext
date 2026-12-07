@@ -36,7 +36,7 @@ local data_dir = vim.fs.joinpath(tmp, "zedext")
 vim.fn.mkdir(data_dir, "p")
 
 -- 夹具：language 4 条（sql/toml/lua/php）、dap 2 条、snippets 2 条；已装的是 toml/php/gopls-dap/sql-snippets。
--- status/reason 覆盖 supported / pending / unknown / 可静态判定的 reason 与 null。
+-- status/reason 覆盖 catalog 的值域 parsable / incompatible / no-wasm，以及可静态判定的 reason 与 null。
 local catalog = {
   extensions = {
     {
@@ -46,8 +46,8 @@ local catalog = {
       abi = "0.4.0",
       categories = { "language" },
       installed = false,
-      status = "unknown",
-      reason = vim.NIL,
+      status = "incompatible",
+      reason = "ABI 0.4.0 不在宿主支持的 0.6.0–0.7.0",
     },
     {
       id = "toml",
@@ -56,7 +56,7 @@ local catalog = {
       abi = "0.7.0",
       categories = { "language" },
       installed = true,
-      status = "supported",
+      status = "parsable",
       reason = vim.NIL,
     },
     {
@@ -66,7 +66,7 @@ local catalog = {
       abi = "0.7.0",
       categories = { "language" },
       installed = false,
-      status = "pending",
+      status = "parsable",
       reason = vim.NIL,
     },
     {
@@ -76,7 +76,7 @@ local catalog = {
       abi = "0.7.0",
       categories = { "language" },
       installed = true,
-      status = "supported",
+      status = "parsable",
       reason = vim.NIL,
     },
     {
@@ -86,7 +86,7 @@ local catalog = {
       abi = "0.7.0",
       categories = { "dap" },
       installed = false,
-      status = "unknown",
+      status = "parsable",
       reason = vim.NIL,
     },
     {
@@ -96,7 +96,7 @@ local catalog = {
       abi = "0.7.0",
       categories = { "dap" },
       installed = true,
-      status = "supported",
+      status = "parsable",
       reason = vim.NIL,
     },
     {
@@ -106,7 +106,7 @@ local catalog = {
       abi = "0.4.0",
       categories = { "snippets" },
       installed = false,
-      status = "unknown",
+      status = "no-wasm",
       reason = vim.NIL,
     },
     {
@@ -116,7 +116,7 @@ local catalog = {
       abi = "0.4.0",
       categories = { "snippets" },
       installed = true,
-      status = "unknown",
+      status = "no-wasm",
       reason = "ABI 0.4.0 只支持语法高亮，没有 wasm 组件",
     },
   },
@@ -271,7 +271,7 @@ check(
     and selected_actions.prompt == "toml 操作",
   vim.inspect(selected_actions and selected_actions.prompt)
 )
--- 动作的 run 接线：夹具里的 toml 不在白名单，enable 会拒绝，所以只验「菜单第二项调到 enable」
+-- 动作的 run 接线：夹具里的 toml 没装 wasm，enable 会拒绝，所以只验「菜单第二项调到 enable」
 local enable_calls = {}
 local saved_enable = zedext.enable
 zedext.enable = function(id)
@@ -339,7 +339,7 @@ end
 local h3 = window.open()
 vim.notify = saved_notify
 check(
-  "catalog 不可用时回退 plugin list（2 条白名单夹具）",
+  "catalog 不可用时回退 plugin list（2 条夹具）",
   h3 ~= nil and h3.state.fallback == true and h3.count() == 2,
   h3 and h3.count()
 )
@@ -355,7 +355,7 @@ for _, ext in ipairs(h3.items()) do
   fallback_ids[#fallback_ids + 1] = ext.id
 end
 check(
-  "回退后条目按白名单顺序",
+  "回退后条目按 manifest 顺序",
   vim.deep_equal(fallback_ids, { "demo", "olddemo" }),
   vim.inspect(fallback_ids)
 )

@@ -1047,6 +1047,20 @@ error) and `:ZedExt info` says "missing typescript". An explicit
 Neovim has no such mechanism, so hover / `gd` / `grr` silently come back empty. To switch it back,
 write `native = { vue_ls = { init_options = { vue = { hybridMode = true } } } }` yourself.
 
+## Git gutter (on by default)
+
+- `+` / `~` / `_` appear in the sign column for lines added / changed / deleted relative to `HEAD`;
+  only **tracked files** are marked — untracked files are left alone.
+- Markers refresh on open, save, insert-leave and text changes (throttled to one update per 300 ms
+  while typing); **unsaved edits count too**. Files over 1 MB are skipped and keep their previous
+  markers.
+- `setup({ git = { gutter = false } })` turns off the signs only; `git = { debounce = 100 }` delays
+  refreshes by 100 ms (default 0); `git = false` or `git.enabled = false` disables everything — no
+  autocmds, no signs.
+- The `git=` line in `:checkhealth zedext` says whether git runs and whether the current directory
+  is a repository; outside a repo or without git it degrades silently (no signs, no errors, no
+  notifications).
+
 ## Completion (on by default)
 
 LSP candidates used to stop at the "data layer": `vim.lsp.completion.enable` was never called and

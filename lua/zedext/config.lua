@@ -25,6 +25,9 @@ M.defaults = {
   --- prefix 时展开，补全菜单开着时不抢；false 整组关，keys.expand 可换成别的键。
   snippets = { enabled = true, keys = { expand = "<Tab>" } },
   diagnostics = { pull = {} }, --- 客户端侧主动 pull 诊断的扩展 id（默认空，见 diagnostics.lua）
+  --- git 显示层（见 git.lua）：gutter 变更标记 + 给 diff / blame 的只读缓存。
+  --- git=false 全关（不装 autocmd、零 sign）；gutter 只管 sign；debounce 单位毫秒，0 = 下一个事件就算。
+  git = { enabled = true, gutter = true, inline_blame = true, debounce = 0 },
   --- 配色：默认 "syntax"（只铺 Zed 的语法色，保住终端底色 / 字色）；false 完全不动；
   --- true 整片 Zed 主题（含背景）；也可以写主题名指定主题。
   --- 表 = { theme = <上面几种之一>, zed_data, config_dir }，见 colors.lua。

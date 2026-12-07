@@ -74,6 +74,19 @@ function M.check()
   health.info("data_dir: " .. opts.data_dir)
   health.info(("conflict=%s, lsp_autostart=%s"):format(opts.conflict, tostring(opts.lsp_autostart)))
 
+  local probe = require("zedext.git").probe()
+  if not probe.installed then
+    health.warn("git=没装 git，侧栏变更标记不可用", {
+      "装 git（apt install git / brew install git）后 :checkhealth 复查",
+    })
+  elseif probe.root then
+    health.ok(
+      ("git=可用（%s），当前目录在仓库 %s 里"):format(probe.version, probe.root)
+    )
+  else
+    health.info(("git=可用（%s），但当前目录不是 git 仓库"):format(probe.version))
+  end
+
   local enabled = {}
   for id in pairs(zedext.read_enabled()) do
     enabled[#enabled + 1] = id

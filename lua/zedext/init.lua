@@ -597,6 +597,7 @@ function M.setup(opts)
   require("zedext.keymaps").setup(options)
   require("zedext.completion").setup(options)
   require("zedext.snippets").setup(options.snippets)
+  require("zedext.git").setup(options.git)
   require("zedext.float_close").setup(options)
   require("zedext.colors").setup(options.colors)
   return M

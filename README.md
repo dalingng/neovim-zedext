@@ -475,6 +475,17 @@ require("zedext").setup({
 - `root_dir` 用函数找根：项目标记 → 文件所在目录 → cwd，单文件（没有 `go.mod`）也能起。
 - 两套路径互不干扰：`.toml` 仍由 `zedext-toml` 接管，`.go` 由原生预设接管。
 
+### git 变更标记（默认开）
+
+- `+` / `~` / `_` 落在 sign 列，对应相对 `HEAD` 的新增 / 修改 / 删除行；**只对 tracked 文件**画，
+  untracked 不画。
+- 打开、保存、退出插入模式、文本变化都会刷新（输入中按 300 ms 节流），**未保存的改动也反映**；
+  单文件超过 1 MB 跳过重算、保留上次标记。
+- `setup({ git = { gutter = false } })` 只关 sign；`git = { debounce = 100 }` 把刷新推迟 100 ms
+  （默认 0）；`git = false` 或 `git.enabled = false` 全关——不装 autocmd、零 sign。
+- `:checkhealth zedext` 的 `git=` 一行说明 git 能不能跑、当前目录在不在仓库里；非仓库 / 没装 git
+  时安静降级（零 sign、不报错、不通知）。
+
 ### 补全（默认开）
 
 LSP 的候选原来只到「数据层」：`vim.lsp.completion.enable` 没被调用、0.12 的 `'autocomplete'`

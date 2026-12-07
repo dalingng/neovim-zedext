@@ -64,6 +64,8 @@ jobs:
       - run: nvim --headless -u NONE -l tests/lua/native-missing.lua
       # tailwindcss 附加预设：字段与 Zed 语言表一致、缺二进制安静跳过、不接管 filetype。
       - run: nvim --headless -u NONE -l tests/lua/native-tailwind.lua
+      # git 显示层：hunks（已保存 / 未保存）/ sign / 只读缓存接口 / 非仓库与缺 git 降级。
+      - run: nvim --headless -u NONE -l tests/lua/git-gutter.lua
       # 扩展 snippet：stem→filetype 过滤 / 缓存 / <Tab> 精确匹配展开 / :ZedExt snippets。
       - run: nvim --headless -u NONE -l tests/lua/snippets.lua
       # native 已接管的 filetype 不再跑扩展：不 resolve、不 notify、不挂第二个客户端。

@@ -169,7 +169,7 @@ Fixtures:
 
 Measured locally: all 182 checks ok on Neovim 0.12.4 (181 on 0.11.6), last line `PASSED`, exit code 0.
 
-Three more standalone scripts, also run with `nvim --headless -u NONE -l`:
+Five more standalone scripts, also run with `nvim --headless -u NONE -l`:
 
 - `tests/lua/defaults.lua`: default-value anchors — `native` / `colors` are on by default, the
   observable difference between the three `colors` levels (`"syntax"` / `false` / `true`, judged by
@@ -177,10 +177,17 @@ Three more standalone scripts, also run with `nvim --headless -u NONE -l`:
   `OptionSet background`, and the quiet degradation when no Zed theme can be read. It points
   `XDG_DATA_HOME` / `XDG_CONFIG_HOME` at a temporary directory, so it never reads the local Zed
   configuration.
+- `tests/lua/native-vue.lua`: the tsdk resolution of `vue_ls` — found inside the project, found only
+  next to the server executable, not found at all (no enable, no notify), and a user-supplied
+  `init_options` passed through untouched.
 - `tests/lua/colors-index.lua`: the theme index cache — a second `discover()` reads no theme file at
   all, editing / adding a file or switching the `zed_data` directory invalidates the matching
   entries, and a garbage cache or a read-only directory neither throws nor notifies; it points
   `XDG_CACHE_HOME` at a temporary directory too.
+- `tests/lua/auto-native.lua`: native claims make the extension path step aside — with a preset
+  `enabled` or `user-config`, the same filetype is never resolved / notified / registered as
+  `zedext-<id>`, `vue_ls` still attaches, and the extension path works as before when
+  `native = false`; it uses a fake CLI plus a fake LSP and does not depend on what is installed.
 - `tests/lua/health.lua`: the setup check of `:checkhealth zedext` (headless swaps `vim.health` for a
   collector; the real rendering is checked in a TUI).
 
@@ -284,6 +291,10 @@ target/release/zedext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy
 - `vim.lsp.enable` only goes so far in taking over "already-open buffers": after enabling, the plugin
   walks the buffers itself and triggers `FileType` (`lua/zedext/init.lua:294-306`), otherwise the
   user has to `:e` the file again.
+- Inside `setup()` the native presets must run before `setup_auto_enable()`: `setup()` rescans the
+  buffers that are already open, and only with native's `state` in place can a claimed filetype make
+  the extension path step aside (`lua/zedext/init.lua:585-591`; the decision lives in
+  `native.claims`, `lua/zedext/native.lua:265`).
 - The stdio framing of `zedext mcp` is **one JSON object per line**, not LSP's `Content-Length`
   header; it writes JSON-lines only but accepts either form when reading
   (`crates/cli/src/mcp/mod.rs:1-4`).

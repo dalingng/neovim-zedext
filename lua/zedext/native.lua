@@ -259,6 +259,21 @@ function M.preset_for(filetype)
   return nil
 end
 
+--- 这个 filetype 是否已经有 native 客户端：预设 enabled（本插件注册了）或 user-config
+---（用户自己配了同名客户端）。自动启用据此让路，避免同一 filetype 挂两个客户端。
+--- 返回占住它的客户端名；没有则 nil。
+function M.claims(filetype)
+  local name = M.preset_for(filetype)
+  if name == nil then
+    return nil
+  end
+  local state = M.state[name]
+  if state == "enabled" or state == "user-config" then
+    return name
+  end
+  return nil
+end
+
 --- `:ZedExt info` 用的一句话：nil 表示这个 filetype 没有原生预设。
 function M.hint(filetype)
   local name = M.preset_for(filetype)

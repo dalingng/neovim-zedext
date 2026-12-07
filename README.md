@@ -410,6 +410,8 @@ LSP 命令解析不出来时 `enable` 会报 `lsp_missing`（退出码 6）并�
   失败只提示一次，装好 LSP 后 `:ZedExt refresh`（或 `<leader>zr`）可重试。
 - 没有扩展认领的 filetype（`text` / `markdown` 等）**一个子进程都不起**；`language-only` /
   `broken` 的扩展不会被自动启用。
+- 已被 `native` 预设接管的 filetype（预设 `enabled`，或你自己配了同名客户端）不再跑扩展那条路：
+  同一 filetype 只挂一个客户端，也不会冒「需要自动下载 LSP」。
 - 完全关闭：`setup({ auto_enable = false })`；手动在 `:ZedExt` 里启用/停用的路径不受影响。
 
 ### 原生语言预设（Go / Rust / TS 这些没有扩展的）

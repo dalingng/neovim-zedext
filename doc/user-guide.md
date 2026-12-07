@@ -869,6 +869,10 @@ setup({ keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } }
 `language-only` / `broken` 的扩展不会被自动启用。装好 LSP 后 `:ZedExt refresh`（或 `<leader>zr`）
 重置失败记录再重试。
 
+已经由 `native` 预设接管的 filetype（预设状态是 `enabled`，或你自己在 `vim.lsp.config` 里配了
+同名客户端）不会再走扩展这条路：同一 filetype 只挂一个客户端，也不会再冒「需要自动下载 LSP」。
+`native` 没装对应 LSP 时（状态是 `missing:*`）扩展路径照旧。
+
 关闭：`setup({ auto_enable = false })`，不影响手动 `:ZedExt` 启用 / 停用。
 
 `enable(id)` 会对已经打开的匹配 buffer 立即 attach，不需要重新 `:e`。`root_dir` 按 buffer

@@ -461,6 +461,9 @@ startup no longer spawns everything.
   retries after you install the LSP.
 - Filetypes no extension claims (`text` / `markdown` etc.) **spawn no subprocess at all**; extensions with
   status `language-only` / `broken` are never auto-enabled.
+- A filetype already claimed by a `native` preset (preset `enabled`, or you configured a same-named
+  client yourself) never runs the extension path: one client per filetype, no misleading
+  "needs an automatic LSP download" message.
 - Turn it off entirely: `setup({ auto_enable = false })`; manual enable/disable in `:ZedExt` is unaffected.
 
 ### Native presets (Go / Rust / TS — languages without extensions)

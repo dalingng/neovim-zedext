@@ -962,6 +962,11 @@ recorded), a failure is reported only once; filetypes no extension claims (`text
 spawn no child process at all, and `language-only` / `broken` extensions are never auto-enabled. After
 installing an LSP, `:ZedExt refresh` (or `<leader>zr`) resets the failure records and retries.
 
+A filetype already claimed by a `native` preset (the preset is `enabled`, or you configured a
+same-named client yourself in `vim.lsp.config`) never takes the extension path: one client per
+filetype, and no more "needs an automatic LSP download" red text. When the preset's LSP is not
+installed (`missing:*`), the extension path still runs.
+
 Disable with `setup({ auto_enable = false })`; manual `:ZedExt` enable / disable still works.
 
 `enable(id)` immediately attaches to already-open matching buffers, no `:e` needed. `root_dir`

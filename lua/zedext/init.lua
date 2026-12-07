@@ -524,6 +524,11 @@ local function auto_enable_buffer(bufnr)
   if not id or auto_state[id] ~= nil then
     return
   end
+  -- native 已经接管这个 filetype：再跑扩展就是同一个 buffer 挂两个客户端（诊断/补全
+  -- 重复），而扩展往往要自己下载 LSP（第一版不支持），每次打开都白冒一条红字。
+  if require("zedext.native").claims(ft) then
+    return
+  end
   -- 手动 enable 过的（配置已存在）只记账，不再 resolve。
   if vim.lsp.config["zedext-" .. id] ~= nil then
     auto_state[id] = "enabled"
@@ -580,12 +585,14 @@ end
 function M.setup(opts)
   local options = config.setup(opts)
   apply_keymaps(options.keymaps)
+  -- native 先于 auto_enable：补扫已经打开的 buffer 时，native 已接管的 filetype 才能
+  -- 让扩展让路，否则 setup 前开着的 .vue 还会冒一条「需要自动下载 LSP」。
+  require("zedext.native").setup(options.native)
   setup_auto_enable(options.auto_enable)
   require("zedext.code_action").install()
   require("zedext.keymaps").setup(options)
   require("zedext.completion").setup(options)
   require("zedext.float_close").setup(options)
-  require("zedext.native").setup(options.native)
   require("zedext.colors").setup(options.colors)
   return M
 end

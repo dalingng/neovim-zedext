@@ -231,8 +231,9 @@ require("zedext").setup()
 上面是**扩展**这条路。Go / Rust / TS / YAML 这类 Zed 内置语言没有 marketplace 扩展，走「原生
 语言预设」：`setup({})` 默认就开，本机装了的 `gopls` / `rust-analyzer` / `ts_ls` /
 `yaml-language-server` 会自动接上，没装的自动跳过。**打开 `.go` 没反应**只有两种原因：`native`
-被显式写成 `false`，或者本机没装 `gopls`（`:checkhealth zedext` 会写「缺 gopls」）。Python 目前
-没有内置预设，自己用 `vim.lsp.config("pyright", { ... })` + `vim.lsp.enable("pyright")` 配。
+被显式写成 `false`，或者本机没装 `gopls`（`:checkhealth zedext` 会写「缺 gopls」）。C/C++、Bash、
+Python 也在预设里（`clangd` / `bash-language-server` / `basedpyright`，没装 basedpyright 就退到
+`pyright`），装好对应二进制即可。
 
 ## 配置项
 
@@ -900,6 +901,9 @@ setup({ keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } }
 | `yaml_ls` | `yaml-language-server --stdio` | `yaml` |
 | `jsonls` | `vscode-json-language-server --stdio` | `json` / `jsonc` |
 | `cssls` | `vscode-css-language-server --stdio` | `css` / `scss` / `less` |
+| `clangd` | `clangd` | `c` / `cpp` |
+| `bashls` | `bash-language-server start` | `sh` |
+| `basedpyright` | `basedpyright-langserver --stdio`（没装就退到 `pyright-langserver`） | `python` |
 | `tailwindcss` | `tailwindcss-language-server --stdio` | `astro` / `css` / `eruby` / `heex` / `html` / `javascript` / `javascriptreact` / `php` / `svelte` / `typescript` / `typescriptreact` / `vue` |
 
 ```lua
@@ -910,7 +914,10 @@ setup({ native = { gopls = { cmd = { "/opt/gopls" } } } }) -- 覆盖命令等字
 ```
 
 只对 executable 的预设写 `vim.lsp.config` + `vim.lsp.enable`；同名客户端用户已配过就不覆盖。
-具体接上了哪个、哪个缺命令，看 `:checkhealth zedext` 的 `native=` 一行，或 `:ZedExt info`。
+`basedpyright` 是候选命令：`basedpyright-langserver` 与 `pyright-langserver` 先装哪个用哪个，都没装
+就按前者记 missing。装法：`clangd` 走发行版的包管理器（`apt install clangd` / `brew install llvm`），
+`bash-language-server` / `basedpyright`（或 `pyright`）走 npm。具体接上了哪个、哪个缺命令，看
+`:checkhealth zedext` 的 `native=` 一行，或 `:ZedExt info`。
 
 `tailwindcss` 是 Zed 内置支持的 Tailwind（内置适配器，不是扩展）：插件不代装 LSP，先
 `npm i -g @tailwindcss/language-server`；没装就在 `native.state` 里记

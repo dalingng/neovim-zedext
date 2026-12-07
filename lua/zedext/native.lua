@@ -12,7 +12,7 @@
 ---   native = { gopls = { cmd = { "/opt/gopls" } } } 覆盖命令等字段
 local M = {}
 
---- 客户端名 → 预设。cmd 缺省必须显式写；filetypes 是 Neovim filetype。
+--- 客户端名 → 预设。cmd 或 cmds 必须给一个；filetypes 是 Neovim filetype。
 M.PRESETS = {
   gopls = {
     cmd = { "gopls" },
@@ -58,6 +58,48 @@ M.PRESETS = {
     cmd = { "vscode-css-language-server", "--stdio" },
     filetypes = { "css", "scss", "less" },
     root_markers = { ".git" },
+  },
+  clangd = {
+    cmd = { "clangd" },
+    filetypes = { "c", "cpp" },
+    root_markers = {
+      "compile_commands.json",
+      "compile_flags.txt",
+      "CMakeLists.txt",
+      ".clangd",
+      ".git",
+    },
+  },
+  bashls = {
+    cmd = { "bash-language-server", "start" },
+    filetypes = { "sh" },
+    root_markers = { ".git" },
+  },
+  basedpyright = {
+    -- Python 生态有 basedpyright（Zed 默认）与 pyright（Neovim 圈常见）两个可互换的服务器：
+    -- 先装哪个用哪个，都没装就安静跳过。
+    cmds = {
+      { "basedpyright-langserver", "--stdio" },
+      { "pyright-langserver", "--stdio" },
+    },
+    filetypes = { "python" },
+    root_markers = {
+      "pyproject.toml",
+      "setup.py",
+      "setup.cfg",
+      "requirements.txt",
+      "pyrightconfig.json",
+      ".git",
+    },
+    init_options = {
+      python = {
+        analysis = {
+          autoSearchPaths = true,
+          useLibraryCodeForTypes = true,
+          autoImportCompletions = true,
+        },
+      },
+    },
   },
   -- Zed 内置的 Tailwind 支持（不是扩展）：它替你拉起 npm 包
   -- `@tailwindcss/language-server` 的 `tailwindcss-language-server --stdio`，挂在这些语言上。
@@ -170,6 +212,20 @@ function M.find_tsdk(cmd)
   return nil
 end
 
+--- 预设实际要用的 argv：cmd 优先（两者同时给时以 cmd 为准）；否则按顺序取 cmds 里
+--- 第一个 argv[1] 已安装的。都没装返回 nil，由调用方按第一候选报 missing。
+function M.resolve_cmd(preset)
+  if preset.cmd ~= nil then
+    return preset.cmd
+  end
+  for _, argv in ipairs(preset.cmds or {}) do
+    if argv[1] ~= nil and vim.fn.executable(argv[1]) == 1 then
+      return argv
+    end
+  end
+  return nil
+end
+
 --- 注册并启用一个预设。返回 true 表示这次真的 enable 了。
 function M.enable(name, overrides)
   local preset = M.PRESETS[name]
@@ -177,15 +233,17 @@ function M.enable(name, overrides)
     return false
   end
   local cfg = vim.tbl_deep_extend("force", {}, preset, overrides or {})
-  local command = cfg.cmd and cfg.cmd[1]
+  local command = M.resolve_cmd(cfg)
   if command == nil then
-    M.state[name] = "missing:"
+    local first = cfg.cmds and cfg.cmds[1]
+    M.state[name] = "missing:" .. (first and first[1] or "")
     return false
   end
-  if vim.fn.executable(command) ~= 1 then
-    M.state[name] = "missing:" .. command
+  if vim.fn.executable(command[1]) ~= 1 then
+    M.state[name] = "missing:" .. command[1]
     return false
   end
+  cfg.cmd = command
   -- 重复 setup 时我们自己写的配置不算「用户配置」：cmd 还是我们写的那份就是我们的。
   local registered_cmd = M.registered[name]
   local current = vim.lsp.config[name]
@@ -218,11 +276,11 @@ function M.enable(name, overrides)
       { typescript = { tsdk = tsdk } }
     )
   end
-  -- root_markers / needs_tsdk / extra 是本插件自己的字段，其余整份交给 vim.lsp.config
-  -- （用户覆盖的 init_options / settings / handlers 等也一起透传）。
+  -- root_markers / needs_tsdk / extra / cmds 是本插件自己的字段，其余整份交给
+  -- vim.lsp.config（用户覆盖的 init_options / settings / handlers 等也一起透传）。
   local client_cfg = {}
   for key, value in pairs(cfg) do
-    if key ~= "root_markers" and key ~= "needs_tsdk" and key ~= "extra" then
+    if key ~= "root_markers" and key ~= "needs_tsdk" and key ~= "extra" and key ~= "cmds" then
       client_cfg[key] = value
     end
   end

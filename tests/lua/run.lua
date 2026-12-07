@@ -853,10 +853,14 @@ reset_lsp_config("gopls")
 -- ② 补：native = true 时本机装了的那几个都注册（没装就跳过，CI 上不能假红）。
 -- vue_ls 还要本机找得到 typescript（tsdk），找不到就不启用；这条由 native-vue.lua 专门验。
 local function expect_enabled(preset)
-  if vim.fn.executable(preset.cmd[1]) ~= 1 then
+  local argv = native.resolve_cmd(preset)
+  if argv == nil then
+    argv = preset.cmds and preset.cmds[1] or { "" }
+  end
+  if vim.fn.executable(argv[1]) ~= 1 then
     return false
   end
-  return not preset.needs_tsdk or native.find_tsdk(preset.cmd) ~= nil
+  return not preset.needs_tsdk or native.find_tsdk(argv) ~= nil
 end
 
 local expected_native = {}

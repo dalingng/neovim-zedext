@@ -145,17 +145,30 @@ end
 reset_presets()
 enable_calls = {}
 setup_defaults({ colors = false }) -- 不传 native：走默认值
--- vue_ls 额外要本机找得到 typescript（tsdk）；找不到就不启用（native-vue.lua 专门验这条）。
-local function preset_ready(preset)
-  if vim.fn.executable(preset.cmd[1]) ~= 1 then
-    return false
+-- 预设实际用的 argv（有 cmds 的按「先装先用」挑）；vue_ls 额外要本机找得到
+-- typescript（tsdk），找不到就不启用（native-vue.lua 专门验这条）。
+local function preset_argv(preset)
+  local argv = native.resolve_cmd(preset)
+  if argv == nil then
+    argv = preset.cmds and preset.cmds[1] or { "" }
   end
-  return not preset.needs_tsdk or native.find_tsdk(preset.cmd) ~= nil
+  return argv
+end
+
+local function preset_state(preset)
+  local argv = preset_argv(preset)
+  if vim.fn.executable(argv[1]) ~= 1 then
+    return "missing:" .. argv[1]
+  end
+  if preset.needs_tsdk and native.find_tsdk(argv) == nil then
+    return "missing:typescript(tsdk)"
+  end
+  return "enabled"
 end
 
 local installed = {}
 for name, preset in pairs(native.PRESETS) do
-  if preset_ready(preset) then
+  if preset_state(preset) == "enabled" then
     installed[#installed + 1] = name
   end
 end
@@ -170,14 +183,7 @@ check(
 )
 local states_ok = true
 for name, preset in pairs(native.PRESETS) do
-  local want
-  if vim.fn.executable(preset.cmd[1]) ~= 1 then
-    want = "missing:" .. preset.cmd[1]
-  elseif not preset_ready(preset) then
-    want = "missing:typescript(tsdk)"
-  else
-    want = "enabled"
-  end
+  local want = preset_state(preset)
   if native.state[name] ~= want then
     states_ok = false
   end

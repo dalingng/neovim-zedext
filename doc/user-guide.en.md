@@ -263,8 +263,8 @@ no marketplace extension and go through the "native language presets": `setup({}
 default, so `gopls` / `rust-analyzer` / `ts_ls` / `yaml-language-server` start whenever they are
 installed and are skipped otherwise. **Opening a `.go` file with no LSP** has only two causes:
 `native` was explicitly set to `false`, or `gopls` is not installed (`:checkhealth zedext` reports
-"missing gopls"). Python has no built-in preset yet — configure it yourself with
-`vim.lsp.config("pyright", { ... })` and `vim.lsp.enable("pyright")`.
+"missing gopls"). C/C++, Bash, and Python are in the presets too (`clangd` / `bash-language-server` /
+`basedpyright`, falling back to `pyright`); just install the matching binary.
 
 ## Configuration
 
@@ -997,6 +997,9 @@ automatically, and a client you already configured yourself is never overwritten
 | `yaml_ls` | `yaml-language-server --stdio` | `yaml` |
 | `jsonls` | `vscode-json-language-server --stdio` | `json` / `jsonc` |
 | `cssls` | `vscode-css-language-server --stdio` | `css` / `scss` / `less` |
+| `clangd` | `clangd` | `c` / `cpp` |
+| `bashls` | `bash-language-server start` | `sh` |
+| `basedpyright` | `basedpyright-langserver --stdio` (falls back to `pyright-langserver`) | `python` |
 | `tailwindcss` | `tailwindcss-language-server --stdio` | `astro` / `css` / `eruby` / `heex` / `html` / `javascript` / `javascriptreact` / `php` / `svelte` / `typescript` / `typescriptreact` / `vue` |
 
 ```lua
@@ -1007,7 +1010,11 @@ setup({ native = { gopls = { cmd = { "/opt/gopls" } } } }) -- override fields su
 ```
 
 Only presets whose executable exists get `vim.lsp.config` + `vim.lsp.enable`; a client of the same
-name that the user already configured is never overwritten. `:checkhealth zedext` shows the result on
+name that the user already configured is never overwritten. `basedpyright` takes candidate commands:
+`basedpyright-langserver` and `pyright-langserver` are tried in that order and the first installed one
+wins (with neither installed the former is recorded as missing). Install: `clangd` from your
+distribution's package manager (`apt install clangd` / `brew install llvm`),
+`bash-language-server` / `basedpyright` (or `pyright`) from npm. `:checkhealth zedext` shows the result on
 its `native=` line (enabled / missing command / your own config); `:ZedExt info` does the same per
 buffer.
 

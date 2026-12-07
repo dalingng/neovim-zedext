@@ -275,8 +275,8 @@ Zed 把语言支持分成两类，这个切面决定了本插件的能力边界�
 
 - **主流语言不走扩展**。Rust/Go/Python/TS 在 marketplace 里根本没有对应的语言服务器扩展
   （`api.zed.dev/extensions/rust` 直接返回空数组），装上本插件也变不出来。Go / Rust / TS 走插件
-  内置的「原生语言预设」（`setup()` 后默认开，见「原生语言预设」一节）；Python 没有预设，得自己
-  上 nvim-lspconfig。
+  内置的「原生语言预设」（`setup()` 后默认开，见「原生语言预设」一节）；C/C++、Bash、Python
+  也在这份预设里（`clangd` / `bash-language-server` / `basedpyright` 或 `pyright`）。
 - 本插件吃的是**长尾语言扩展**——那些社区用 `zed_extension_api` 写、把 LSP 包装成 Zed 扩展的
   语言。`toml` 能成，正因为 TOML 不在原生列表里。
 
@@ -441,8 +441,14 @@ require("zedext").setup({
 | `yaml_ls` | `yaml-language-server --stdio` | yaml | `.git` |
 | `jsonls` | `vscode-json-language-server --stdio` | json / jsonc | `.git` |
 | `cssls` | `vscode-css-language-server --stdio` | css / scss / less | `.git` |
+| `clangd` | `clangd` | c / cpp | `compile_commands.json`、`compile_flags.txt`、`CMakeLists.txt`、`.clangd`、`.git` |
+| `bashls` | `bash-language-server start` | sh | `.git` |
+| `basedpyright` | `basedpyright-langserver --stdio`（没装就退到 `pyright-langserver --stdio`） | python | `pyproject.toml`、`setup.py`、`setup.cfg`、`requirements.txt`、`pyrightconfig.json`、`.git` |
 | `tailwindcss` | `tailwindcss-language-server --stdio` | astro / css / eruby / heex / html / js / jsx / php / svelte / ts / tsx / vue | `tailwind.config.{js,cjs,mjs,ts}`、`package.json`、`.git` |
 
+- 三条服务器的装法：`clangd` 用各发行版的包管理器（`apt install clangd` / `brew install llvm`）；
+  `bash-language-server` 与 `basedpyright` 走 npm：`npm i -g bash-language-server`、
+  `npm i -g basedpyright`（Neovim 圈常见的 `pyright` 也行，`npm i -g pyright`，两个都装时用前者）。
 - 只对 `vim.fn.executable(cmd[1]) == 1` 的预设 `vim.lsp.config` + `vim.lsp.enable`；**没装就跳过**，
   `:checkhealth zedext` 的 `native=` 那行会写「缺 gopls」，`:ZedExt info` 也一样。
 - `vue_ls` 还要求本机有 typescript：服务器 `initialize` 时**无条件**读

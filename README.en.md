@@ -311,7 +311,8 @@ Therefore:
 - **Mainstream languages do not go through extensions.** Rust/Go/Python/TS have no language-server extension
   in the marketplace at all (`api.zed.dev/extensions/rust` returns an empty array), so this plugin cannot
   make them appear. Go / Rust / TS use the plugin's built-in "native presets" (on by default after
-  `setup()`, see "Native presets"); Python has no preset and needs nvim-lspconfig.
+  `setup()`, see "Native presets"); C/C++, Bash, and Python are in that table too (`clangd` /
+  `bash-language-server` / `basedpyright`, or `pyright`).
 - This plugin covers **long-tail language extensions** — languages where the community wraps an LSP into a
   Zed extension via `zed_extension_api`. `toml` works precisely because TOML is not on the native list.
 
@@ -493,8 +494,15 @@ require("zedext").setup({
 | `yaml_ls` | `yaml-language-server --stdio` | yaml | `.git` |
 | `jsonls` | `vscode-json-language-server --stdio` | json / jsonc | `.git` |
 | `cssls` | `vscode-css-language-server --stdio` | css / scss / less | `.git` |
+| `clangd` | `clangd` | c / cpp | `compile_commands.json`, `compile_flags.txt`, `CMakeLists.txt`, `.clangd`, `.git` |
+| `bashls` | `bash-language-server start` | sh | `.git` |
+| `basedpyright` | `basedpyright-langserver --stdio` (falls back to `pyright-langserver --stdio`) | python | `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt`, `pyrightconfig.json`, `.git` |
 | `tailwindcss` | `tailwindcss-language-server --stdio` | astro / css / eruby / heex / html / js / jsx / php / svelte / ts / tsx / vue | `tailwind.config.{js,cjs,mjs,ts}`, `package.json`, `.git` |
 
+- Installing the three servers: `clangd` comes from your distribution's package manager
+  (`apt install clangd` / `brew install llvm`); `bash-language-server` and `basedpyright` come from npm:
+  `npm i -g bash-language-server`, `npm i -g basedpyright` (the Neovim-common `pyright` works too,
+  `npm i -g pyright`; basedpyright wins when both are installed).
 - Only presets with `vim.fn.executable(cmd[1]) == 1` get `vim.lsp.config` + `vim.lsp.enable`; **not
   installed means skipped**, and the `native=` line of `:checkhealth zedext` (as does `:ZedExt info`)
   reports "missing gopls".

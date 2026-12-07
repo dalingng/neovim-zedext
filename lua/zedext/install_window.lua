@@ -10,6 +10,9 @@
 --- 键位（都是 buffer-local）：<Tab> 循环分类、1/2/3 直达分类、<C-e> 三态筛选、
 --- <CR> 已装进动作菜单 / 未装直接装、<C-n>/<C-p>/上下移光标、<Esc> 退出输入、normal 下 <Esc>/q 关闭。
 --- 注意 <C-i> 与 <Tab> 在终端是同一个键码（0x09），没法同时绑两个动作，所以筛选落在 <C-e>。
+---
+--- 第 2 行是用户的输入行：重绘一律不写它（写它会打断 insert），行首 <BS> 直接吞掉——
+--- 否则会把输入行 join 到页签行上，行结构一崩，后续就读到脏的查询词。
 local M = {}
 
 local TABS = { "language", "dap", "snippets" }
@@ -17,6 +20,8 @@ local FILTERS = { "all", "installed", "uninstalled" }
 local FILTER_LABEL = { all = "全部", installed = "只看已装", uninstalled = "只看未装" }
 local NS = vim.api.nvim_create_namespace("zedext.install_window")
 local HEADER = 3 -- 页签行 / 输入行 / 状态行
+local INPUT_ROW = 2 -- 输入行（1 基）；只有光标落在这一行时 buffer 才算查询源
+local BS_KEY = vim.api.nvim_replace_termcodes("<BS>", true, false, true)
 
 local function options()
   return require("zedext.config").ensure()
@@ -203,14 +208,28 @@ function M.open()
       end
     end
 
-    if vim.api.nvim_buf_line_count(buf) < HEADER + 1 then
-      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { tabs_text, state.query, status_line() })
+    -- 行数只应由 draw 自己改变；和上次画完的行数不一致，说明有人在 draw 之外动了
+    -- 行结构（退格 join、用户 dd）。这时整块重建并按 state.query 恢复输入行——绝不
+    -- 拿「第 2 行当前内容」当查询，结构坏时它可能是页签行或状态行。
+    if state.lines_drawn ~= nil and vim.api.nvim_buf_line_count(buf) ~= state.lines_drawn then
+      local lines = { tabs_text, state.query, status_line() }
+      vim.list_extend(lines, body)
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
     else
-      -- 输入行留给用户打字，只在别处重绘，避免打字时光标乱跳
-      vim.api.nvim_buf_set_lines(buf, 0, 1, false, { tabs_text })
-      vim.api.nvim_buf_set_lines(buf, 2, 3, false, { status_line() })
+      -- 输入行（第 2 行）归用户，重绘一律不碰它：改了它就会打断 insert（光标列、
+      -- undo 合并点），这正是「按退格后输入行出现 kb」的放大器。
+      if vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] ~= tabs_text then
+        vim.api.nvim_buf_set_lines(buf, 0, 1, false, { tabs_text })
+      end
+      local status = status_line()
+      if vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] ~= status then
+        vim.api.nvim_buf_set_lines(buf, 2, 3, false, { status })
+      end
+      if not vim.deep_equal(vim.api.nvim_buf_get_lines(buf, HEADER, -1, false), body) then
+        vim.api.nvim_buf_set_lines(buf, HEADER, -1, false, body)
+      end
     end
-    vim.api.nvim_buf_set_lines(buf, HEADER, -1, false, body)
+    state.lines_drawn = vim.api.nvim_buf_line_count(buf)
 
     local offset = 0
     for i, text in ipairs(tabs) do
@@ -230,8 +249,16 @@ function M.open()
     end
 
     local height = math.max(HEADER + 2, math.min(HEADER + math.max(#filtered, 1), 18))
-    pcall(vim.api.nvim_win_set_config, win, { height = height })
-    pcall(vim.api.nvim_win_set_cursor, win, { 2, #state.query })
+    if state.height ~= height then
+      state.height = height
+      pcall(vim.api.nvim_win_set_config, win, { height = height })
+    end
+    -- 只在 insert 模式下把光标放回输入行行尾（用户正在打字）；normal 模式别抢光标，
+    -- 否则他想在列表里停一下也做不到。
+    local mode = vim.api.nvim_get_mode().mode
+    if mode:sub(1, 1) == "i" or mode == "R" then
+      pcall(vim.api.nvim_win_set_cursor, win, { INPUT_ROW, #state.query })
+    end
     state.drawing = false
   end
 
@@ -305,8 +332,8 @@ function M.open()
 
   local function set_query(text)
     state.query = text or ""
-    if vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_line_count(buf) > 1 then
-      vim.api.nvim_buf_set_lines(buf, 1, 2, false, { state.query })
+    if vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_line_count(buf) >= INPUT_ROW then
+      vim.api.nvim_buf_set_lines(buf, INPUT_ROW - 1, INPUT_ROW, false, { state.query })
     end
     apply_filter()
     draw()
@@ -316,10 +343,19 @@ function M.open()
     if state.closed or state.drawing or not vim.api.nvim_buf_is_valid(buf) then
       return
     end
-    if vim.api.nvim_buf_line_count(buf) < 2 then
+    if not alive() then
       return
     end
-    local line = vim.api.nvim_buf_get_lines(buf, 1, 2, false)[1] or ""
+    if vim.api.nvim_buf_line_count(buf) < HEADER then
+      -- 结构坏了：重建而不是把某一行当查询读
+      draw()
+      return
+    end
+    -- 光标不在输入行（用户在列表里）时 buffer 内容不是查询，别把列表行读成过滤词
+    if vim.api.nvim_win_get_cursor(win)[1] ~= INPUT_ROW then
+      return
+    end
+    local line = vim.api.nvim_buf_get_lines(buf, INPUT_ROW - 1, INPUT_ROW, false)[1] or ""
     if line == state.query then
       return
     end
@@ -364,13 +400,20 @@ function M.open()
   map({ "i", "n" }, "<C-c>", close)
   map("n", "<Esc>", close)
   map("n", "q", close)
-  -- 行首 <BS> 会 join 上一行（页签行），直接吞掉
+  -- <BS>：不能用 expr——expr 返回的键码在 insert 里不会被当命令解释，而是当文本插进
+  -- buffer（0x80 变成 U+0080，屏幕上只剩 "kb"）。改成普通映射 + feedkeys："i" 把键插到
+  -- typeahead 头部立即执行（否则连按退格时行状态还没更新，第二个退格会落到行首把行
+  -- join 掉），"n" 不重映射。行首 / 不在输入行时直接吞。
   map("i", "<BS>", function()
-    if vim.api.nvim_win_get_cursor(0)[2] == 0 then
-      return ""
+    if not alive() then
+      return
     end
-    return vim.api.nvim_replace_termcodes("<BS>", true, false, true)
-  end, { expr = true })
+    local pos = vim.api.nvim_win_get_cursor(win)
+    if pos[1] ~= INPUT_ROW or pos[2] == 0 then
+      return
+    end
+    vim.api.nvim_feedkeys(BS_KEY, "in", false)
+  end)
   for _, key in ipairs({ "<C-n>", "<Down>" }) do
     map({ "i", "n" }, key, function()
       move(1)
@@ -390,6 +433,9 @@ function M.open()
 
   apply_filter()
   draw()
+  -- draw 时还是 normal 模式，不会替 user 抢光标；这里显式落到输入行再进 insert，
+  -- 否则 startinsert 从第 1 行（页签行）开始，打字会追加到页签行上。
+  pcall(vim.api.nvim_win_set_cursor, win, { INPUT_ROW, 0 })
   pcall(vim.cmd, "startinsert")
 
   return {

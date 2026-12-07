@@ -151,7 +151,8 @@ fn initialize_result(params: &Value) -> Value {
         "capabilities": { "tools": {} },
         "serverInfo": { "name": "zdext", "version": env!("CARGO_PKG_VERSION") },
         "instructions": "语义能力来自本机语言服务器（由 Zed 扩展解析出命令）。\
-    file 传绝对路径，line/column 从 1 开始；diagnostics 只传 file。",
+    file 传绝对路径，line/column 从 1 开始；diagnostics 只传 file。\
+    调试不在本服务内：用 shell 跑 `zdext dap run`，一条命令跑完一次调试。",
     })
 }
 

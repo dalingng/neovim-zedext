@@ -24,6 +24,8 @@ pub const EXIT_REQUIRES_DOWNLOAD: i32 = 5;
 pub const EXIT_LSP_MISSING: i32 = 6;
 /// 调试适配器解析不出来（扩展报错 / 适配器不存在 / 命令不在 PATH）。
 pub const EXIT_DAP: i32 = 7;
+/// `zdext dap run` 结束时程序仍停在断点上，有快照可看。
+pub const EXIT_STOPPED: i32 = 10;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -69,11 +71,16 @@ pub enum Command {
         #[arg(long)]
         settings: Option<String>,
     },
-    /// 解析扩展声明的调试适配器（DAP）启动命令，不启动进程
+    /// 调试：`zdext dap run` 一条命令跑完一次调试；`zdext dap <id>` 只解析适配器命令
+    #[command(args_conflicts_with_subcommands = true)]
     Dap {
-        id: String,
+        #[command(subcommand)]
+        command: Option<Box<DapCommand>>,
+        /// 扩展 id：只解析它声明的适配器启动命令，不启动进程
+        id: Option<String>,
+        /// 项目根（`zdext dap <id>` 必填）
         #[arg(long)]
-        worktree: PathBuf,
+        worktree: Option<PathBuf>,
         /// 适配器名（`[debug_adapters.<name>]`），缺省取扩展声明的第一个
         #[arg(long)]
         adapter: Option<String>,
@@ -113,6 +120,45 @@ pub enum Command {
         worktree: Option<PathBuf>,
         #[arg(long)]
         data_dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DapCommand {
+    /// 把一次调试压成一条命令：设断点、跑到停下、打印栈与变量，然后退出
+    Run {
+        /// 扩展 id（给了 --adapter-cmd 就不需要）
+        id: Option<String>,
+        /// 断点 `<文件>:<行>`，可重复；相对路径按项目根解析
+        #[arg(long = "break", value_name = "FILE:LINE")]
+        breaks: Vec<String>,
+        /// 停下后自动单步 N 次，再打印状态
+        #[arg(long, value_name = "N")]
+        steps: Option<u32>,
+        /// 停下后求值并打印，可重复；表达式原样交给调试适配器解释
+        #[arg(long = "print", value_name = "EXPR")]
+        prints: Vec<String>,
+        /// 直接指定调试适配器命令；给了它就不走扩展解析、也不要求扩展已安装
+        #[arg(long, value_name = "CMD")]
+        adapter_cmd: Option<String>,
+        /// 调试配置 JSON（字段同扩展的 debug_adapter_schemas），`request` 决定 launch/attach
+        #[arg(long, value_name = "JSON")]
+        config: Option<String>,
+        /// 被调试程序路径，覆盖 --config 里的 program
+        #[arg(long, value_name = "PATH")]
+        program: Option<PathBuf>,
+        /// 项目根，默认当前目录
+        #[arg(long)]
+        worktree: Option<PathBuf>,
+        /// 扩展安装根目录，默认 XDG data 目录下的 zedext
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        /// 总超时（秒），默认 30；超时杀掉适配器
+        #[arg(long, value_name = "SECONDS", default_value_t = 30)]
+        timeout: u64,
+        /// 结构化输出
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -170,6 +216,7 @@ pub fn run(cli: Cli) -> i32 {
             json,
         ),
         Command::Dap {
+            command,
             id,
             worktree,
             adapter,
@@ -177,15 +224,54 @@ pub fn run(cli: Cli) -> i32 {
             adapter_path,
             data_dir,
             json,
-        } => cmd_dap(
-            &id,
-            &worktree,
-            adapter.as_deref(),
-            config.as_deref(),
-            adapter_path.as_deref(),
-            data_dir.as_deref(),
-            json,
-        ),
+        } => match command.map(|command| *command) {
+            Some(DapCommand::Run {
+                id,
+                breaks,
+                steps,
+                prints,
+                adapter_cmd,
+                config,
+                program,
+                worktree,
+                data_dir,
+                timeout,
+                json,
+            }) => crate::dap::run(crate::dap::Options {
+                id,
+                worktree: worktree.unwrap_or_else(|| PathBuf::from(".")),
+                breaks,
+                steps,
+                prints,
+                config,
+                program,
+                adapter_cmd,
+                data_dir,
+                timeout: Duration::from_secs(timeout),
+                json,
+            }),
+            None => {
+                let Some(id) = id else {
+                    eprintln!(
+                        "错误: `zdext dap <扩展 id> --worktree <项目根>` 只解析适配器命令；要走一次调试用 `zdext dap run`"
+                    );
+                    return EXIT_USAGE;
+                };
+                let Some(worktree) = worktree else {
+                    eprintln!("错误: `zdext dap <扩展 id>` 需要 --worktree <项目根>");
+                    return EXIT_USAGE;
+                };
+                cmd_dap(
+                    &id,
+                    &worktree,
+                    adapter.as_deref(),
+                    config.as_deref(),
+                    adapter_path.as_deref(),
+                    data_dir.as_deref(),
+                    json,
+                )
+            }
+        },
         Command::Mcp {
             data_dir,
             lsp,
@@ -673,7 +759,7 @@ fn fail_dap(message: String, as_json: bool) -> i32 {
 
 /// 扩展声明的调试适配器名：优先 `[debug_adapters.*]`，退化到
 /// `debug_adapter_schemas/*.json` 的文件名。都推不出就返回空。
-fn discover_adapters(install_dir: &Path) -> Vec<String> {
+pub(crate) fn discover_adapters(install_dir: &Path) -> Vec<String> {
     let manifest = install_dir.join("extension.toml");
     if let Ok(text) = std::fs::read_to_string(&manifest)
         && let Ok(value) = text.parse::<toml::Value>()
@@ -707,7 +793,7 @@ fn discover_adapters(install_dir: &Path) -> Vec<String> {
 }
 
 /// `--config`：内联 JSON；缺省给最短的合法 launch 配置，`cwd` 取 worktree。
-fn parse_dap_config(raw: Option<&str>, worktree: &Path) -> Result<String, String> {
+pub(crate) fn parse_dap_config(raw: Option<&str>, worktree: &Path) -> Result<String, String> {
     let Some(raw) = raw else {
         return Ok(json!({
             "request": "launch",
@@ -752,7 +838,7 @@ fn parse_settings(raw: Option<&str>) -> Result<Value, String> {
     Ok(settings)
 }
 
-fn install_dest(data_dir: &Path, ext: &Extension) -> PathBuf {
+pub(crate) fn install_dest(data_dir: &Path, ext: &Extension) -> PathBuf {
     data_dir.join("extensions").join(&ext.id).join(&ext.version)
 }
 
@@ -981,10 +1067,53 @@ mod tests {
         );
         assert!(adapter_path.is_none());
         assert!(json);
-        assert!(
-            Cli::try_parse_from(["zdext", "dap", "csharp"]).is_err(),
-            "--worktree 是必填"
-        );
+
+        // 旧的「只解析」用法仍可解析；--worktree 改在运行前校验，好让 run 子命令共用 dap。
+        let cli = Cli::try_parse_from(["zdext", "dap", "csharp"]).unwrap();
+        let Command::Dap {
+            command: None,
+            id,
+            worktree,
+            ..
+        } = cli.command
+        else {
+            panic!("应解析成 dap <id>");
+        };
+        assert_eq!(id.as_deref(), Some("csharp"));
+        assert!(worktree.is_none());
+
+        // 新子命令：run 的参数与旧用法互不冲突。
+        let cli = Cli::try_parse_from([
+            "zdext",
+            "dap",
+            "run",
+            "csharp",
+            "--break",
+            "a.cs:3",
+            "--steps",
+            "2",
+            "--print",
+            "userCount",
+            "--json",
+        ])
+        .unwrap();
+        let Command::Dap { command, .. } = cli.command else {
+            panic!("应解析成 dap");
+        };
+        let Some(DapCommand::Run {
+            steps,
+            breaks,
+            prints,
+            json,
+            ..
+        }) = command.map(|command| *command)
+        else {
+            panic!("应解析成 dap run");
+        };
+        assert_eq!(steps, Some(2));
+        assert_eq!(breaks, vec!["a.cs:3".to_string()]);
+        assert_eq!(prints, vec!["userCount".to_string()]);
+        assert!(json);
     }
 
     #[test]

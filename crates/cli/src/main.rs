@@ -1,4 +1,5 @@
 mod commands;
+mod dap;
 mod mcp;
 
 use clap::Parser;

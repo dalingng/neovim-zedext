@@ -4,6 +4,8 @@
 --- 0.11：没有 'autocomplete'（碰它会报错），只调 vim.lsp.completion.enable 靠触发字符出候选。
 --- 两个版本都调 enable(..., autotrigger = true)：这样 <C-y> 确认时才会展开代码片段、
 --- 执行 textEdit / command。
+--- 三项触发类选项**只设在 attach 了 LSP 的 buffer 上**（global-local / buffer-local），全局值一个
+--- 不动：全局一开，安装窗口这种 nofile 窗口里打字也会弹候选，候选还是 buffer 里的单词（#71）。
 --- 用户装了 nvim-cmp / blink.cmp 就整体让位：选项与客户端都不动，交给它们。
 local config = require("zedext.config")
 
@@ -19,11 +21,11 @@ local COMPLETEOPT = { "menu", "menuone", "noselect", "popup" }
 --- 'autocomplete' 是 0.12 新选项，0.11 上读写会直接报错。
 local HAS_AUTOCOMPLETE = vim.fn.has("nvim-0.12") == 1
 
---- 我们改过的值，收尾时原样还原；nil 表示没动过。
+--- 我们改过的值，收尾时原样还原。`buffers` 按 buffer 记（#71：选项只落在 attach 的 buffer 上）。
 local state = {
-  autocomplete = nil, -- 改之前的 'autocomplete'
-  completeopt = nil, -- 改之前的整串 'completeopt'
-  complete = nil, -- 改之前的 'complete'（全局值）
+  --- bufnr -> { autocomplete = 原局部值（nil = 没设过）, completeopt_local = 原局部值（nil = 没设过），
+  --- complete = 原值 }
+  buffers = {},
   clients = {}, -- bufnr -> { client_id = true }，enable 过的客户端
 }
 
@@ -61,6 +63,59 @@ local function append_flags(current, flags)
   return current .. "," .. tail, true
 end
 
+--- 读 global-local 选项在某个 buffer 上的「局部值」：没设过是 ""（字符串）/ nil（布尔），
+--- 不是继承来的全局值。收尾靠它决定是还原还是 `setlocal <opt><`。
+local function local_option(bufnr, name)
+  local ok, value = pcall(vim.api.nvim_get_option_value, name, { buf = bufnr, scope = "local" })
+  if not ok or value == "" then
+    return nil
+  end
+  return value
+end
+
+--- 设 buffer-local 值（global-local 选项只影响这个 buffer）。
+local function set_buffer_option(bufnr, name, value)
+  pcall(vim.api.nvim_set_option_value, name, value, { buf = bufnr })
+end
+
+--- 清掉 buffer-local 值，回到继承全局（`setlocal <opt><`）。
+local function reset_buffer_option(bufnr, name)
+  pcall(vim.api.nvim_buf_call, bufnr, function()
+    pcall(vim.cmd, ("setlocal %s<"):format(name))
+  end)
+end
+
+--- 'completeopt' 在这个 buffer 上该追加成什么：局部设过就用局部的，否则接着全局的。
+local function completeopt_base(bufnr)
+  return local_option(bufnr, "completeopt") or vim.o.completeopt
+end
+
+--- 只在这个 buffer 上打开补全触发（#71：全局一律不动）。
+local function apply_scope(bufnr)
+  if HAS_AUTOCOMPLETE then
+    set_buffer_option(bufnr, "autocomplete", true)
+  end
+  set_buffer_option(bufnr, "completeopt", (append_flags(completeopt_base(bufnr), COMPLETEOPT)))
+  if HAS_AUTOCOMPLETE then
+    local complete = vim.api.nvim_get_option_value("complete", { buf = bufnr })
+    set_buffer_option(bufnr, "complete", (append_flags(complete, { "o" })))
+  end
+end
+
+--- 把补全触发清干净（安装窗口 / 选择器的输入 buffer 用）：那里打字不该弹候选。
+--- 第 2 条兜底：将来任何全局触发都不该污染这些窗口。
+function M.silence(bufnr)
+  bufnr = bufnr or 0
+  if not vim.api.nvim_buf_is_valid(bufnr) then
+    return
+  end
+  if HAS_AUTOCOMPLETE then
+    pcall(vim.api.nvim_set_option_value, "autocomplete", false, { buf = bufnr })
+  end
+  pcall(vim.api.nvim_set_option_value, "complete", "", { buf = bufnr })
+  pcall(vim.api.nvim_set_option_value, "completeopt", "", { buf = bufnr })
+end
+
 --- 给一个客户端接线；没有补全能力的客户端跳过。
 --- LspAttach 回调传 client 对象，测试里也可以直接塞一个假 client。
 function M.attach(bufnr, client)
@@ -80,6 +135,15 @@ function M.attach(bufnr, client)
   local clients = state.clients[bufnr] or {}
   state.clients[bufnr] = clients
   clients[client.id] = true
+  -- 同一个 buffer 挂多个客户端时只记一次原值、只开一次。
+  if state.buffers[bufnr] == nil then
+    state.buffers[bufnr] = {
+      autocomplete = HAS_AUTOCOMPLETE and local_option(bufnr, "autocomplete") or nil,
+      completeopt_local = local_option(bufnr, "completeopt"),
+      complete = vim.api.nvim_get_option_value("complete", { buf = bufnr }),
+    }
+    apply_scope(bufnr)
+  end
 end
 
 --- 按配置接线；setup() 调用，重复调用幂等（先还原再按新配置接）。
@@ -98,23 +162,8 @@ function M.setup(options)
     return
   end
 
-  if HAS_AUTOCOMPLETE and not vim.o.autocomplete then
-    state.autocomplete = vim.o.autocomplete
-    vim.o.autocomplete = true
-  end
-  local completeopt, completeopt_changed = append_flags(vim.o.completeopt, COMPLETEOPT)
-  if completeopt_changed then
-    state.completeopt = vim.o.completeopt
-    vim.o.completeopt = completeopt
-  end
-  -- `o` 是 0.12 才加进 'complete' 的源（0.11 上写进去直接 E539）。
-  if HAS_AUTOCOMPLETE then
-    local complete, complete_changed = append_flags(vim.o.complete, { "o" })
-    if complete_changed then
-      state.complete = vim.o.complete
-      vim.o.complete = complete
-    end
-  end
+  -- 三项选项一行都不在这儿设：等 LspAttach 落到具体 buffer（见 M.attach / apply_scope）。
+  -- 全局开 'autocomplete' 会让每个 buffer（含 nofile 窗口）每敲一个字符都弹一次补全（#71）。
 
   local group = vim.api.nvim_create_augroup(GROUP, { clear = true })
   vim.api.nvim_create_autocmd("LspAttach", {
@@ -163,19 +212,26 @@ function M.disable()
       end
     end
   end
-  if state.complete ~= nil then
-    vim.o.complete = state.complete
-  end
-  if state.completeopt ~= nil then
-    vim.o.completeopt = state.completeopt
-  end
-  if state.autocomplete ~= nil then
-    vim.o.autocomplete = state.autocomplete
+  -- 按 buffer 还原：#71 之后这些值只在 attach 过的 buffer 上当局部值，别留残留。
+  for bufnr, saved in pairs(state.buffers) do
+    if vim.api.nvim_buf_is_valid(bufnr) then
+      if HAS_AUTOCOMPLETE then
+        if saved.autocomplete == nil then
+          reset_buffer_option(bufnr, "autocomplete")
+        else
+          set_buffer_option(bufnr, "autocomplete", saved.autocomplete)
+        end
+      end
+      if saved.completeopt_local == nil then
+        reset_buffer_option(bufnr, "completeopt")
+      else
+        set_buffer_option(bufnr, "completeopt", saved.completeopt_local)
+      end
+      set_buffer_option(bufnr, "complete", saved.complete)
+    end
   end
   state = {
-    autocomplete = nil,
-    completeopt = nil,
-    complete = nil,
+    buffers = {},
     clients = {},
   }
 end

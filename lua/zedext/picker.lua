@@ -157,6 +157,8 @@ function M.builtin(items, opts, on_choice)
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].modifiable = true
+  -- 第 1 行是输入框，打字不该弹补全（#71：同一个 bug 的另一个入口）。
+  require("zedext.completion").silence(buf)
 
   local height = math.max(3, math.min(#items + 2, 12))
   local width = math.max(30, math.min(76, vim.o.columns - 4))

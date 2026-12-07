@@ -101,6 +101,9 @@ function M.open()
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].buftype = "nofile"
+  -- 这个窗口是用来打字的（输入行即查询词），补全触发一律关掉：否则 0.12 的自动补全会把
+  -- 列表里的词当候选弹出来（#71）。全局触发也不该漏进来，所以三项都显式设。
+  require("zedext.completion").silence(buf)
   local win
 
   local function alive()

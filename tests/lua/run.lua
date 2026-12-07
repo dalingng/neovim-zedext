@@ -101,6 +101,19 @@ check(
   window ~= nil and vim.api.nvim_win_get_config(window.win).relative == "editor",
   window and vim.inspect(vim.api.nvim_win_get_config(window.win))
 )
+-- #71 的回归判据：安装窗口里打字不该弹补全（候选来自 buffer 单词那种）。
+if window then
+  local opt = {
+    complete = vim.bo[window.buf].complete,
+    completeopt = vim.bo[window.buf].completeopt,
+    autocomplete = vim.fn.exists("+autocomplete") == 1 and vim.bo[window.buf].autocomplete or "n/a",
+  }
+  check(
+    "安装窗口 buffer 关掉补全触发",
+    opt.complete == "" and opt.completeopt == "" and opt.autocomplete ~= true,
+    vim.inspect(opt)
+  )
+end
 local rows = window and window.labels() or {}
 check(
   "窗口行文案带 parsable / incompatible 标记",
@@ -589,6 +602,18 @@ check(
   win_config.relative == "editor" and vim.api.nvim_win_is_valid(handle.win),
   vim.inspect(win_config)
 )
+do
+  local opt = {
+    complete = vim.bo[handle.buf].complete,
+    completeopt = vim.bo[handle.buf].completeopt,
+    autocomplete = vim.fn.exists("+autocomplete") == 1 and vim.bo[handle.buf].autocomplete or "n/a",
+  }
+  check(
+    "内置浮窗（能打字的输入框）关掉补全触发",
+    opt.complete == "" and opt.completeopt == "" and opt.autocomplete ~= true,
+    vim.inspect(opt)
+  )
+end
 check("一开始列出全部条目", handle.count() == 3, vim.inspect(handle.labels()))
 handle.set_query("php")
 check(
@@ -1586,7 +1611,8 @@ check(
 pcall(vim.api.nvim_del_autocmd, scheme_au)
 vim.notify = before_color_notify
 
--- 补全（#31）：'autocomplete' + vim.lsp.completion 的接线（lua/zedext/completion.lua）
+-- 补全（#31 / #71）：'autocomplete' / 'complete' / 'completeopt' 只落在 LSP attach 的 buffer 上。
+-- #71：这三项原来设成全局，安装窗口（nofile）里打字也弹候选，候选还是 buffer 里的单词。
 local completion = require("zedext.completion")
 local has_012 = vim.fn.has("nvim-0.12") == 1
 local function has_flag(value, flag)
@@ -1603,30 +1629,20 @@ vim.o.complete = ".,w"
 local before_completeopt, before_complete = vim.o.completeopt, vim.o.complete
 local before_autocomplete = has_012 and vim.o.autocomplete or false
 completion.setup({ completion = true })
+
+-- 全局一个都不动：不 attach 的 buffer 没有触发源，#71 的根因就没了。
 check(
-  "补全：completeopt 追加后含 menu/menuone/noselect/popup 四项",
-  has_flag(vim.o.completeopt, "menu")
-    and has_flag(vim.o.completeopt, "menuone")
-    and has_flag(vim.o.completeopt, "noselect")
-    and has_flag(vim.o.completeopt, "popup"),
+  "补全：setup 不动全局 'completeopt'",
+  vim.o.completeopt == before_completeopt,
   vim.o.completeopt
 )
+check("补全：setup 不动全局 'complete'", vim.o.complete == before_complete, vim.o.complete)
 if has_012 then
   check(
-    "补全：complete 追加 o 且原有项不丢",
-    has_flag(vim.o.complete, "o") and has_flag(vim.o.complete, "."),
-    vim.o.complete
+    "补全：setup 不动全局 'autocomplete'",
+    vim.o.autocomplete == before_autocomplete,
+    tostring(vim.o.autocomplete)
   )
-else
-  -- 0.11 的 'complete' 没有 o 源，写进去会 E539；只要求原有项原样保留。
-  check(
-    "补全：0.11 上不动 'complete'（o 源不存在）",
-    vim.o.complete == before_complete,
-    vim.o.complete
-  )
-end
-if has_012 then
-  check("补全：0.12 上 autocomplete = true", vim.o.autocomplete == true)
 else
   check(
     "补全：0.11 上没有 'autocomplete' 选项，setup 不报错",
@@ -1634,13 +1650,64 @@ else
   )
 end
 
+-- 没 attach LSP 的 buffer：没有自动补全触发。
+local plain_buf = vim.api.nvim_create_buf(false, true)
+check(
+  "补全：没 attach 的 buffer 上 autocomplete 不为 true",
+  not has_012 or vim.bo[plain_buf].autocomplete ~= true,
+  has_012 and tostring(vim.bo[plain_buf].autocomplete) or "0.11 无此选项"
+)
+check(
+  "补全：没 attach 的 buffer 上 complete 不含 o",
+  not has_flag(vim.bo[plain_buf].complete, "o"),
+  vim.bo[plain_buf].complete
+)
+
+-- attach 过的 buffer：局部打开，主功能不能被这次收窄改坏。
+local scoped_buf = vim.api.nvim_create_buf(false, false)
+completion.attach(scoped_buf, {
+  id = 9110,
+  name = "fake-scope",
+  server_capabilities = { completionProvider = { triggerCharacters = { "." } } },
+})
+check(
+  "补全：attach 的 buffer 上 completeopt 含 menu/menuone/noselect/popup",
+  has_flag(vim.bo[scoped_buf].completeopt, "menu")
+    and has_flag(vim.bo[scoped_buf].completeopt, "menuone")
+    and has_flag(vim.bo[scoped_buf].completeopt, "noselect")
+    and has_flag(vim.bo[scoped_buf].completeopt, "popup"),
+  vim.bo[scoped_buf].completeopt
+)
+if has_012 then
+  check(
+    "补全：attach 的 buffer 上 autocomplete = true",
+    vim.bo[scoped_buf].autocomplete == true,
+    tostring(vim.bo[scoped_buf].autocomplete)
+  )
+  check(
+    "补全：attach 的 buffer 上 complete 含 o 且原有项不丢",
+    has_flag(vim.bo[scoped_buf].complete, "o") and has_flag(vim.bo[scoped_buf].complete, "."),
+    vim.bo[scoped_buf].complete
+  )
+else
+  check(
+    "补全：0.11 上不动 'complete'（o 源不存在）",
+    vim.bo[scoped_buf].complete == before_complete,
+    vim.bo[scoped_buf].complete
+  )
+end
+
 completion.disable()
 check(
-  "补全：disable() 把 completeopt / complete / autocomplete 还原",
-  vim.o.completeopt == before_completeopt
-    and vim.o.complete == before_complete
-    and (not has_012 or vim.o.autocomplete == before_autocomplete),
-  vim.o.completeopt .. " | " .. vim.o.complete
+  "补全：disable() 把 buffer-local 清干净（autocomplete 不残留 true、complete 还原）",
+  (not has_012 or vim.bo[scoped_buf].autocomplete ~= true)
+    and vim.bo[scoped_buf].complete == before_complete
+    and vim.bo[scoped_buf].completeopt == before_completeopt,
+  vim.inspect({
+    autocomplete = has_012 and vim.bo[scoped_buf].autocomplete or "n/a",
+    complete = vim.bo[scoped_buf].complete,
+    completeopt = vim.bo[scoped_buf].completeopt,
+  })
 )
 
 vim.o.completeopt = "menuone"

@@ -497,6 +497,12 @@ Previously LSP candidates stopped at the "data layer": `vim.lsp.completion.enabl
   cursor; no need to type `.` first.
 - **0.11**: has no `'autocomplete'` (setting it raises `E539`/`Unknown option`), so the menu only pops on
   server `triggerCharacters` (gopls uses `.`); on 0.11 it is still "type a dot to pop".
+- The three trigger options (`'autocomplete'` / `'complete'` / `'completeopt'`) are set **only on
+  buffers with an attached LSP** (they are global-local / buffer-local) and the global values are left
+  alone: with a global `'autocomplete'`, typing in the `:ZedExt` install window popped candidates taken
+  from the buffer text. `disable()` clears those buffer-local values again.
+- The install window and the built-in picker (both accept typing) switch completion off themselves
+  (`'complete'` and `'completeopt'` empty, `'autocomplete'` off), so no future global trigger leaks in.
 - Both versions call `vim.lsp.completion.enable(true, client.id, bufnr, { autotrigger = true })` on
   `LspAttach`: only `<C-y>` confirms expands snippets and runs `textEdit` / `command`.
 - It only **appends missing entries** and never overrides your values; `omnifunc` / `completefunc` are

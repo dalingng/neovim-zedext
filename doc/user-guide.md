@@ -876,6 +876,11 @@ LSP 的候选原来只到「数据层」：`vim.lsp.completion.enable` 没被调
   omnifunc——**打普通字母就弹**，候选窗浮在光标处，不用先打 `.`。
 - **0.11**：没有 `'autocomplete'`（写进去会报 `E539` / `Unknown option`），只按服务端的
   `triggerCharacters` 弹；gopls 的触发字符只有 `.`，所以 **0.11 上仍是「打点才弹」**。
+- 三项触发类选项（`'autocomplete'` / `'complete'` / `'completeopt'`）**只设在 attach 了 LSP 的
+  buffer 上**（global-local / buffer-local），全局值一个不动——全局一开，`:ZedExt` 的安装窗口里
+  打字也会弹候选，候选还是列表里的词；`disable()` 会把这些 buffer-local 值清干净。
+- 安装窗口与内置浮窗（能打字的选择器）各自再关一次补全触发（`'complete'` / `'completeopt'`
+  置空、`'autocomplete'` off），将来任何全局触发都漏不进这些窗口。
 - 两个版本都在 `LspAttach` 时调 `vim.lsp.completion.enable(true, client.id, bufnr,
   { autotrigger = true })`：`<C-y>` 确认时才会展开代码片段、执行 `textEdit` / `command`。
 - 只**追加缺的项**，不覆盖你已有的值；不动 `omnifunc` / `completefunc`（0.12 在 attach 时

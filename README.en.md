@@ -552,6 +552,25 @@ built-in completion only accepts `<C-y>`); `<C-e>` closes the menu and you keep 
   later `setup()` calls); for plugins lazy-loaded on `InsertEnter` it decides again on the first insert
   mode entry, and restores whatever it touched.
 
+### Snippets (shipped by extensions, on by default)
+
+With an extension that ships snippets installed (say `vue-snippets`), `setup()` reads its VSCode-style
+snippet files and wires them up:
+
+- In insert mode `<Tab>` expands only when the word right before the cursor is **exactly** a `prefix`
+  (the typed word is removed first); otherwise `<Tab>` is returned untouched, so indentation and the
+  completion menu behave as before (it never steals a key while the popup is open).
+- The `<Tab>` mapping is created only in buffers that actually have usable snippets; snippets are
+  cached per filetype, so no CLI call happens on the key path.
+- `:ZedExt snippets` lists the current buffer's snippets (`prefix  name — description`) and expands
+  the one you pick.
+- File names are Zed language names (`vue.js.json` / `typescript.json`), not filetypes: built-in
+  aliases cover `vue.js → vue`, `typescript → typescript/typescriptreact`,
+  `javascript → javascript/javascriptreact`, `shell script → sh`, `c++ → cpp`, `c# → cs`; anything
+  else matches by identical name.
+- Turn it off / change the key: `setup({ snippets = false })` /
+  `setup({ snippets = { keys = { expand = "<C-j>" } } })`.
+
 ### Pull diagnostics (off by default)
 
 Some LSPs only do **pull diagnostics**: the server declares `textDocument/diagnostic` via dynamic

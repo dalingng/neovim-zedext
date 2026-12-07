@@ -378,6 +378,8 @@ struct ListEntry {
     filetypes: BTreeMap<String, String>,
     installed: Option<String>,
     lsp_path: Option<String>,
+    /// 已装目录里真实存在的 snippet 文件绝对路径（声明顺序）。
+    snippets: Vec<String>,
 }
 
 impl ListEntry {
@@ -408,6 +410,19 @@ impl ListEntry {
         let lsp_path = needs_lsp_binary
             .as_deref()
             .and_then(|binary| ensure_lsp_available(binary, &install_dir).ok());
+        let snippets = parsed
+            .as_ref()
+            .map(|ext| {
+                ext.snippet_paths()
+                    .into_iter()
+                    .map(|relative| install_dir.join(relative))
+                    .filter(|path| path.is_file())
+                    // manifest 里可能写 `./snippets/x.json`：去掉 `.` 段，给干净的绝对路径。
+                    .map(|path| path.components().collect::<PathBuf>())
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         let status = static_status(parsed.as_ref()).to_string();
         let capabilities = if language_servers.is_empty() {
             Vec::new()
@@ -429,6 +444,7 @@ impl ListEntry {
             filetypes,
             installed: Some(version),
             lsp_path,
+            snippets,
         })
     }
 }
@@ -498,6 +514,7 @@ fn list_entry_json(entry: &ListEntry) -> Value {
         "host_imports": entry.host_imports,
         "filetypes": entry.filetypes,
         "installed": entry.installed,
+        "snippets": entry.snippets,
         "lsp": {
             "binary": entry.needs_lsp_binary,
             "path": entry.lsp_path,

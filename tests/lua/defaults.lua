@@ -81,6 +81,11 @@ check(
   '默认 colors = "syntax"（只铺语法色，保住终端配色）',
   config.defaults.colors == "syntax"
 )
+check(
+  "默认 snippets 开，<Tab> 展开",
+  config.defaults.snippets.enabled == true and config.defaults.snippets.keys.expand == "<Tab>",
+  vim.inspect(config.defaults.snippets)
+)
 
 -- ① 明暗判定：只看纯函数，先于任何 setup，免得被高亮状态干扰。
 local colors = require("zedext.colors")

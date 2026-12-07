@@ -239,6 +239,10 @@ local function finish_install(id, r)
   end
   notify(("安装 %s 完成：%s"):format(id, tail(r.stdout)), vim.log.levels.INFO)
   invalidate_resolve(id)
+  -- 新装的扩展可能带 snippets：清掉按 filetype 的缓存，下次 FileType 重读。
+  pcall(function()
+    require("zedext.snippets").clear()
+  end)
   return true
 end
 
@@ -592,6 +596,7 @@ function M.setup(opts)
   require("zedext.code_action").install()
   require("zedext.keymaps").setup(options)
   require("zedext.completion").setup(options)
+  require("zedext.snippets").setup(options.snippets)
   require("zedext.float_close").setup(options)
   require("zedext.colors").setup(options.colors)
   return M

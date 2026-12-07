@@ -21,6 +21,9 @@ M.defaults = {
   --- 原生语言（Zed 内置、没有扩展的语言）的 LSP 预设：默认 true（本机装了的都接上，
   --- 没装自动跳过）；false 全关，表则按语言 / 客户端名挑，见 native.lua。
   native = true,
+  --- 扩展自带的 snippet（VSCode 格式）：默认开。`<Tab>` 只在光标前的词精确等于某个
+  --- prefix 时展开，补全菜单开着时不抢；false 整组关，keys.expand 可换成别的键。
+  snippets = { enabled = true, keys = { expand = "<Tab>" } },
   diagnostics = { pull = {} }, --- 客户端侧主动 pull 诊断的扩展 id（默认空，见 diagnostics.lua）
   --- 配色：默认 "syntax"（只铺 Zed 的语法色，保住终端底色 / 字色）；false 完全不动；
   --- true 整片 Zed 主题（含背景）；也可以写主题名指定主题。

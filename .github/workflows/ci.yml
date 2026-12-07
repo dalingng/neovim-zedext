@@ -60,6 +60,8 @@ jobs:
       - run: nvim --headless -u NONE -l tests/lua/native-vue.lua
       # tailwindcss 附加预设：字段与 Zed 语言表一致、缺二进制安静跳过、不接管 filetype。
       - run: nvim --headless -u NONE -l tests/lua/native-tailwind.lua
+      # 扩展 snippet：stem→filetype 过滤 / 缓存 / <Tab> 精确匹配展开 / :ZedExt snippets。
+      - run: nvim --headless -u NONE -l tests/lua/snippets.lua
       # native 已接管的 filetype 不再跑扩展：不 resolve、不 notify、不挂第二个客户端。
       - run: nvim --headless -u NONE -l tests/lua/auto-native.lua
       # gd/gD 多结果走浮窗（不开 quickfix）+ picker 预览/分屏。

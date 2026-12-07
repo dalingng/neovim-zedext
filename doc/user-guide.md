@@ -958,6 +958,32 @@ LSP 的候选原来只到「数据层」：`vim.lsp.completion.enable` 没被调
   不再刷）；lazy.nvim 拖到 `InsertEnter` 才加载的，第一次进插入模式时再判断一次，探到就
   把动过的选项还原。
 
+## 代码片段（默认开）
+
+装了带 snippets 的扩展以后（`plugin list --json` 的 `snippets` 给出文件绝对路径），插件会读这些
+VSCode 风格的文件（`{ "<名字>": { prefix, body, description } }`），按**文件名 stem（Zed 语言名）**
+映射到 Neovim filetype：
+
+| stem（Zed 语言名） | filetype |
+|---|---|
+| `vue.js` | `vue` |
+| `typescript` | `typescript` / `typescriptreact` |
+| `javascript` | `javascript` / `javascriptreact` |
+| `shell script` | `sh` |
+| `c++` | `cpp` |
+| `c#` | `cs` |
+
+表里没有的 stem 只按「与 filetype 同名」匹配（`go.json` → `go`）。
+
+- 插入模式 `<Tab>`：光标前紧邻的词**精确等于**某条 `prefix` 才展开（展开前把已输入的词删掉）；
+  其它情况返回原来的 `<Tab>`，补全菜单开着（`pumvisible()` 非 0）时不抢。
+- 只在当前 buffer **真有可用片段**时建 buffer-local 映射；片段按 filetype 缓存，打字路径上不 spawn CLI。
+  装完新扩展后缓存会自动清，直接重开文件即可。
+- `:ZedExt snippets` 列出当前 buffer 的条目（`prefix  name — description`），选中即展开；没有可用条目时
+  提示装一个带 snippets 的扩展。
+- 坏文件 / 坏条目跳过，不弹提示（扩展代码不是用户写的）。
+- 关掉：`setup({ snippets = false })`；换键：`setup({ snippets = { keys = { expand = "<C-j>" } } })`。
+
 ## pull 诊断
 
 有些 LSP 只做 pull 诊断（如 `csharp-ls`）：服务端动态注册 `textDocument/diagnostic`，客户端

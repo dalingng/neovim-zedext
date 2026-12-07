@@ -1064,6 +1064,36 @@ not work, built-in completion only accepts `<C-y>`); `<C-e>` closes the popup an
   later `setup()` calls); for lazy.nvim setups that load at `InsertEnter`, it checks again on the first
   insert-mode entry and restores the options it changed once it detects one.
 
+## Snippets (on by default)
+
+Once an extension that ships snippets is installed (`plugin list --json` exposes the absolute file
+paths under `snippets`), the plugin reads those VSCode-style files
+(`{ "<name>": { prefix, body, description } }`) and maps their **file-name stem (a Zed language
+name)** to Neovim filetypes:
+
+| stem (Zed language name) | filetype |
+|---|---|
+| `vue.js` | `vue` |
+| `typescript` | `typescript` / `typescriptreact` |
+| `javascript` | `javascript` / `javascriptreact` |
+| `shell script` | `sh` |
+| `c++` | `cpp` |
+| `c#` | `cs` |
+
+A stem not listed above matches only when it equals the filetype (`go.json` → `go`).
+
+- In insert mode `<Tab>` expands only when the word right before the cursor is **exactly** a
+  `prefix` (the typed word is removed first); otherwise it returns the original `<Tab>` and never
+  steals the key while the completion popup is open (`pumvisible()` non-zero).
+- A buffer-local mapping is created only in buffers that actually have usable snippets; snippets
+  are cached per filetype, so typing never spawns the CLI. Installing an extension clears the cache,
+  so reopening the file is enough.
+- `:ZedExt snippets` lists the current buffer's entries (`prefix  name — description`) and expands
+  the one you pick; with no entries it tells you to install an extension that ships snippets.
+- Broken files / entries are skipped silently (extension code is not written by the user).
+- Turn it off: `setup({ snippets = false })`; change the key:
+  `setup({ snippets = { keys = { expand = "<C-j>" } } })`.
+
 ## Pull diagnostics
 
 Some LSPs only do pull diagnostics (e.g. `csharp-ls`): the server dynamically registers

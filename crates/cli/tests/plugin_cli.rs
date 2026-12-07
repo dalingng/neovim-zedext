@@ -254,3 +254,38 @@ fn empty_data_dir_lists_nothing() {
     assert_eq!(list_json(&root), serde_json::json!([]));
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn plugin_list_json_exposes_existing_snippet_files_only() {
+    let (root, _) = fixture_root("snippets");
+    let dir = root.join("extensions").join("sql").join("0.0.1");
+    std::fs::create_dir_all(dir.join("snippets")).expect("建 snippets 目录");
+    std::fs::write(dir.join("snippets").join("sql.json"), "{}").expect("写 snippet 文件");
+    std::fs::write(
+        dir.join("extension.toml"),
+        "id = \"sql\"\nname = \"SQL\"\nversion = \"0.0.1\"\nlanguages = [\"languages/sql\"]\n\
+         snippets = [\"snippets/sql.json\", \"snippets/gone.json\"]\n",
+    )
+    .expect("写 extension.toml");
+
+    let value = list_json(&root);
+    let items = value.as_array().expect("数组");
+    let sql = items
+        .iter()
+        .find(|item| item["id"] == "sql")
+        .expect("有 sql");
+    let snippets = sql["snippets"].as_array().expect("snippets 是数组");
+    assert_eq!(snippets.len(), 1, "只报真实存在的文件: {sql}");
+    let want = dir.join("snippets").join("sql.json");
+    assert_eq!(
+        snippets[0].as_str().expect("路径字符串"),
+        want.to_string_lossy()
+    );
+    // 没声明 snippets 的扩展也有这个键，值为空数组。
+    let csharp = items
+        .iter()
+        .find(|item| item["id"] == "csharp")
+        .expect("有 csharp");
+    assert_eq!(csharp["snippets"], serde_json::json!([]));
+    std::fs::remove_dir_all(&root).ok();
+}

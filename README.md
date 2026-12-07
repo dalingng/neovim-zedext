@@ -490,6 +490,19 @@ LSP 的候选原来只到「数据层」：`vim.lsp.completion.enable` 没被调
   不再刷）；lazy.nvim 拖到 `InsertEnter` 才加载的，第一次进插入模式时再判断一次，探到就
   把动过的选项还原。
 
+### 代码片段（扩展自带，默认开）
+
+装了带 snippets 的扩展（比如 `vue-snippets`），`setup()` 会读它的 VSCode 风格片段文件并接线：
+
+- 插入模式按 `<Tab>`：光标前紧邻的那个词**精确等于**某条 `prefix` 才展开（同时把已输入的词删掉），
+  其它情况原样返回 `<Tab>`——缩进、补全菜单都不受影响（候选窗开着时不抢）。
+- 只在**当前 buffer 真有可用片段**时建 `<Tab>` 映射；片段按 filetype 缓存，按键路径不调 CLI。
+- `:ZedExt snippets` 列出当前 buffer 的片段（`prefix  name — description`），选中直接展开。
+- 文件名是 Zed 的语言名（`vue.js.json` / `typescript.json`），不是 filetype：内置
+  `vue.js → vue`、`typescript → typescript/typescriptreact`、`javascript → javascript/javascriptreact`、
+  `shell script → sh`、`c++ → cpp`、`c# → cs` 的别名，其余按同名匹配。
+- 关掉 / 换键：`setup({ snippets = false })` / `setup({ snippets = { keys = { expand = "<C-j>" } } })`。
+
 ### pull 诊断（默认关闭）
 
 有些 LSP 只做 **pull 诊断**：服务端用动态注册声明 `textDocument/diagnostic`，客户端一旦宣告了

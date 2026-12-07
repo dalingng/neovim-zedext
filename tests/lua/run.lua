@@ -1069,8 +1069,8 @@ check(
 )
 check("有结果时不乱发提示", #native_notify == 0, vim.inspect(native_notify))
 
--- ② 选中后跳转：切到目标文件并定位
-references.jump(ref_picked.items[2])
+-- ② 选中后跳转：切到目标文件并定位（jump 与 gd/grr 共用 zedext.locations）
+require("zedext.locations").jump(ref_picked.items[2])
 check(
   "选中后跳到目标行",
   vim.api.nvim_buf_get_name(0) == ref_file and vim.api.nvim_win_get_cursor(0)[1] == 6,

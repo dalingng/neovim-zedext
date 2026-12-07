@@ -169,7 +169,7 @@ Fixtures:
 
 Measured locally: all 182 checks ok on Neovim 0.12.4 (181 on 0.11.6), last line `PASSED`, exit code 0.
 
-Five more standalone scripts, also run with `nvim --headless -u NONE -l`:
+Six more standalone scripts, also run with `nvim --headless -u NONE -l`:
 
 - `tests/lua/defaults.lua`: default-value anchors — `native` / `colors` are on by default, the
   observable difference between the three `colors` levels (`"syntax"` / `false` / `true`, judged by
@@ -190,6 +190,13 @@ Five more standalone scripts, also run with `nvim --headless -u NONE -l`:
   `native = false`; it uses a fake CLI plus a fake LSP and does not depend on what is installed.
 - `tests/lua/health.lua`: the setup check of `:checkhealth zedext` (headless swaps `vim.health` for a
   collector; the real rendering is checked in a TUI).
+- `tests/lua/locations.lua`: the floating-window takeover for `gd` / `gD` plus the picker preview —
+  multiple results open a floating list with an empty `getqflist()` and no `quickfix == 1` window in
+  `getwininfo()`, a single result jumps directly and leaves the original position on the jumplist,
+  the `<C-v>` / `<C-x>` split direction (`winlayout()`), the preview geometry and highlighted line
+  (right of the list on a wide terminal, below it on a narrow one, hidden when too small), and `grr`
+  reusing the same preview; the LSP is stubbed through `buf_request_all` / `get_clients` and starts
+  no subprocess.
 
 ### e2e scripts
 
@@ -288,6 +295,12 @@ target/release/zedext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy
 - `nvim --headless -u NONE -l <script>` does not run filetype detection for you: after
   `:edit foo.py`, `vim.bo.filetype` is still empty, so tests either assign it explicitly or fire
   `nvim_exec_autocmds("FileType")` by hand (`tests/lua/run.lua:212`).
+- `vim.lsp.buf.definition()` / `declaration()` on both 0.11 and 0.12 do `setqflist` +
+  `botright copen` as soon as there is more than one result (`runtime/lua/vim/lsp/buf.lua`),
+  opening a quickfix window at the bottom of the screen. To present a floating list instead you
+  cannot call them: `gd` / `gD` issue the request themselves through `locations.show()`
+  (`lua/zedext/locations.lua`), sharing item construction and jumping with `grr`. A test for "no
+  quickfix" must assert both an empty `getqflist()` and no `quickfix == 1` window in `getwininfo()`.
 - `vim.lsp.enable` only goes so far in taking over "already-open buffers": after enabling, the plugin
   walks the buffers itself and triggers `FileType` (`lua/zedext/init.lua:294-306`), otherwise the
   user has to `:e` the file again.

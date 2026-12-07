@@ -4,91 +4,16 @@
 --- 根本不调 on_list，本卡要的「zedext: <符号> 没有引用」没法在它之上实现。这里用它背后的
 --- `vim.lsp.buf_request_all` + `make_position_params` + `locations_to_items`，位置参数与
 --- 编码换算仍走 Neovim 的实现，只是由我们自己决定空结果怎么说话。
+---
+--- 条目构造、排序、跳转与 `gd` / `gD` 共用 `zedext.locations`（同一套浮窗与预览）。
+local locations = require("zedext.locations")
+
 local M = {}
 
---- 选中后跳转：切 buffer + 定位 + 居中；浮窗由 picker 自己关。
---- 用 bufadd + bufload 而不是 `:edit`：`:edit` 会把同一个文件重新读一遍，
---- 触发 BufReadPre 让 LSP detach 再异步 re-attach，期间再按 `grr` 会报
---- 「这个 buffer 没有 LSP 客户端」。已加载的 buffer 走这里不再重读。
-function M.jump(item)
-  if type(item) ~= "table" or type(item.filename) ~= "string" then
-    return
-  end
-  local buf = vim.fn.bufadd(item.filename)
-  vim.fn.bufload(buf)
-  if vim.api.nvim_win_get_buf(0) ~= buf then
-    vim.api.nvim_win_set_buf(0, buf)
-  end
-  pcall(vim.api.nvim_win_set_cursor, 0, { item.lnum, math.max((item.col or 1) - 1, 0) })
-  vim.cmd("normal! zz")
-end
-
---- 路径显示成相对 cwd（不在 cwd 下就用 ~ 展开）。
-function M.display_path(path)
-  local cwd = vim.fn.getcwd()
-  local prefix = cwd:sub(-1) == "/" and cwd or (cwd .. "/")
-  if path:sub(1, #prefix) == prefix then
-    return path:sub(#prefix + 1)
-  end
-  return vim.fn.fnamemodify(path, ":~")
-end
-
-local HINT = "↑↓ 移动 · <CR> 跳转 · <Esc> 关"
-
---- 标题：符号名 + 条数 + 一行操作提示。
---- 条数超过内置浮窗一屏时标题不再重复（picker 自己会在标题里带「第几条/共几条」）。
-function M.title(symbol, total)
-  local name = (symbol ~= nil and symbol ~= "") and symbol or "符号"
-  local head = "引用 " .. name
-  if total > 11 then
-    return head
-  end
-  return ("%s（%d/%d） · %s"):format(head, total, total, HINT)
-end
-
-local function make_item(location, client, definition_key)
-  local items = vim.lsp.util.locations_to_items({ location }, client.offset_encoding)
-  local entry = items[1]
-  if entry == nil then
-    return nil
-  end
-  local text = vim.trim(entry.text or "")
-  local item = {
-    filename = entry.filename,
-    lnum = entry.lnum,
-    col = entry.col or 1,
-    text = text,
-  }
-  item.label = ("%s:%d: %s"):format(M.display_path(item.filename), item.lnum, text)
-  item.is_definition = definition_key ~= nil
-    and definition_key == ("%s:%d"):format(item.filename, item.lnum)
-  return item
-end
-
---- 定义排最前，其余按 文件 → 行号 → 列 排序。
-local function sort_items(a, b)
-  if a.is_definition ~= b.is_definition then
-    return a.is_definition
-  end
-  if a.filename ~= b.filename then
-    return a.filename < b.filename
-  end
-  if a.lnum ~= b.lnum then
-    return a.lnum < b.lnum
-  end
-  return a.col < b.col
-end
-
 local function render(symbol, items)
-  local picker = require("zedext.picker")
-  picker.select(items, {
-    prompt = M.title(symbol, #items),
-    format_item = function(item)
-      return item.label
-    end,
-  }, function(choice)
+  locations.pick("引用", symbol, items, function(choice, action)
     if choice ~= nil then
-      M.jump(choice)
+      locations.jump(choice, action)
     end
   end)
 end
@@ -101,18 +26,7 @@ local function request_references(bufnr, symbol, definition_key)
     params.context = { includeDeclaration = true }
     return params
   end, function(results)
-    local items = {}
-    for client_id, response in pairs(results or {}) do
-      local client = vim.lsp.get_client_by_id(client_id)
-      if client ~= nil and response.result ~= nil then
-        for _, location in ipairs(response.result) do
-          local item = make_item(location, client, definition_key)
-          if item ~= nil then
-            items[#items + 1] = item
-          end
-        end
-      end
-    end
+    local items = locations.collect(results, definition_key)
     if #items == 0 then
       vim.notify(
         ("zedext: %s 没有引用"):format(symbol ~= "" and symbol or "这个符号"),
@@ -120,7 +34,6 @@ local function request_references(bufnr, symbol, definition_key)
       )
       return
     end
-    table.sort(items, sort_items)
     render(symbol, items)
   end)
 end

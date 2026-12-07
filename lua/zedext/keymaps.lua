@@ -15,7 +15,7 @@ local MAPS = {
     lhs = "gd",
     desc = "zedext: 跳到定义",
     action = function()
-      vim.lsp.buf.definition()
+      require("zedext.locations").show("definition")
     end,
   },
   {
@@ -23,7 +23,7 @@ local MAPS = {
     lhs = "gD",
     desc = "zedext: 跳到声明",
     action = function()
-      vim.lsp.buf.declaration()
+      require("zedext.locations").show("declaration")
     end,
   },
   {

@@ -881,8 +881,8 @@ When LSP attaches to a buffer it adds seven buffer-local mappings:
 
 | key | effect |
 |---|---|
-| `gd` | go to definition |
-| `gD` | go to declaration |
+| `gd` | go to definition (floating list when there are several) |
+| `gD` | go to declaration (floating list when there are several) |
 | `K` | hover docs |
 | `gl` | diagnostics floating window |
 | `<C-s>` | function signature |
@@ -942,12 +942,20 @@ overridden. Catalog data comes from
 `plugin list --json`, the categories shrink to `language`, and installed state is read from
 `data_dir/extensions/<id>`.
 
-### References list and code actions
+### References list, go to definition, and code actions
 
+- `gd` / `gD`: go to definition / declaration. A single result jumps straight there (`<C-o>` brings
+  you back, no window opens); multiple results open the floating list instead of the quickfix window
+  Neovim's built-in opens at the bottom. With no result it notifies "no definition / declaration
+  found" and says to wait for indexing or check `:LspInfo`.
 - `grr`: references / calls of the symbol under the cursor, each line `relative/path:line: code`,
   definitions first, the rest sorted by file → line number; `↑`/`↓` (or `<C-n>`/`<C-p>`) move,
   `<CR>` jumps and closes, `<Esc>`/`<C-c>`/`q` closes. With no LSP client or no references it only
   notifies instead of opening an empty window.
+- Location lists (`gd` / `gD` / `grr`) show a preview: moving through the entries shows ten lines
+  around the target line on the right (terminals with at least 100 columns) or below the list, with
+  the current line highlighted; on a very small terminal you only get the list, without an error.
+  In the list `<CR>` jumps, `<C-v>` opens a vertical split, `<C-x>` a horizontal split.
 - `gra`: list of code actions, each line `Chinese annotation (the server's English name)`; disabled
   actions are marked "(unavailable)". Execution (apply / resolve / disabled) goes entirely through
   Neovim's original logic; the dictionary lives in `lua/zedext/code_action.lua`, you can extend or

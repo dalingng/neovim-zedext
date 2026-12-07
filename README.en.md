@@ -662,8 +662,8 @@ never overriding a mapping of the same name you set yourself):
 | `grx` | run codelens | built into Neovim |
 | `grr` | find references — **the plugin replaces it with a floating list** (the built-in one fills quickfix) | plugin (overrides the built-in default) |
 | `gra` | code action — **the plugin replaces it with a bilingual floating window** (action names in Chinese and English) | plugin (overrides the built-in default) |
-| `gd` | go to definition | plugin |
-| `gD` | go to declaration | plugin |
+| `gd` | go to definition — **multiple results become a floating list** (the built-in one fills quickfix) | plugin |
+| `gD` | go to declaration — **multiple results become a floating list** | plugin |
 | `K` | hover documentation | plugin |
 | `gl` | diagnostic floating window | plugin |
 | `<C-s>` | signature help | plugin |
@@ -678,6 +678,14 @@ default mapping and the plugin **overrides it**; if `grr` is something you set y
 
 Pressing `gr` alone does nothing (it is only a prefix and does nothing incomplete after `timeoutlen`), `grn`
 is rename and `grr` is references — these three are the easiest to mix up.
+
+`gd` / `gD` are taken over by the plugin as well: a single result jumps straight there (`<C-o>` brings you
+back, no window opens), while multiple results **open the floating list** instead of the quickfix window
+Neovim's built-in opens at the bottom of the screen. The lists of `gd` / `gD` / `grr` all have a preview:
+moving through the entries shows ten lines around the target line on the right (terminals with at least 100
+columns) or below the list, with the current line highlighted; on a very small terminal it degrades to a
+plain list without an error. In the list `<CR>` jumps, `<C-v>` opens a vertical split, `<C-x>` a horizontal
+split, and `<Esc>` / `q` closes it.
 
 `gra` now opens a plugin floating window titled "Code action", each entry being `Chinese annotation
 (server's English name)`, e.g. `Organize Imports` / `Add test for target`. The Chinese annotations only cover

@@ -149,7 +149,7 @@ nvim --headless -u NONE -l tests/lua/run.lua
 
 本机实跑：Neovim 0.12.4 上 182 条 check 全 ok（0.11.6 是 181 条），末行 `PASSED`，退出码 0。
 
-另有五条独立脚本，同样 `nvim --headless -u NONE -l` 跑：
+另有六条独立脚本，同样 `nvim --headless -u NONE -l` 跑：
 
 - `tests/lua/defaults.lua`：默认值锚点——`native` / `colors` 默认开，`colors` 三档
   （`"syntax"` / `false` / `true`）的可观测差异（`nvim_get_hl` 的 `Normal` 变不变），
@@ -165,6 +165,11 @@ nvim --headless -u NONE -l tests/lua/run.lua
   attach，`native = false` 时扩展路径照旧；假 CLI + 假 LSP，不依赖本机装了什么。
 - `tests/lua/health.lua`：`:checkhealth zedext` 的 setup 检查（headless 下把 `vim.health`
   换成收集器；真渲染在 TUI 里看）。
+- `tests/lua/locations.lua`：`gd` / `gD` 的浮窗接管与 picker 预览——多结果时开浮窗且
+  `getqflist()` 为空、`getwininfo()` 里没有 `quickfix == 1` 的窗口，单结果直接跳且 jumplist
+  留下原位置，`<C-v>` / `<C-x>` 的分屏方向（`winlayout()`），预览窗的几何与高亮行（宽终端
+  右侧、窄终端下方、太小不显示），以及 `grr` 复用同一套预览；LSP 用 `buf_request_all` /
+  `get_clients` 桩，不起子进程。
 
 ### e2e 脚本
 
@@ -254,6 +259,11 @@ target/release/zedext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy
 - `nvim --headless -u NONE -l <脚本>` 不会替你跑 filetype 探测：`:edit foo.py` 后
   `vim.bo.filetype` 还是空，测试里要显式赋值或手动 `nvim_exec_autocmds("FileType")`
   （`tests/lua/run.lua:212`）。
+- `vim.lsp.buf.definition()` / `declaration()` 在 0.11 与 0.12 上都是结果多于一条就
+  `setqflist` + `botright copen`（`runtime/lua/vim/lsp/buf.lua`），屏幕底部开 quickfix 窗口。
+  要统一成浮窗就不能调它们：`gd` / `gD` 走 `locations.show()` 自己发请求
+  （`lua/zedext/locations.lua`），条目构造与跳转和 `grr` 共用一份。测「不开 quickfix」要同时
+  断言 `getqflist()` 为空与 `getwininfo()` 里没有 `quickfix == 1` 的窗口。
 - `vim.lsp.enable` 对“已经打开的 buffer”补接管有边界：插件在 enable 后自己遍历 buffer 触发
   `FileType`（`lua/zedext/init.lua:294-306`），否则用户得重新 `:e`。
 - `setup()` 里 native 预设必须早于 `setup_auto_enable()`：`setup()` 会补扫已经打开的

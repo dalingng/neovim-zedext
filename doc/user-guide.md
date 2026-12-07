@@ -797,8 +797,8 @@ LSP attach 到 buffer 时再建七条 buffer-local 映射：
 
 | 键 | 作用 |
 |---|---|
-| `gd` | 跳到定义 |
-| `gD` | 跳到声明 |
+| `gd` | 跳到定义（多条时浮窗列表） |
+| `gD` | 跳到声明（多条时浮窗列表） |
 | `K` | 悬浮文档 |
 | `gl` | 诊断浮窗 |
 | `<C-s>` | 函数签名 |
@@ -852,11 +852,17 @@ setup({ keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } }
 `DiagnosticError` / `DiagnosticWarn`，可自行覆盖。目录数据来自 `zedext plugin catalog --json`；CLI 太旧没有这条命令时回退
 `plugin list --json`，分类只剩 `language`，装过哪个用 `data_dir/extensions/<id>` 现判。
 
-### 引用列表与代码动作
+### 引用列表、定义跳转与代码动作
 
+- `gd` / `gD`：跳到定义 / 声明。只有一条结果时直接跳（`<C-o>` 能回来，不开窗）；多条结果开
+  浮窗列表，不像 Neovim 内置那样在底部开 quickfix 窗口。没有结果时提示「找不到定义 / 声明」，
+  并说明先等索引建完或看 `:LspInfo`。
 - `grr`：当前符号的引用 / 调用列表，每条 `相对路径:行: 代码`，定义排最前，其余按文件 → 行号
   排序；`↑`/`↓`（或 `<C-n>`/`<C-p>`）移动，`<CR>` 跳转并关窗，`<Esc>`/`<C-c>`/`q` 关闭。
   没有 LSP 客户端或符号无引用时只提示，不弹空窗。
+- 位置列表（`gd` / `gD` / `grr`）都带预览：移动条目时在右侧（窗口 ≥ 100 列）或下方显示目标行
+  上下 10 行、当前行整行高亮；窗口太小时只有列表，不报错。列表里 `<CR>` 跳转、`<C-v>` 竖分屏、
+  `<C-x>` 横分屏。
 - `gra`：代码动作列表，每条 `中文注解（服务端英文原名）`；disabled 的动作标「（不可用）」。
   执行（apply / resolve / disabled）完全走 Neovim 原逻辑；词典在 `lua/zedext/code_action.lua`，
   可自行增删。

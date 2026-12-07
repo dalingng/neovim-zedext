@@ -272,7 +272,7 @@ function M.hint(filetype)
     return name .. " 走你自己的配置"
   elseif state == "missing:typescript(tsdk)" then
     return name
-      .. " 缺 typescript（`.vue` 找不到 tsdk：装进项目或服务器旁边后重跑 :ZedExt setup）"
+      .. " 缺 typescript（`.vue` 找不到 tsdk：装进项目或服务器旁边后重启 Neovim）"
   elseif state ~= nil and state:match("^missing:") then
     local command = state:sub(#"missing:" + 1)
     return ("%s 没装（缺 %s）"):format(name, command)

@@ -159,10 +159,17 @@ check(
   #notify_calls == 0,
   vim.inspect(notify_calls)
 )
+local vue_hint = native.hint("vue") or ""
+check("hint 把缺失原因说成人话", vue_hint:find("typescript") ~= nil, vue_hint)
 check(
-  "hint 把缺失原因说成人话",
-  (native.hint("vue") or ""):find("typescript") ~= nil,
-  native.hint("vue")
+  "hint 指向真实能做的动作（重启 Neovim）",
+  vue_hint:find("重启") ~= nil,
+  vue_hint
+)
+check(
+  "hint 不出现不存在的 :ZedExt setup 子命令",
+  vue_hint:find(":ZedExt setup", 1, true) == nil,
+  vue_hint
 )
 
 -- ④ 用户显式给 init_options：原样到达 vim.lsp.config，不因主机没装 typescript 被跳过。

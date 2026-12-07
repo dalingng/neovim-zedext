@@ -136,12 +136,15 @@ installed /tmp/zedext-readme-56/extensions/sql/1.1.8
 
 等价于旧版的 `verify`（旧名保留到 1.0），输出与 JSON 结构完全不变（LSP 在不在、扩展能不能解析出命令）。
 任何已装扩展都能自检：读已装目录的 manifest 取 server，跑一次解析拿命令；纯语法扩展没有外部
-依赖，直接算通过（`{"ok":true,"command":null}`）：
+依赖，直接算通过（`ok` 为 `true`、`command` 为 `null`，另给一条 `note`）：
 
 ```console
 $ zedext plugin check csharp --data-dir ~/.local/share/nvim/zedext
 {"command":"/home/dng/.local/bin/csharp-ls","id":"csharp","ok":true}
 ```
+
+扩展声明的相对命令（如 `languages/neocmakelsp`）先按 `<扩展安装目录>/<命令>` 解析，没有再按
+basename 找 `PATH`；解析顺序见 `doc/user-guide.md` 的 `plugin check` 一节。
 
 ### `zedext plugin preflight <id>`：静态自检（不实例化 wasm）
 
@@ -156,9 +159,13 @@ snippets: 不可用：未声明或文件缺失
 
 只读扩展包里的文件与 wasm 导入表（wasmtime 编译一次、不跑 `init-extension`），所以没有副作用，
 也不要求本机装好 LSP。`--json` 给四类判定：`{"language":{"ok","languages","filetypes","grammars",
-"problems"},"lsp":{"ok","reason","servers","abi","needs_download"},"dap":{"ok","adapters"},
-"snippets":{"ok","files"}}`；`needs_download` 列出「本机没装二进制时才会走」的宿主 stub
-（`github` / `download-file` 这些，装了二进制就不触发）。
+"problems"},"lsp":{"ok","status","reason","servers","abi","needs_download"},"dap":{"ok","adapters"},
+"snippets":{"ok","files"}}`。
+
+`lsp.status` 三态 `ok` / `unavailable` / `unknown`，读 JSON 请以它为准：`ok` 字段只在 `status` 为
+`ok` 时是 `true`，而 `unknown`（命令由 wasm 决定、要靠扩展自下载）时 `ok` 的 `false` 不代表不可用，
+判决要跑 `zedext plugin check <id>`。`needs_download` 是静态初筛而不是判决：它只扫导入表，`PATH` 里
+已有二进制时那条下载路径根本不走，所以会高估；完整口径见 `doc/user-guide.md` 的 `preflight` 一节。
 
 ### `zedext plugin catalog`：市场目录 + 本地已装状态
 
@@ -351,7 +358,8 @@ Plug 'dalingng/neovim-zedext', { 'do': 'bash install.sh --bin-dir ./bin' }
 有的扩展依赖的 LSP 需要你自己先装（`plugin list` 的 `needs LSP` 列非 `-` 就说明要它）：扩展 → LSP
 的完整对照表见「管理语言支持（`zedext plugin`）」一节。
 
-LSP 不在 PATH 时 `enable` 会报 `lsp_missing`（退出码 6）并给出缺哪个二进制。装好后
+LSP 命令解析不出来时 `enable` 会报 `lsp_missing`（退出码 6）并给出缺哪个命令（相对命令先看扩展
+安装目录、再按 basename 找 `PATH`）。装好后
 `:ZedExt refresh` 清一次解析缓存，或重启 nvim。
 
 ### 命令与 API
@@ -670,7 +678,7 @@ zedext mcp [--data-dir P] [--lsp CMD] [--settings J]   # stdio MCP server（见�
 | 3 | ABI 不支持 / wasm 实例化或调用失败 |
 | 4 | 下载失败 / sha256 不符 / 解包失败 / 安装缺失 |
 | 5 | 扩展要求宿主自动下载 LSP（第一版不支持） |
-| 6 | LSP 二进制不在 PATH |
+| 6 | LSP 命令解析不出来（扩展安装目录与 PATH 都没有） |
 | 7 | 调试适配器解析不出来（扩展报错 / 适配器不存在 / 命令不在 PATH） |
 | 10 | `zedext dap run` 结束时仍停在断点，有快照可看 |
 

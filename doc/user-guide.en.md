@@ -341,6 +341,20 @@ $ zedext plugin check csharp --data-dir ~/.local/share/nvim/zedext
 The old names `list` / `install` / `verify` are kept until 1.0; they print a one-line migration
 hint to stderr, and `--help` only shows `plugin`.
 
+The LSP command an extension declares is resolved the way Zed's `path_from_extension` does it (`resolve` /
+`check` / `preflight` / MCP share this one decision point):
+
+1. **relative path** (e.g. `languages/neocmakelsp`): first try `<extension install dir>/<command>` — that is
+   where an extension puts the binary it downloads itself; use it when the file is there and executable;
+2. otherwise fall back to `PATH` by **basename** (more lenient than Zed: a user who installed the same LSP
+   themselves still works, so `languages/neocmakelsp` looks for `neocmakelsp` on `PATH`);
+3. **absolute path** is checked as-is and never looked up on `PATH`;
+4. only when none of that works does it report `lsp_missing` (exit code 6), with a hint in one of three
+   shapes: a relative path explains it should have been downloaded by the extension itself through
+   github / download-file (not implemented in this host) and names the path it expected; an absolute path
+   says that file does not exist; a bare name asks you to install it and keep it on `PATH`. When the
+   extension directory holds a file of that name without the execute bit, the hint adds `chmod +x`.
+
 ### `zedext plugin preflight <id>`: static check (never instantiates the wasm)
 
 ```console
@@ -354,9 +368,29 @@ snippets: unavailable: not declared or files missing
 
 It only reads files inside the extension and the wasm import table (wasmtime compiles it once and never runs
 `init-extension`), so there is no side effect and no LSP has to be installed. `--json` reports four verdicts:
-`{"language":{"ok","languages","filetypes","grammars","problems"},"lsp":{"ok","reason","servers","abi",
-"needs_download"},"dap":{"ok","adapters"},"snippets":{"ok","files"}}`; `needs_download` lists the host stubs
-that are only reached when the binary is absent.
+`{"language":{"ok","languages","filetypes","grammars","problems"},"lsp":{"ok","status","reason","servers",
+"abi","needs_download"},"dap":{"ok","adapters"},"snippets":{"ok","files"}}`.
+
+`lsp.status` has three values, and scripts reading the JSON should **go by it**:
+
+- `ok`: the static checks find nothing wrong (supported ABI, no imports this host cannot provide, a
+  default server, and the command resolves);
+- `unavailable`: they confirm it cannot work, and `reason` says why;
+- `unknown`: the command is decided by the wasm and the extension would have to download a binary itself,
+  so a static check cannot tell — run `zedext plugin check <id>` for a verdict, or pass `--lsp` to name
+  the command.
+
+`ok` is `true` only when `status` is `ok`; the `false` of `unavailable` means it really cannot work, while
+the `false` of `unknown` does **not** mean unavailable — decide availability from `status`, never from
+`ok` alone.
+
+`needs_download` is an **initial static screen**, not a verdict: it only scans the wasm import table and
+lists the download / external-process imports the component links against while this host only stubs them
+(`github` / `download-file` / `make-file-executable` and the like). A linked import does not mean that path
+is ever taken — when the binary is already on `PATH` the PATH branch wins and the download is never touched,
+so it **overestimates** (about fifteen percent of the hits never block anything in our measurements). For
+example with `taplo` installed, `toml` still lists `github` / `download-file` in `needs_download` while
+`status` is `ok`. For a real verdict run `zedext plugin check <id>`.
 
 > Sample output is translated for readability; the CLI prints Chinese.
 
@@ -970,7 +1004,7 @@ zedext mcp [--data-dir P] [--lsp CMD] [--settings J]
 | 3 | ABI unsupported / wasm instantiation or call failed |
 | 4 | download, sha256 verification or unpack failed / extension not installed |
 | 5 | the extension asks the host to download the LSP (not supported in v1) |
-| 6 | LSP binary not on `PATH` |
+| 6 | the LSP command does not resolve (neither the extension dir nor `PATH`) |
 | 7 | debug adapter could not be resolved |
 | 10 | `zedext dap run` ended while still stopped at a breakpoint (snapshot available) |
 
@@ -980,8 +1014,10 @@ zedext mcp [--data-dir P] [--lsp CMD] [--settings J]
   files for it; not implemented in this release. Install the `needs_lsp_binary` into `PATH`
   yourself, then `:ZedExt refresh`; if the extension puts the download on its required path (e.g.
   `lua` 0.1.11), changing versions doesn't help either and `plugin list` keeps showing `broken`.
-- **`lsp_missing` (exit code 6)**: `command` is not on `PATH`. Install it and retry; the `local`
-  column of `zedext plugin list` shows the resolution result directly.
+- **`lsp_missing` (exit code 6)**: `command` does not resolve to an executable — a relative path is not
+  in the extension install dir and its basename is not on `PATH` either (the order is in the `plugin check`
+  section). Install it as the hint says and retry; the `local` column of `zedext plugin list` shows the
+  resolution result directly.
 - **`unsupported_abi` (exit code 3)**: the ABI the extension declares is outside `0.6.0–0.7.0`.
 - **sha256 mismatch (exit code 4)**: the download was truncated or rewritten by a proxy; delete
   that extension directory and install again.

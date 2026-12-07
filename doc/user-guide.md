@@ -304,6 +304,18 @@ $ zedext plugin check csharp --data-dir ~/.local/share/nvim/zedext
 旧名 `list` / `install` / `verify` 保留到 1.0，执行时在 stderr 提示一次迁移，`--help` 里只出现
 `plugin`。
 
+扩展声明的 LSP 命令按 Zed 的 `path_from_extension` 语义解析（`resolve` / `check` / `preflight` /
+MCP 共用这一个决策点），顺序是：
+
+1. **相对路径**（如 `languages/neocmakelsp`）：先看 `<扩展安装目录>/<命令>`——那是扩展自己下载
+   二进制的落点；那里有文件且有执行位就用它；
+2. 没有再按 **basename 回退 `PATH`**（比 Zed 宽松：用户自己装了同款 LSP 也能用，`languages/neocmakelsp`
+   会去找 `PATH` 里的 `neocmakelsp`）；
+3. **绝对路径**原样校验，不看 `PATH`；
+4. 都没有才报 `lsp_missing`（退出码 6），hint 分三种指路：相对路径说明它本该由扩展通过
+   github / download-file 自己下载（本版宿主不实现）、并给出该放到的路径；绝对路径说那个文件不存在；
+   裸名让你装好并确保在 `PATH`。扩展目录里有同名文件但没有执行位时，hint 会补一句 `chmod +x`。
+
 ### `zedext plugin preflight <id>`：静态自检（不实例化 wasm）
 
 ```console
@@ -317,8 +329,25 @@ snippets: 不可用：未声明或文件缺失
 
 只读扩展包里的文件与 wasm 导入表（wasmtime 编译一次、不跑 `init-extension`），所以没有副作用、也
 不要求本机装好 LSP。`--json` 给四类判定：`{"language":{"ok","languages","filetypes","grammars",
-"problems"},"lsp":{"ok","reason","servers","abi","needs_download"},"dap":{"ok","adapters"},
-"snippets":{"ok","files"}}`；`needs_download` 是「本机没装二进制时才会走」的宿主 stub。
+"problems"},"lsp":{"ok","status","reason","servers","abi","needs_download"},"dap":{"ok","adapters"},
+"snippets":{"ok","files"}}`。
+
+`lsp.status` 是三态，读 JSON 的脚本**以它为准**：
+
+- `ok`：静态看不出问题（ABI 在支持范围、导入表没有本版宿主不实现的包、有默认 server，命令也解析
+  得到）；
+- `unavailable`：静态能确认不可用，`reason` 写清为什么；
+- `unknown`：命令由 wasm 决定、还得靠扩展自己下载二进制，静态确认不了——判决要跑
+  `zedext plugin check <id>`（真跑一次解析），或用 `--lsp` 直接指定命令。
+
+`ok` 字段只在 `status` 为 `ok` 时是 `true`；`unavailable` 的 `false` 是确定的不可用，而 **`unknown`
+的 `false` 并不代表不可用**——判可用性看 `status`，别只看 `ok`。
+
+`needs_download` 是**静态初筛**，不是判决：它只扫 wasm 导入表，列出组件 import 了、而本版宿主只留
+stub 的下载 / 外部进程接口（`github` / `download-file` / `make-file-executable` 这类）。import 了
+不代表那条路径真的会走——`PATH` 里已经有二进制时走的是 `PATH` 分支，根本不碰下载，所以它会**高估**
+（实测约一成半的命中并不会真卡住）。例如本机装了 `taplo` 时，`toml` 的 `needs_download` 仍列出
+`github` / `download-file`，而 `status` 是 `ok`。要真判决请跑 `zedext plugin check <id>`。
 
 ### `zedext plugin catalog`：市场目录 + 本地已装状态
 
@@ -882,7 +911,7 @@ zedext mcp [--data-dir P] [--lsp CMD] [--settings J]
 | 3 | ABI 不支持 / wasm 实例化或调用失败 |
 | 4 | 下载、sha256 校验、解包失败 / 扩展未安装 |
 | 5 | 扩展要求宿主自动下载 LSP（第一版不支持） |
-| 6 | LSP 二进制不在 `PATH` |
+| 6 | LSP 命令解析不出来（扩展安装目录与 `PATH` 都没有） |
 | 7 | 调试适配器解析不出来 |
 | 10 | `zedext dap run` 结束时仍停在断点（有快照） |
 
@@ -891,8 +920,9 @@ zedext mcp [--data-dir P] [--lsp CMD] [--settings J]
 - **`requires_download`（退出码 5）**：扩展要宿主替它下载 LSP 或其它文件，本版不实现。
   自己把 `needs_lsp_binary` 装进 `PATH`，再 `:ZedExt refresh`；扩展若把下载写在必经路径上
   （如 `lua` 0.1.11），换版本也绕不过，`plugin list` 里它一直是 `broken`。
-- **`lsp_missing`（退出码 6）**：`command` 不在 `PATH`。装好后重试；`zedext plugin list` 的
-  `本机` 列能直接看到解析结果。
+- **`lsp_missing`（退出码 6）**：`command` 解析不到可执行文件——相对路径不在扩展安装目录、
+  basename 也不在 `PATH`（解析顺序见 `plugin check` 一节）。按 hint 装好后重试；`zedext plugin list`
+  的 `本机` 列能直接看到解析结果。
 - **`unsupported_abi`（退出码 3）**：扩展声明的 ABI 不在 `0.6.0–0.7.0`。
 - **sha256 不符（退出码 4）**：下载被截断或代理改写；删掉该扩展目录重装一次。
 - **`zedext` 说扩展没装、插件里却有**：CLI 缺省会先看 `~/.local/share/zedext`，那里有 `extensions/`

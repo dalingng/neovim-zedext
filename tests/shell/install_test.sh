@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# install.sh 的端到端测试：不联网、不装东西，夹具全在临时目录里造。
+# 跑法：bash tests/shell/install_test.sh
+# 覆盖：语法/禁用构造静态检查、--help、四种平台的 --dry-run、不支持平台、
+# 真装（file:// 夹具，固定版本与 latest 两条路径）、幂等、嵌套 bin-dir、PATH 提示、
+# 校验不符（含旧版本不被替换）、缺资产、shasum 兜底、两个校验工具都没有、未知参数。
+set -uo pipefail
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+SCRIPT="$ROOT/install.sh"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/zdext-install-test.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+
+passed=0
+failed=0
+
+ok() {
+  passed=$((passed + 1))
+  printf 'ok - %s\n' "$1"
+}
+
+no() {
+  failed=$((failed + 1))
+  printf 'not ok - %s\n' "$1"
+  if [ $# -gt 1 ]; then
+    printf '    %s\n' "$2"
+  fi
+}
+
+assert_eq() { # 名字 实际 期望
+  if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "期望 [$3]，实际 [$2]"; fi
+}
+
+assert_contains() { # 名字 输出 片段
+  case "$2" in
+    *"$3"*) ok "$1" ;;
+    *) no "$1" "输出里没有 [$3]：[${2}]" ;;
+  esac
+}
+
+assert_not_contains() { # 名字 输出 片段
+  case "$2" in
+    *"$3"*) no "$1" "输出里不该有 [$3]：[${2}]" ;;
+    *) ok "$1" ;;
+  esac
+}
+
+# 跑一条命令，捕获合并输出到 $out、退出码到 $code（不因非 0 退出测试脚本）。
+run() {
+  out=$("$@" 2>&1)
+  code=$?
+}
+
+# 夹具：造一个假 release（下载目录 + latest 目录各一份），包内是一个打印版本号的 stub。
+sum_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+make_fixture() { # 基目录 版本 target
+  local base=$1 version=$2 target=$3 dir="$1/releases/download/v$2"
+  mkdir -p "$dir" "$WORK/pkg-$2-$3"
+  printf '#!/bin/sh\necho "zdext %s"\n' "$version" >"$WORK/pkg-$2-$3/zdext"
+  chmod +x "$WORK/pkg-$2-$3/zdext"
+  tar -czf "$dir/zdext-$version-$target.tar.gz" -C "$WORK/pkg-$2-$3" zdext
+  printf '%s  %s\n' "$(sum_of "$dir/zdext-$version-$target.tar.gz")" "zdext-$version-$target.tar.gz" \
+    >"$dir/sha256sums.txt"
+  mkdir -p "$base/releases/latest/download"
+  cp "$dir/zdext-$version-$target.tar.gz" "$base/releases/latest/download/"
+  cp "$dir/sha256sums.txt" "$base/releases/latest/download/"
+}
+
+# 造一个只含部分工具的 PATH 目录（模拟 macOS 没有 sha256sum / 模拟两个都没有）。
+tool_path() { # 要排除的工具名（空格分隔）
+  local exclude=$1 dir="$WORK/path-$RANDOM$RANDOM" tool path
+  mkdir -p "$dir"
+  for tool in bash sh env uname mktemp mkdir cp chmod mv rm tar gzip awk cat grep sed curl wget sha256sum shasum; do
+    case " $exclude " in
+      *" $tool "*) continue ;;
+    esac
+    path=$(command -v "$tool" 2>/dev/null) || continue
+    ln -s "$path" "$dir/$tool"
+  done
+  printf '%s\n' "$dir"
+}
+
+# ---- 静态检查 -------------------------------------------------------------
+
+run bash -n "$SCRIPT"
+assert_eq "install.sh 语法（bash -n）" "$code" "0"
+
+forbidden='mapfile|readarray|declare -A|\$\{[A-Za-z_]+,,\}|\$\{[A-Za-z_]+\^\^\}|\[\[ -v '
+if grep -nE "$forbidden" "$SCRIPT" >/dev/null 2>&1; then
+  no "bash 3.2 兼容：无禁用构造" "$(grep -nE "$forbidden" "$SCRIPT" | head -3)"
+else
+  ok "bash 3.2 兼容：无禁用构造（mapfile/readarray/declare -A/大小写展开/[[ -v ]]）"
+fi
+
+run "$SCRIPT" --help
+assert_eq "--help 退出码" "$code" "0"
+assert_contains "--help 列出四种 target" "$out" "aarch64-apple-darwin"
+assert_contains "--help 列出 --bin-dir" "$out" "--bin-dir"
+assert_contains "--help 写卸载方法" "$out" "rm <bin-dir>/zdext"
+assert_contains "--help 交代测试钩子" "$out" "ZDEXT_BASE_URL"
+
+# ---- --dry-run：四种平台 --------------------------------------------------
+
+FIX="$WORK/fixture"
+make_fixture "$FIX" 9.9.9 x86_64-unknown-linux-gnu
+FIX_URL="file://$FIX"
+
+dry_run() { # os arch
+  ZDEXT_OS=$1 ZDEXT_ARCH=$2 ZDEXT_BASE_URL=$FIX_URL "$SCRIPT" --version 9.9.9 \
+    --bin-dir "$WORK/bin-dry" --dry-run
+}
+
+run dry_run Linux x86_64
+assert_eq "dry-run Linux/x86_64 退出码" "$code" "0"
+assert_contains "dry-run Linux/x86_64 target" "$out" "target:   x86_64-unknown-linux-gnu"
+assert_contains "dry-run Linux/x86_64 URL" "$out" \
+  "url:      file://$FIX/releases/download/v9.9.9/zdext-9.9.9-x86_64-unknown-linux-gnu.tar.gz"
+assert_contains "dry-run 打印安装路径" "$out" "binary:   $WORK/bin-dry/zdext"
+
+run dry_run Linux arm64
+assert_contains "dry-run Linux/arm64 target" "$out" "target:   aarch64-unknown-linux-gnu"
+run dry_run Darwin x86_64
+assert_contains "dry-run Darwin/x86_64 target" "$out" "target:   x86_64-apple-darwin"
+run dry_run Darwin arm64
+assert_contains "dry-run Darwin/arm64 target" "$out" "target:   aarch64-apple-darwin"
+
+run env ZDEXT_OS=Linux ZDEXT_ARCH=x86_64 ZDEXT_BASE_URL="$FIX_URL" "$SCRIPT" --dry-run
+assert_eq "dry-run 不带 --version 退出码" "$code" "0"
+assert_contains "dry-run latest 从 sha256sums.txt 解出版本" "$out" "version:  9.9.9"
+
+run env ZDEXT_OS=FreeBSD ZDEXT_ARCH=x86_64 ZDEXT_BASE_URL="$FIX_URL" "$SCRIPT" --dry-run
+if [ "$code" -ne 0 ]; then ok "不支持的平台退出码非 0"; else no "不支持的平台退出码非 0" "退出码 $code"; fi
+assert_contains "不支持的平台点名支持列表" "$out" "x86_64-unknown-linux-gnu"
+
+# ---- 真装：固定版本 -------------------------------------------------------
+
+BIN="$WORK/bin"
+run env ZDEXT_OS=Linux ZDEXT_ARCH=x86_64 ZDEXT_BASE_URL="$FIX_URL" "$SCRIPT" \
+  --version 9.9.9 --bin-dir "$BIN"
+assert_eq "固定版本安装退出码" "$code" "0"
+if [ -x "$BIN/zdext" ]; then ok "装出可执行的 $BIN/zdext"; else no "装出可执行的 $BIN/zdext" "$out"; fi
+run "$BIN/zdext"
+assert_eq "装出来的二进制能跑" "$out" "zdext 9.9.9"
+
+# 版本号带 v 也认
+BINV="$WORK/bin-v"
+run env ZDEXT_OS=Linux ZDEXT_ARCH=x86_64 ZDEXT_BASE_URL="$FIX_URL" "$SCRIPT" \
+  --version v9.9.9 --bin-dir "$BINV"
+assert_eq "--version v9.9.9 也认" "$code" "0"
+
+# 幂等：重复装同一个版本不报错
+run env ZDEXT_OS=Linux ZDEXT_ARCH=x86_64 ZDEXT_BASE_URL="$FIX_URL" "$SCRIPT" \
+  --version 9.9.9 --bin-dir "$BIN"
+assert_eq "重复安装幂等" "$code" "0"
+
+# 不带 --version：走 latest 目录，版本从 sha256sums.txt 解出来
+BINL="$WORK/bin-latest"
+run env ZDEXT_OS=Linux ZDEXT_ARCH=x86_64 ZDEXT_BASE_URL="$FIX_URL" "$SCRIPT" --bin-dir "$BINL"
+assert_eq "latest 安装退出码" "$code" "0"
+run "$BINL/zdext"
+assert_eq "latest 安装解出版本" "$out" "zdext 9.9.9"
+
+# 嵌套 bin-dir 自动创建
+BINN="$WORK/deep/a/b"
+run env ZDEXT_OS=Linux ZDEXT_ARCH=x86_64 ZDEXT_BASE_URL="$FIX_URL" "$SCRIPT" \
+  --version 9.9.9 --bin-dir "$BINN"
+assert_eq "嵌套 bin-dir 自动创建" "$code" "0"
+if [ -x "$BINN/zdext" ]; then ok "嵌套 bin-dir 里装上二进制"; else no "嵌套 bin-dir 里装上二进制" "$out"; fi
+
+# PATH 提示只打印，不在 PATH 里时出现
+assert_contains "bin-dir 不在 PATH 时打印 export 提示" "$out" "export PATH="
+run env PATH="$BIN:$PATH" ZDEXT_OS=Linux ZDEXT_ARCH=x86_64 ZDEXT_BASE_URL="$FIX_URL" \
+  "$SCRIPT" --version 9.9.9 --bin-dir "$BIN"
+assert_not_contains "bin-dir 已在 PATH 时不打印提示" "$out" "不在 PATH 里"
+
+# ---- 校验失败：旧版本不能被换掉，也不留半个二进制 -------------------------
+
+FIXBAD="$WORK/fixture-bad"
+make_fixture "$FIXBAD" 9.9.9 x86_64-unknown-linux-gnu
+mkdir -p "$WORK/pkg-bad"
+printf '#!/bin/sh\necho "tampered"\n' >"$WORK/pkg-bad/zdext"
+chmod +x "$WORK/pkg-bad/zdext"
+tar -czf "$FIXBAD/releases/download/v9.9.9/zdext-9.9.9-x86_64-unknown-linux-gnu.tar.gz" \
+  -C "$WORK/pkg-bad" zdext
+
+BINOLD="$WORK/bin-old"
+mkdir -p "$BINOLD"
+printf '#!/bin/sh\necho "old"\n' >"$BINOLD/zdext"
+chmod +x "$BINOLD/zdext"
+
+run env ZDEXT_OS=Linux ZDEXT_ARCH=x86_64 ZDEXT_BASE_URL="file://$FIXBAD" "$SCRIPT" \
+  --version 9.9.9 --bin-dir "$BINOLD"
+if [ "$code" -ne 0 ]; then ok "校验不符退出码非 0"; else no "校验不符退出码非 0" "退出码 $code"; fi
+assert_contains "校验不符报错点名 sha256" "$out" "sha256"
+run "$BINOLD/zdext"
+assert_eq "校验失败时旧二进制原样保留" "$out" "old"
+
+BINFRESH="$WORK/bin-fresh"
+run env ZDEXT_OS=Linux ZDEXT_ARCH=x86_64 ZDEXT_BASE_URL="file://$FIXBAD" "$SCRIPT" \
+  --version 9.9.9 --bin-dir "$BINFRESH"
+if [ -e "$BINFRESH/zdext" ]; then no "校验失败不留半个二进制" "$(ls -l "$BINFRESH")"; else ok "校验失败不留半个二进制"; fi
+
+# ---- 缺资产 ---------------------------------------------------------------
+
+run env ZDEXT_OS=Linux ZDEXT_ARCH=x86_64 ZDEXT_BASE_URL="$FIX_URL" "$SCRIPT" \
+  --version 0.0.0-nope --bin-dir "$WORK/bin-nope"
+if [ "$code" -ne 0 ]; then ok "缺资产退出码非 0"; else no "缺资产退出码非 0" "退出码 $code"; fi
+assert_contains "缺资产报错点名 target" "$out" "x86_64-unknown-linux-gnu"
+assert_contains "缺资产报错列出支持的平台" "$out" "aarch64-apple-darwin"
+
+# ---- 校验工具：shasum 兜底 / 两个都没有 -----------------------------------
+
+BINSHASUM="$WORK/bin-shasum"
+run env PATH="$(tool_path sha256sum)" ZDEXT_OS=Linux ZDEXT_ARCH=x86_64 ZDEXT_BASE_URL="$FIX_URL" \
+  "$SCRIPT" --version 9.9.9 --bin-dir "$BINSHASUM"
+assert_eq "没有 sha256sum 时用 shasum 兜底" "$code" "0"
+run "$BINSHASUM/zdext"
+assert_eq "shasum 路径装出的二进制能跑" "$out" "zdext 9.9.9"
+
+run env PATH="$(tool_path 'sha256sum shasum')" ZDEXT_OS=Linux ZDEXT_ARCH=x86_64 \
+  ZDEXT_BASE_URL="$FIX_URL" "$SCRIPT" --version 9.9.9 --bin-dir "$WORK/bin-nosha"
+if [ "$code" -ne 0 ]; then ok "两个校验工具都没有时退出码非 0"; else no "两个校验工具都没有时退出码非 0" "退出码 $code"; fi
+assert_contains "两个校验工具都没有时报错说明" "$out" "shasum"
+
+# 不给 ZDEXT_BASE_URL 时默认走 GitHub 真地址（dry-run 不联网）
+run env -u ZDEXT_BASE_URL ZDEXT_OS=Linux ZDEXT_ARCH=x86_64 "$SCRIPT" --version 9.9.9 --dry-run
+assert_contains "默认下载基址是 GitHub 仓库" "$out" \
+  "https://github.com/dalingng/neovim-zedext/releases/download/v9.9.9/"
+
+# ---- 参数与用法 -----------------------------------------------------------
+
+run "$SCRIPT" --nope
+if [ "$code" -ne 0 ]; then ok "未知参数退出码非 0"; else no "未知参数退出码非 0" "退出码 $code"; fi
+assert_contains "未知参数指向 --help" "$out" "--help"
+
+run "$SCRIPT" --version
+if [ "$code" -ne 0 ]; then ok "--version 缺参数退出码非 0"; else no "--version 缺参数退出码非 0" "退出码 $code"; fi
+
+# ---- 汇总 -----------------------------------------------------------------
+
+printf '\n%d passed / %d failed\n' "$passed" "$failed"
+[ "$failed" -eq 0 ]

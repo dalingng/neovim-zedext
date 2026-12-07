@@ -81,8 +81,10 @@ id             name             status          installed  needs LSP            
 csharp         C#               parsable        1.3.0      csharp-ls             /home/dng/.local/bin/csharp-ls
 php            PHP              parsable        0.5.4      intelephense          /home/dng/.local/bin/intelephense
 ruby           Ruby             parsable        0.16.22    ruby-lsp              /home/dng/.local/bin/ruby-lsp
-sql            SQL              language-only   1.1.8      -                     ✗
+sql            SQL              language-only   1.1.8      -                     -
 toml           TOML             parsable        1.1.0      taplo                 /home/dng/.local/bin/taplo
+`?` = 命令由扩展 wasm 决定，本命令静态判不了，跑 `zedext plugin check <id>` 看结果
+`-` = 扩展没声明要 LSP；`✗` = 声明了二进制但扩展目录和 PATH 里都没有
 ```
 
 - 只列**这个 data-dir 里真的装着的**扩展（`installed` 是版本号），一条没装就是空表；
@@ -90,8 +92,11 @@ toml           TOML             parsable        1.1.0      taplo                
   `language-only`（纯语法，有高亮无 LSP）、`broken`（manifest 读不出 / ABI 越界 / 所有 server
   都要用户 opt-in）；
 - `needs LSP` 取扩展 `[language_servers.<name>]` 的键（与它声明的语言同名时给 `-`，那种情况只有
-  `check` 跑一次解析才拿得到真名字），`本机` 是 `PATH` 里解析到的绝对路径，`✗` 表示没找到
-  （这条命令不下载任何东西）；
+  `check` 跑一次解析才拿得到真名字）；
+- `本机` 与 `resolve` / `check` 走同一份解析：先找 `<扩展安装目录>/<二进制名>`（扩展自己下载二进制的
+  落点），没有再按 basename 回退 `PATH`，命中就打印绝对路径；`✗` = 有二进制名但两处都没有；`?` = 命令由
+  扩展 wasm 决定（如 `neocmake` 的键 `cmake`），静态判不了，得跑 `zedext plugin check <id>`；`-` =
+  扩展没声明 server（纯语法），不涉及 LSP。表格下面那行就是这份图例（这条命令不下载任何东西）；
 - `--json` 给插件和脚本用：字段集固定（`id` / `name` / `version` / `abi` / `archive_sha256` /
   `status` / `capabilities` / `language_servers` / `needs_lsp_binary` / `known_limits` /
   `host_imports` / `filetypes` / `installed` / `lsp{binary,path,required}`），取不到的给
@@ -107,13 +112,14 @@ installed /home/dng/.local/share/nvim/zedext/extensions/csharp/1.3.0
 LSP csharp-ls: /home/dng/.local/bin/csharp-ls
 ```
 
-LSP 不在 `PATH` 时不升级成失败（扩展确实装好了，退出码仍是 0），只把缺的二进制和复核命令打出来：
+LSP 解析不到（扩展目录和 `PATH` 都没有）时不升级成失败（扩展确实装好了，退出码仍是 0），只把缺的
+二进制和复核命令打出来：
 
 ```console
-$ zedext plugin install zig --data-dir /tmp/zedext-readme-30
-installed /tmp/zedext-readme-30/extensions/zig/0.4.2
-LSP zls: ✗ 不在 PATH
-缺少 LSP 二进制 zls；装好后用 `zedext plugin check zig --data-dir /tmp/zedext-readme-30` 复核（安装方式见下表）
+$ zedext plugin install php --data-dir /tmp/zedext-readme-68
+installed /tmp/zedext-readme-68/extensions/php/0.5.4
+LSP intelephense: ✗ 本机没有
+缺少 LSP 二进制 intelephense：装进 PATH，或放进扩展目录 /tmp/zedext-readme-68/extensions/php/0.5.4；装好后用 `zedext plugin check php --data-dir /tmp/zedext-readme-68` 复核（安装方式见 README「管理语言支持」）
 ```
 
 不限制装哪个扩展，一律装市场上的最新版：

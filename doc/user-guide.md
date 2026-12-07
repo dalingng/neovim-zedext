@@ -243,8 +243,10 @@ id             name             status          installed  needs LSP            
 csharp         C#               parsable        1.3.0      csharp-ls             /home/dng/.local/bin/csharp-ls
 php            PHP              parsable        0.5.4      intelephense          /home/dng/.local/bin/intelephense
 ruby           Ruby             parsable        0.16.22    ruby-lsp              /home/dng/.local/bin/ruby-lsp
-sql            SQL              language-only   1.1.8      -                     ✗
+sql            SQL              language-only   1.1.8      -                     -
 toml           TOML             parsable        1.1.0      taplo                 /home/dng/.local/bin/taplo
+`?` = 命令由扩展 wasm 决定，本命令静态判不了，跑 `zedext plugin check <id>` 看结果
+`-` = 扩展没声明要 LSP；`✗` = 声明了二进制但扩展目录和 PATH 里都没有
 ```
 
 （只列这个 data_dir 里真的装着的扩展；一条没装就只有表头，`--json` 是 `[]`。）
@@ -252,8 +254,11 @@ toml           TOML             parsable        1.1.0      taplo                
 - `installed`：该 data_dir 里实际装着的版本（只列已装的，所以总有值）；
 - `status`：静态判定的三态，见本节末尾；
 - `needs LSP`：扩展 `[language_servers.<name>]` 的键（与它声明的语言同名时给 `-`，那种情况只有
-  `check` 跑一次解析才拿得到真名字）；`本机` 是 `PATH` 里解析到的绝对路径，`✗` 表示没找到
-  （这条命令不下载任何东西）；
+  `check` 跑一次解析才拿得到真名字）；
+- `本机` 与 `resolve` / `check` 走同一份解析：先找 `<扩展安装目录>/<二进制名>`（扩展自己下载二进制的
+  落点），没有再按 basename 回退 `PATH`，命中就打印绝对路径；`✗` = 有二进制名但两处都没有；`?` = 命令由
+  扩展 wasm 决定（如 `neocmake` 的键 `cmake`），静态判不了，得跑 `zedext plugin check <id>`；`-` =
+  扩展没声明 server（纯语法），不涉及 LSP。表格下面那行就是这份图例（这条命令不下载任何东西）；
 - `--json`：字段集固定（`id` / `name` / `version` / `abi` / `archive_sha256` / `status` /
   `capabilities` / `language_servers` / `needs_lsp_binary` / `known_limits` / `host_imports` /
   `filetypes` / `installed` / `lsp{binary,path,required}`），取不到的给 `null` / 空数组，键一个不少；
@@ -288,8 +293,8 @@ installed /tmp/zedext-readme-56/extensions/sql/1.1.8
 ```
 
 版本号不用预先知道：解包后从扩展自带的 `extension.toml` 读，落到
-`<data_dir>/extensions/<id>/<version>/`。LSP 不在 `PATH` 不升级成失败（扩展确实装好了，退出码仍
-0），只提示缺哪个二进制以及复核命令。
+`<data_dir>/extensions/<id>/<version>/`。LSP 解析不到（扩展目录和 `PATH` 都没有）不升级成失败
+（扩展确实装好了，退出码仍 0），只提示缺哪个二进制以及复核命令。
 
 ### `zedext plugin check <id>`
 

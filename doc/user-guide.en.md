@@ -271,20 +271,27 @@ id             name             status          installed  needs LSP            
 csharp         C#               parsable        1.3.0      csharp-ls             /home/dng/.local/bin/csharp-ls
 php            PHP              parsable        0.5.4      intelephense          /home/dng/.local/bin/intelephense
 ruby           Ruby             parsable        0.16.22    ruby-lsp              /home/dng/.local/bin/ruby-lsp
-sql            SQL              language-only   1.1.8      -                     ✗
+sql            SQL              language-only   1.1.8      -                     -
 toml           TOML             parsable        1.1.0      taplo                 /home/dng/.local/bin/taplo
+`?` = the command is decided by the extension wasm; this command cannot tell, run `zedext plugin check <id>`
+`-` = the extension declares no LSP; `✗` = a binary is declared but neither the extension dir nor `PATH` has it
 ```
 
 Only extensions **actually installed** in that data_dir are listed; with none installed you get the
-header alone and `--json` prints `[]`. (The header above is translated for readability; the CLI prints
-Chinese there.)
+header alone and `--json` prints `[]`. (The header and the legend lines above are translated for
+readability; the CLI prints Chinese there.)
 
 - `installed`: the version actually present in that data_dir (only installed ones are listed, so it
   always has a value);
 - `status`: one of the three values derived statically, see the end of this section;
 - `needs LSP`: the key of the extension's `[language_servers.<name>]` table (a `-` when that key is the
   language name itself — only `check`, which runs a real resolve, can tell the real binary then);
-  `local` is the absolute path resolved on `PATH`, `✗` means not found (this command downloads nothing);
+- `local` is resolved exactly like `resolve` / `check`: first `<extension install dir>/<binary name>` (where
+  an extension downloads its own binaries), then the basename on `PATH`; a hit prints the absolute path.
+  `✗` = the binary name is known but neither location has it; `?` = the command is decided by the
+  extension wasm (e.g. the `cmake` key of `neocmake`) and cannot be told statically — run
+  `zedext plugin check <id>`; `-` = the extension declares no server (syntax only), so LSP does not apply.
+  The two lines under the table are that legend (this command downloads nothing);
 - `--json`: the field set is fixed (`id` / `name` / `version` / `abi` / `archive_sha256` / `status` /
   `capabilities` / `language_servers` / `needs_lsp_binary` / `known_limits` / `host_imports` /
   `filetypes` / `installed` / `lsp{binary,path,required}`); unknown values are `null` / empty arrays and
@@ -323,9 +330,10 @@ installed /tmp/zedext-readme-56/extensions/sql/1.1.8
 ```
 
 The version never has to be known up front: it is read from the extension's own `extension.toml` after
-unpacking, and the result lands in `<data_dir>/extensions/<id>/<version>/`. An LSP missing from `PATH` does
-not upgrade to a failure (the extension really is installed, exit code stays 0); it only reports which
-binary is missing and the command to check it.
+unpacking, and the result lands in `<data_dir>/extensions/<id>/<version>/`. An LSP that cannot be
+resolved (neither the extension dir nor `PATH` has it) does not upgrade to a failure (the extension
+really is installed, exit code stays 0); it only reports which binary is missing and the command to check
+it.
 
 ### `zedext plugin check <id>`
 

@@ -759,11 +759,10 @@ pub fn installed_wasm_path(data_dir: &Path, id: &str, version: &str) -> PathBuf 
         .join("extension.wasm")
 }
 
-/// 把 LSP 缺失检查单独暴露给 CLI（`verify` 用），避免两处各写一份。
-pub fn ensure_lsp_available(binary: &str, install_dir: &Path) -> Result<(), HostError> {
-    resolve_command(binary, install_dir, None)
-        .map(|_| ())
-        .map_err(lsp_missing)
+/// 扩展声明的 LSP 二进制 → 本机可执行文件的绝对路径。`check` / `preflight` / `plugin list` /
+/// `plugin install` 共用这一份解析，免得两条命令一个说「有」一个说「没有」。缺了回 `LspMissing`。
+pub fn ensure_lsp_available(binary: &str, install_dir: &Path) -> Result<String, HostError> {
+    resolve_command(binary, install_dir, None).map_err(lsp_missing)
 }
 
 #[cfg(test)]
@@ -1061,6 +1060,24 @@ mod tests {
         );
         let problem = resolve_command("/nowhere/fake-lsp", &dir, None).unwrap_err();
         assert!(matches!(problem, CommandProblem::AbsoluteMissing { .. }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_lsp_available_hands_back_the_resolved_path() {
+        let dir = std::env::temp_dir().join(format!("zedext-ensure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let install_dir = dir.join("extensions/demo/0.1.0");
+        std::fs::create_dir_all(&install_dir).expect("建扩展目录");
+        let binary = install_dir.join("demo-ls");
+        write_script(&binary);
+        // `plugin list` 的 `本机` 列直接用它，所以必须回可执行文件的绝对路径。
+        assert_eq!(
+            ensure_lsp_available("demo-ls", &install_dir).expect("扩展目录里有就该解析到"),
+            binary.to_string_lossy()
+        );
+        let err = ensure_lsp_available("demo-missing-ls", &install_dir).unwrap_err();
+        assert!(matches!(err, HostError::LspMissing { .. }), "{err:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

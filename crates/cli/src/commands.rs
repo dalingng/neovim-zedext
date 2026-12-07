@@ -404,10 +404,10 @@ impl ListEntry {
         let needs_lsp_binary = parsed
             .as_ref()
             .and_then(|ext| ext.default_binary().map(str::to_owned));
+        // 和 `check` / `preflight` 同一个解析（扩展目录 → PATH），不然两条命令会互相打脸。
         let lsp_path = needs_lsp_binary
             .as_deref()
-            .and_then(|binary| which_in(binary, None))
-            .map(|path| path.to_string_lossy().into_owned());
+            .and_then(|binary| ensure_lsp_available(binary, &install_dir).ok());
         let status = static_status(parsed.as_ref()).to_string();
         let capabilities = if language_servers.is_empty() {
             Vec::new()
@@ -507,6 +507,17 @@ fn list_entry_json(entry: &ListEntry) -> Value {
     })
 }
 
+/// `本机` 列：解析到 → 绝对路径；有二进制名但解析不到 → `✗`；命令由扩展 wasm 决定 → `?`；
+/// 扩展没声明 server（纯语法，或 manifest 读不出的 `broken`）→ `-`。
+fn lsp_path_cell(entry: &ListEntry) -> &str {
+    match (&entry.needs_lsp_binary, &entry.lsp_path) {
+        (_, Some(path)) => path,
+        (Some(_), None) => "✗",
+        (None, None) if entry.language_servers.is_empty() => "-",
+        (None, None) => "?",
+    }
+}
+
 fn render_plugin_list_text(entries: &[ListEntry]) -> String {
     let mut out = format!(
         "{:<14} {:<16} {:<14} {:<10} {:<21} {}\n",
@@ -516,11 +527,21 @@ fn render_plugin_list_text(entries: &[ListEntry]) -> String {
         let name = entry.name.as_deref().unwrap_or("-");
         let installed = entry.installed.as_deref().unwrap_or("-");
         let needs = entry.needs_lsp_binary.as_deref().unwrap_or("-");
-        let path = entry.lsp_path.as_deref().unwrap_or("✗");
         out.push_str(&format!(
             "{:<14} {:<16} {:<14} {:<10} {:<21} {}\n",
-            entry.id, name, entry.status, installed, needs, path
+            entry.id,
+            name,
+            entry.status,
+            installed,
+            needs,
+            lsp_path_cell(entry)
         ));
+    }
+    if !entries.is_empty() {
+        out.push_str(
+            "`?` = 命令由扩展 wasm 决定，本命令静态判不了，跑 `zedext plugin check <id>` 看结果\n\
+             `-` = 扩展没声明要 LSP；`✗` = 声明了二进制但扩展目录和 PATH 里都没有\n",
+        );
     }
     out
 }
@@ -651,15 +672,19 @@ fn print_lsp_status(install_dir: &Path, id: &str, data_dir: &Path) {
     let Some(binary) = ext.default_binary() else {
         return;
     };
-    match which_in(binary, None) {
-        Some(path) => println!("LSP {binary}: {}", path.display()),
-        None => {
-            println!("LSP {binary}: ✗ 不在 PATH");
-            println!(
-                "缺少 LSP 二进制 {binary}；装好后用 `zedext plugin check {id} --data-dir {}` 复核（安装方式见 README「管理语言支持」）",
-                data_dir.display()
-            );
-        }
+    print!("{}", lsp_status_text(binary, install_dir, id, data_dir));
+}
+
+/// 装完的 LSP 提示：命中就报解析到的绝对路径（扩展目录或 `PATH`），没命中就说清两处都没有。
+/// 解析与 `check` / `list` 共用 `ensure_lsp_available`，不在这儿另写一份。
+fn lsp_status_text(binary: &str, install_dir: &Path, id: &str, data_dir: &Path) -> String {
+    match ensure_lsp_available(binary, install_dir) {
+        Ok(path) => format!("LSP {binary}: {path}\n"),
+        Err(_) => format!(
+            "LSP {binary}: ✗ 本机没有\n缺少 LSP 二进制 {binary}：装进 PATH，或放进扩展目录 {}；装好后用 `zedext plugin check {id} --data-dir {}` 复核（安装方式见 README「管理语言支持」）\n",
+            install_dir.display(),
+            data_dir.display()
+        ),
     }
 }
 
@@ -1345,7 +1370,7 @@ fn preflight_lsp(install_dir: &Path, ext: &manifest::ExtensionManifest) -> Prefl
     };
     match ext.default_binary() {
         Some(binary) => match zedext_host::ensure_lsp_available(binary, install_dir) {
-            Ok(()) => PreflightLsp {
+            Ok(_) => PreflightLsp {
                 ok: true,
                 status: "ok",
                 reason: None,
@@ -2036,6 +2061,124 @@ mod tests {
         assert_eq!(value["lsp"]["binary"], "csharp-ls");
         assert_eq!(value["lsp"]["required"], true);
         assert!(value["lsp"].as_object().unwrap().contains_key("path"));
+        std::fs::remove_dir_all(&data_dir).ok();
+    }
+
+    /// 扩展目录里放一个 0755 脚本当 LSP 二进制（`demo-*` 保证 PATH 里不会有同名的）。
+    fn write_extension_binary(install_dir: &Path, name: &str) -> PathBuf {
+        let path = install_dir.join(name);
+        std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+
+    /// `本机` 列要和 `check` 走同一份解析：扩展自己目录里的二进制也算「有」。
+    #[test]
+    fn plugin_list_resolves_binary_inside_extension_dir() {
+        let data_dir =
+            std::env::temp_dir().join(format!("zedext-list-extdir-{}", std::process::id()));
+        std::fs::remove_dir_all(&data_dir).ok();
+        write_demo_extension(
+            &data_dir,
+            "demo",
+            "0.1.0",
+            "id = \"demo\"\nname = \"Demo\"\nversion = \"0.1.0\"\nlanguages = [\"languages/demo\"]\n[lib]\nversion = \"0.7.0\"\n[language_servers.demo-ls]\nlanguages = [\"Demo\"]\n",
+        );
+        let install_dir = data_dir.join("extensions/demo/0.1.0");
+        let binary = write_extension_binary(&install_dir, "demo-ls");
+        let binary = binary.to_string_lossy().into_owned();
+
+        let entries = list_entries(&data_dir);
+        let entry = entries.iter().find(|entry| entry.id == "demo").unwrap();
+        assert_eq!(entry.lsp_path.as_deref(), Some(binary.as_str()));
+        let text = render_plugin_list_text(&entries);
+        assert!(text.contains(&binary), "{text}");
+        // `--json` 的 `lsp.path` 跟着说同一个路径，键集不变。
+        let value = list_entry_json(entry);
+        assert_eq!(value["lsp"]["path"], binary.as_str());
+        assert_eq!(value["lsp"]["binary"], "demo-ls");
+        assert_eq!(value["lsp"]["required"], true);
+        std::fs::remove_dir_all(&data_dir).ok();
+    }
+
+    /// 三态：解析到给路径，有名字没解析到给 `✗`，命令由 wasm 决定给 `?`，不提供 LSP 给 `-`。
+    #[test]
+    fn plugin_list_local_column_keeps_unknown_apart_from_missing() {
+        let data_dir =
+            std::env::temp_dir().join(format!("zedext-list-tri-state-{}", std::process::id()));
+        std::fs::remove_dir_all(&data_dir).ok();
+        write_demo_extension(
+            &data_dir,
+            "demo",
+            "0.1.0",
+            "id = \"demo\"\nname = \"Demo\"\nversion = \"0.1.0\"\nlanguages = [\"languages/demo\"]\n[lib]\nversion = \"0.7.0\"\n[language_servers.demo-missing-ls]\nlanguages = [\"Demo\"]\n",
+        );
+        // server 键就是语言名：二进制名只有 wasm 知道。
+        write_demo_extension(
+            &data_dir,
+            "neocmake",
+            "0.2.0",
+            "id = \"neocmake\"\nname = \"CMake\"\nversion = \"0.2.0\"\nlanguages = [\"languages/neocmake\"]\n[lib]\nversion = \"0.7.0\"\n[language_servers.cmake]\nlanguages = [\"CMake\"]\n",
+        );
+        // 纯语法：根本没有 language_servers。
+        write_demo_extension(
+            &data_dir,
+            "sql",
+            "0.0.1",
+            "id = \"sql\"\nname = \"SQL\"\nversion = \"0.0.1\"\nlanguages = [\"languages/sql\"]\n",
+        );
+
+        let text = render_plugin_list_text(&list_entries(&data_dir));
+        let last_column = |id: &str| {
+            let row = text
+                .lines()
+                .find(|line| line.starts_with(&format!("{id:<14}")))
+                .unwrap_or_else(|| panic!("没有 {id} 那行：{text}"));
+            row.split_whitespace().last().unwrap().to_string()
+        };
+        assert_eq!(last_column("demo"), "✗");
+        assert_eq!(last_column("neocmake"), "?");
+        assert_eq!(last_column("sql"), "-");
+        assert!(
+            text.contains("`?` = 命令由扩展 wasm 决定"),
+            "缺 `?` 的图例：{text}"
+        );
+        std::fs::remove_dir_all(&data_dir).ok();
+    }
+
+    /// `plugin install` 的 LSP 提示也走同一份解析：扩展目录里有时报绝对路径，不再是「不在 PATH」。
+    #[test]
+    fn install_status_text_reports_extension_dir_hit() {
+        let data_dir =
+            std::env::temp_dir().join(format!("zedext-install-status-{}", std::process::id()));
+        std::fs::remove_dir_all(&data_dir).ok();
+        write_demo_extension(
+            &data_dir,
+            "demo",
+            "0.1.0",
+            "id = \"demo\"\nname = \"Demo\"\nversion = \"0.1.0\"\nlanguages = [\"languages/demo\"]\n[lib]\nversion = \"0.7.0\"\n[language_servers.demo-ls]\nlanguages = [\"Demo\"]\n",
+        );
+        let install_dir = data_dir.join("extensions/demo/0.1.0");
+        let binary = write_extension_binary(&install_dir, "demo-ls");
+        assert_eq!(
+            lsp_status_text("demo-ls", &install_dir, "demo", &data_dir),
+            format!("LSP demo-ls: {}\n", binary.display())
+        );
+
+        let missing = lsp_status_text("demo-missing-ls", &install_dir, "demo", &data_dir);
+        assert!(
+            missing.starts_with("LSP demo-missing-ls: ✗ 本机没有\n"),
+            "{missing}"
+        );
+        assert!(!missing.contains("不在 PATH"), "{missing}");
+        assert!(
+            missing.contains(&install_dir.display().to_string()),
+            "{missing}"
+        );
         std::fs::remove_dir_all(&data_dir).ok();
     }
 

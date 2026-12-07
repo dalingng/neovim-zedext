@@ -127,9 +127,86 @@ fn plugin_list_text_has_six_columns() {
     for column in ["id", "name", "status", "installed", "needs LSP", "本机"] {
         assert!(header.contains(column), "表头缺 {column}: {header}");
     }
-    assert_eq!(stdout.lines().count(), 3, "2 条 + 表头:\n{stdout}");
+    assert_eq!(
+        stdout.lines().count(),
+        5,
+        "2 条 + 表头 + 两行图例:\n{stdout}"
+    );
     assert!(stdout.contains("language-only"), "{stdout}");
     assert!(stdout.contains("parsable"), "{stdout}");
+    // 纯语法扩展不提供 LSP：`本机` 列给 `-`，不是表示「没找到」的 `✗`。
+    let sql_row = stdout
+        .lines()
+        .find(|line| line.starts_with("sql "))
+        .expect("有 sql 那行");
+    assert_eq!(sql_row.split_whitespace().last(), Some("-"), "{sql_row}");
+    assert!(
+        stdout.contains("`?` = 命令由扩展 wasm 决定"),
+        "表下要有图例:\n{stdout}"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// 扩展自己目录里的二进制也算「有」：`list` 的 `本机` 列与 `lsp.path` 都报那个绝对路径。
+/// 用临时 PATH（不含该名字）把「PATH 里刚好装了」这条路堵死。
+#[test]
+fn plugin_list_resolves_binary_inside_extension_dir() {
+    let (root, _) = fixture_root("extdir");
+    write_extension(
+        &root,
+        "demo",
+        "0.1.0",
+        "id = \"demo\"\nname = \"Demo\"\nversion = \"0.1.0\"\nlanguages = [\"languages/demo\"]\n[lib]\nversion = \"0.7.0\"\n[language_servers.demo-ls]\nlanguages = [\"Demo\"]\n",
+    );
+    let binary = root.join("extensions/demo/0.1.0/demo-ls");
+    std::fs::write(&binary, "#!/bin/sh\nexit 0\n").expect("写假二进制");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
+            .expect("加执行位");
+    }
+    let binary = binary.to_str().expect("路径").to_string();
+    let empty_path = root.join("empty-bin");
+    std::fs::create_dir_all(&empty_path).expect("建空 PATH 目录");
+
+    let out = Command::new(env!("CARGO_BIN_EXE_zedext"))
+        .args(["plugin", "list", "--data-dir", root.to_str().expect("路径")])
+        .env("PATH", &empty_path)
+        .output()
+        .expect("跑 zedext");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let demo_row = stdout
+        .lines()
+        .find(|line| line.starts_with("demo "))
+        .expect("有 demo 那行");
+    assert!(demo_row.ends_with(&binary), "{demo_row}");
+
+    let out = Command::new(env!("CARGO_BIN_EXE_zedext"))
+        .args([
+            "plugin",
+            "list",
+            "--json",
+            "--data-dir",
+            root.to_str().expect("路径"),
+        ])
+        .env("PATH", &empty_path)
+        .output()
+        .expect("跑 zedext");
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).expect("stdout 是 JSON");
+    let demo = value
+        .as_array()
+        .expect("数组")
+        .iter()
+        .find(|item| item["id"] == "demo")
+        .expect("有 demo");
+    assert_eq!(demo["lsp"]["path"], serde_json::json!(binary));
+    assert_eq!(demo["lsp"]["binary"], "demo-ls");
     std::fs::remove_dir_all(&root).ok();
 }
 

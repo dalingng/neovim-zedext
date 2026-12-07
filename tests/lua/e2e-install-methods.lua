@@ -69,11 +69,14 @@ local data_pack = vim.fs.joinpath(tmp, "data-pack")
 vim.fn.mkdir(data_pack, "p")
 local probe = vim.fs.joinpath(tmp, "probe-pack.lua")
 vim.fn.writefile({
-  "if type(vim.pack) ~= 'table' or type(vim.pack.add) ~= 'function' then",
+  -- `vim.pack` 在 0.11 上可能不是干净的 nil：部分 build 访问它走 metatable 懒加载、
+  -- 直接抛 E5113。把存在性判断裹进 pcall，任何 0.11 上都只会得到 NOPACK，不会把 probe 炸掉。
+  "local ok, pack = pcall(function() return vim.pack end)",
+  "if not ok or type(pack) ~= 'table' or type(pack.add) ~= 'function' then",
   "  print('NOPACK')",
   "  os.exit(0)",
   "end",
-  "vim.pack.add({ { src = 'file://" .. root .. "' } })",
+  "pack.add({ { src = 'file://" .. root .. "' } })",
   "local cfg = require('zedext.config')",
   "print('ROOT=' .. cfg.plugin_root())",
   "print('BIN=' .. tostring(cfg.find_bin()))",
@@ -89,7 +92,7 @@ local pack = vim
   :wait()
 local pack_out = (pack.stdout or "") .. (pack.stderr or "")
 if pack_out:find("NOPACK", 1, true) then
-  print("SKIP: 本机 Neovim 没有 vim.pack（0.12+ 才有）")
+  print("SKIP: Neovim < 0.12 没有 vim.pack（A 路径已覆盖零配置场景）")
 else
   local expected =
     vim.fs.joinpath(data_pack, "nvim", "site", "pack", "core", "opt", vim.fs.basename(root))

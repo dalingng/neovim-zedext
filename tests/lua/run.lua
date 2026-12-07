@@ -1541,6 +1541,137 @@ check(
 pcall(vim.api.nvim_del_autocmd, scheme_au)
 vim.notify = before_color_notify
 
+-- 补全（#31）：'autocomplete' + vim.lsp.completion 的接线（lua/zedext/completion.lua）
+local completion = require("zedext.completion")
+local has_012 = vim.fn.has("nvim-0.12") == 1
+local function has_flag(value, flag)
+  return vim.tbl_contains(vim.split(value, ",", { plain = true, trimempty = true }), flag)
+end
+
+-- 前面每个 zedext.setup 都会重新接线；先清掉，基线干净再断言。
+completion.disable()
+local saved_completeopt, saved_complete = vim.o.completeopt, vim.o.complete
+local saved_autocomplete = has_012 and vim.o.autocomplete or false
+
+vim.o.completeopt = "menuone"
+vim.o.complete = ".,w"
+local before_completeopt, before_complete = vim.o.completeopt, vim.o.complete
+local before_autocomplete = has_012 and vim.o.autocomplete or false
+completion.setup({ completion = true })
+check(
+  "补全：completeopt 追加后含 menu/menuone/noselect/popup 四项",
+  has_flag(vim.o.completeopt, "menu")
+    and has_flag(vim.o.completeopt, "menuone")
+    and has_flag(vim.o.completeopt, "noselect")
+    and has_flag(vim.o.completeopt, "popup"),
+  vim.o.completeopt
+)
+if has_012 then
+  check(
+    "补全：complete 追加 o 且原有项不丢",
+    has_flag(vim.o.complete, "o") and has_flag(vim.o.complete, "."),
+    vim.o.complete
+  )
+else
+  -- 0.11 的 'complete' 没有 o 源，写进去会 E539；只要求原有项原样保留。
+  check(
+    "补全：0.11 上不动 'complete'（o 源不存在）",
+    vim.o.complete == before_complete,
+    vim.o.complete
+  )
+end
+if has_012 then
+  check("补全：0.12 上 autocomplete = true", vim.o.autocomplete == true)
+else
+  check(
+    "补全：0.11 上没有 'autocomplete' 选项，setup 不报错",
+    vim.fn.exists("+autocomplete") == 0
+  )
+end
+
+completion.disable()
+check(
+  "补全：disable() 把 completeopt / complete / autocomplete 还原",
+  vim.o.completeopt == before_completeopt
+    and vim.o.complete == before_complete
+    and (not has_012 or vim.o.autocomplete == before_autocomplete),
+  vim.o.completeopt .. " | " .. vim.o.complete
+)
+
+vim.o.completeopt = "menuone"
+vim.o.complete = ".,w"
+local ok_disabled = pcall(completion.setup, { completion = false })
+check(
+  "补全：completion = false 时三项都不动",
+  ok_disabled
+    and vim.o.completeopt == "menuone"
+    and vim.o.complete == ".,w"
+    and (not has_012 or vim.o.autocomplete == before_autocomplete)
+)
+
+local original_conflict = completion.conflicting_plugin
+local notify_calls = {}
+local original_notify = vim.notify
+completion.conflicting_plugin = function()
+  return "nvim-cmp"
+end
+vim.notify = function(message, level)
+  notify_calls[#notify_calls + 1] = { message = message, level = level }
+end
+completion.setup({ completion = true })
+check(
+  "补全：检测到 nvim-cmp 时不改任何选项",
+  vim.o.completeopt == "menuone" and vim.o.complete == ".,w"
+)
+check(
+  "补全：让位只 debug 级 notify 一次",
+  #notify_calls == 1 and notify_calls[1].level == vim.log.levels.DEBUG,
+  vim.inspect(notify_calls)
+)
+completion.conflicting_plugin = original_conflict
+vim.notify = original_notify
+
+local completion_enable_calls = {}
+local original_enable = vim.lsp.completion.enable
+vim.lsp.completion.enable = function(enable, client_id, bufnr, opts)
+  completion_enable_calls[#completion_enable_calls + 1] = {
+    enable = enable,
+    client_id = client_id,
+    bufnr = bufnr,
+    autotrigger = type(opts) == "table" and opts.autotrigger or nil,
+  }
+end
+completion.setup({ completion = true })
+completion.attach(0, {
+  id = 9001,
+  name = "fake-completion",
+  server_capabilities = { completionProvider = { triggerCharacters = { "." } } },
+})
+check(
+  "补全：有 completionProvider 的客户端按 autotrigger 接线",
+  #completion_enable_calls == 1
+    and completion_enable_calls[1].enable == true
+    and completion_enable_calls[1].autotrigger == true,
+  vim.inspect(completion_enable_calls)
+)
+completion.attach(0, { id = 9002, name = "no-completion", server_capabilities = {} })
+check("补全：没有 completionProvider 的客户端不接线", #completion_enable_calls == 1)
+completion.disable()
+check(
+  "补全：disable() 把接线过的客户端 enable(false)",
+  #completion_enable_calls == 2
+    and completion_enable_calls[2].enable == false
+    and completion_enable_calls[2].client_id == 9001,
+  vim.inspect(completion_enable_calls)
+)
+vim.lsp.completion.enable = original_enable
+
+vim.o.completeopt = saved_completeopt
+vim.o.complete = saved_complete
+if has_012 then
+  vim.o.autocomplete = saved_autocomplete
+end
+
 -- 残留检查：测试脚本内所有 CLI 都是同步 wait，不应有存活 job。
 local procs = vim.system({ "pgrep", "-f", "fake-zdext" }, { text = true }):wait()
 check("无残留 fake-zdext 进程", procs.code == 1, procs.stdout)

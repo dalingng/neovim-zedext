@@ -283,6 +283,7 @@ require("zedext").setup({
   data_dir = nil,       -- 扩展与缓存放哪；nil = stdpath("data")/zedext
   conflict = "warn",    -- 与已有 vim.lsp.config["zedext-<id>"] 撞车：warn | skip | force
   lsp_autostart = true, -- 写入配置后是否立刻 vim.lsp.enable
+  completion = true,    -- 打字自动补全（0.12 'autocomplete' + vim.lsp.completion，见下节）
   auto_enable = true,   -- 打开文件时按 filetype 自动启用匹配的 supported 扩展
   native = false,       -- 原生语言（Go/Rust/TS…）的 LSP 预设：false | true | 表，见下节
   diagnostics = { pull = {} }, -- 客户端侧主动 pull 诊断的扩展 id 列表（默认空，见下节）
@@ -370,6 +371,29 @@ require("zedext").setup({
 - 你已经在 `vim.lsp.config` 里配过同名客户端（比如自己调的 `gopls`）就**不覆盖**，两边不打架。
 - `root_dir` 用函数找根：项目标记 → 文件所在目录 → cwd，单文件（没有 `go.mod`）也能起。
 - 两套路径互不干扰：`.toml` 仍由 `zedext-toml` 接管，`.go` 由原生预设接管。
+
+### 补全（默认开）
+
+LSP 的候选原来只到「数据层」：`vim.lsp.completion.enable` 没被调用、0.12 的 `'autocomplete'`
+默认 off，所以打字不弹。`setup()` 现在自己接线：
+
+- **0.12**：`'autocomplete'` 打开（内置自动补全），`'completeopt'` 追加缺的
+  `menu`/`menuone`/`noselect`/`popup`，`'complete'` 追加 `o` 让每个字符都问一次 omnifunc——
+  **打普通字母就弹**，候选窗浮在光标处，不用先打 `.`。
+- **0.11**：没有 `'autocomplete'`（写进去直接 `E539`/`Unknown option`），只按服务端的
+  `triggerCharacters` 弹（gopls 是 `.`），所以 0.11 上还是「打点才弹」。
+- 两个版本都在 `LspAttach` 时调 `vim.lsp.completion.enable(true, client.id, bufnr,
+  { autotrigger = true })`：`<C-y>` 确认才会展开代码片段、执行 `textEdit` / `command`。
+- 只**追加缺的项**，不覆盖你已有的值；不动 `omnifunc` / `completefunc`（0.12 在 attach 时
+  自己设成 `v:lua.vim.lsp.omnifunc`）。
+
+用法：打字出候选 → `<C-n>` / `<C-p>` 上下选 → `<C-y>` 确认（`<CR>` 不行，内置补全只认
+`<C-y>`）；`<C-e>` 关掉候选窗继续手打。
+
+- 关掉：`setup({ completion = false })`，三项选项与 autocmd 都不碰。
+- 装了 **nvim-cmp** 或 **blink.cmp** 会自动让位：`vim.fn.exists(":CmpStatus") == 2` 或
+  `require("blink.cmp")` 成功就跳过接管，只打一条 debug 通知；lazy.nvim 拖到 `InsertEnter`
+  才加载的，第一次进插入模式时再判断一次，探到就把动过的选项还原。
 
 ### pull 诊断（默认关闭）
 

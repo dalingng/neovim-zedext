@@ -528,9 +528,8 @@ built-in completion only accepts `<C-y>`); `<C-e>` closes the menu and you keep 
 - Turn it off: `setup({ completion = false })`, which touches neither the three options nor the autocmd.
 - With **nvim-cmp** or **blink.cmp** installed the plugin steps aside: if `vim.fn.exists(":CmpStatus") == 2`
   or `require("blink.cmp")` succeeds, it skips taking over and reports it once (INFO, not repeated by
-  later `setup()` calls); for plugins
-  lazy-loaded on `InsertEnter` it decides again on the first insert mode entry, and restores whatever it
-  touched.
+  later `setup()` calls); for plugins lazy-loaded on `InsertEnter` it decides again on the first insert
+  mode entry, and restores whatever it touched.
 
 ### Pull diagnostics (off by default)
 

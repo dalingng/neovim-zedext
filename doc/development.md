@@ -147,7 +147,7 @@ nvim --headless -u NONE -l tests/lua/run.lua
   exit，其余请求回 `null`）；runner 在临时目录生成一个 shell 包装脚本再交给 Neovim，用来验证
   真进程 attach 与退出无残留。
 
-本机实跑：176 条 check 全 ok，末行 `PASSED`，退出码 0。
+本机实跑：Neovim 0.12.4 上 181 条 check 全 ok（0.11.6 是 180 条），末行 `PASSED`，退出码 0。
 
 另有三条独立脚本，同样 `nvim --headless -u NONE -l` 跑：
 

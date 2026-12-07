@@ -471,8 +471,9 @@ LSP 的候选原来只到「数据层」：`vim.lsp.completion.enable` 没被调
 
 - 关掉：`setup({ completion = false })`，三项选项与 autocmd 都不碰。
 - 装了 **nvim-cmp** 或 **blink.cmp** 会自动让位：`vim.fn.exists(":CmpStatus") == 2` 或
-  `require("blink.cmp")` 成功就跳过接管，只提示一次（INFO，重复 `setup()` 不再刷）；lazy.nvim 拖到 `InsertEnter`
-  才加载的，第一次进插入模式时再判断一次，探到就把动过的选项还原。
+  `require("blink.cmp")` 成功就跳过接管，只提示一次（INFO，重复 `setup()`
+  不再刷）；lazy.nvim 拖到 `InsertEnter` 才加载的，第一次进插入模式时再判断一次，探到就
+  把动过的选项还原。
 
 ### pull 诊断（默认关闭）
 

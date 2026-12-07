@@ -1029,9 +1029,8 @@ not work, built-in completion only accepts `<C-y>`); `<C-e>` closes the popup an
   `'complete'` and the autocmd are all left alone.
 - With **nvim-cmp** or **blink.cmp** installed it steps aside: if `vim.fn.exists(":CmpStatus") == 2`
   or `require("blink.cmp")` succeeds it skips taking over and reports it once (INFO, not repeated by
-  later `setup()` calls); for
-  lazy.nvim setups that load at `InsertEnter`, it checks again on the first insert-mode entry and
-  restores the options it changed once it detects one.
+  later `setup()` calls); for lazy.nvim setups that load at `InsertEnter`, it checks again on the first
+  insert-mode entry and restores the options it changed once it detects one.
 
 ## Pull diagnostics
 

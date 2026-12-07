@@ -506,6 +506,16 @@ require("zedext").setup({
 - Only presets with `vim.fn.executable(cmd[1]) == 1` get `vim.lsp.config` + `vim.lsp.enable`; **not
   installed means skipped**, and the `native=` line of `:checkhealth zedext` (as does `:ZedExt info`)
   reports "missing gopls".
+- Opening a file whose native LSP is missing raises **one WARN per preset per session**: it names
+  the missing client, gives a copy-paste install command, and points at `:ZedExt info`. It is a plain
+  `vim.notify` — no prompt, no blocking. Turn it off with
+  `setup({ native = { notify_missing = false } })` (on by default).
+- `tailwindcss` only warns when the project **actually uses** it: a root
+  `tailwind.config.{js,cjs,mjs,ts}`, or `tailwindcss` in the root `package.json`'s `dependencies` /
+  `devDependencies`. Projects without that signal (plain Vue projects included) are not bothered.
+- `vue_ls` missing `typescript` (tsdk) still skips quietly as described above, with no warning; the
+  `native=` line of `:checkhealth zedext` and `:ZedExt info` remain the full list (enabled / missing
+  command / your own config).
 - `vue_ls` also needs typescript installed here: the server reads
   `initializationOptions.typescript.tsdk` **unconditionally** during `initialize`. The plugin searches
   upward from the current buffer / cwd for `node_modules/typescript`, then upward from the

@@ -451,6 +451,14 @@ require("zedext").setup({
   `npm i -g basedpyright`（Neovim 圈常见的 `pyright` 也行，`npm i -g pyright`，两个都装时用前者）。
 - 只对 `vim.fn.executable(cmd[1]) == 1` 的预设 `vim.lsp.config` + `vim.lsp.enable`；**没装就跳过**，
   `:checkhealth zedext` 的 `native=` 那行会写「缺 gopls」，`:ZedExt info` 也一样。
+- 打开缺依赖的文件会 **WARN 一次**（每条预设每会话一次）：会点出缺的客户端、给一行能直接复制的
+  安装命令，并指向 `:ZedExt info`。就是一句 `vim.notify`——不弹选择框、不阻塞。不喜欢就
+  `setup({ native = { notify_missing = false } })` 关掉（默认开）。
+- `tailwindcss` 只在该项目**真用到**时才提示：根目录有 `tailwind.config.{js,cjs,mjs,ts}`，或根
+  `package.json` 的 `dependencies` / `devDependencies` 里有 `tailwindcss`；没信号的项目（普通 Vue
+  项目也一样）不打扰。
+- `vue_ls` 缺 `typescript`（tsdk）仍按上面的约定安静跳过、不提示；`:checkhealth zedext` 的
+  `native=` 一行与 `:ZedExt info` 仍是完整清单（enabled / 缺命令 / 你自己的配置）。
 - `vue_ls` 还要求本机有 typescript：服务器 `initialize` 时**无条件**读
   `initializationOptions.typescript.tsdk`。插件从当前 buffer / cwd 向上找 `node_modules/typescript`，
   再从 `vue-language-server` 所在目录向上找；两处都找不到就跳过这个预设（打开 `.vue` 安静降级、

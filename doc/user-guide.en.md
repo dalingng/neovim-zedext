@@ -1018,6 +1018,17 @@ distribution's package manager (`apt install clangd` / `brew install llvm`),
 its `native=` line (enabled / missing command / your own config); `:ZedExt info` does the same per
 buffer.
 
+- Opening a file whose native LSP is missing raises **one WARN per preset per session**: it names
+  the missing client, gives a copy-paste install command, and points at `:ZedExt info`. It is a plain
+  `vim.notify` — no prompt, no blocking. Turn it off with
+  `setup({ native = { notify_missing = false } })` (on by default).
+- `tailwindcss` only warns when the project **actually uses** it: a root
+  `tailwind.config.{js,cjs,mjs,ts}`, or `tailwindcss` in the root `package.json`'s `dependencies` /
+  `devDependencies`. Projects without that signal (plain Vue projects included) are not bothered.
+- `vue_ls` missing `typescript` (tsdk) still skips quietly as described above, with no warning; the
+  `native=` line of `:checkhealth zedext` and `:ZedExt info` remain the full list (enabled / missing
+  command / your own config).
+
 `tailwindcss` is the Tailwind support Zed ships built in (a built-in adapter, not an extension): the
 plugin does not install the LSP for you, so run `npm i -g @tailwindcss/language-server` first; without
 it `native.state` records `missing:tailwindcss-language-server` and the preset is skipped quietly. It

@@ -150,7 +150,8 @@ check(
 check("状态是 enabled", native.state.tailwindcss == "enabled", vim.inspect(native.state))
 
 -- ③ 二进制不在 PATH：安静跳成 missing:<命令>，不 enable、不 notify，别的预设照旧。
-vim.env.PATH = orig_path
+-- PATH 钉在 sh 所在目录：机器上全局装了 tailwind 时 orig_path 会命中，这里要的是「没有它」。
+vim.env.PATH = vim.fs.dirname(vim.fn.exepath("sh"))
 reset_lsp_config("tailwindcss")
 reset_lsp_config("cssls")
 enable_calls = {}

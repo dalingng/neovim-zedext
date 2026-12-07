@@ -919,6 +919,15 @@ setup({ native = { gopls = { cmd = { "/opt/gopls" } } } }) -- 覆盖命令等字
 `bash-language-server` / `basedpyright`（或 `pyright`）走 npm。具体接上了哪个、哪个缺命令，看
 `:checkhealth zedext` 的 `native=` 一行，或 `:ZedExt info`。
 
+- 打开缺依赖的文件会 **WARN 一次**（每条预设每会话一次）：会点出缺的客户端、给一行能直接复制的
+  安装命令，并指向 `:ZedExt info`。就是一句 `vim.notify`——不弹选择框、不阻塞。不喜欢就
+  `setup({ native = { notify_missing = false } })` 关掉（默认开）。
+- `tailwindcss` 只在该项目**真用到**时才提示：根目录有 `tailwind.config.{js,cjs,mjs,ts}`，或根
+  `package.json` 的 `dependencies` / `devDependencies` 里有 `tailwindcss`；没信号的项目（普通 Vue
+  项目也一样）不打扰。
+- `vue_ls` 缺 `typescript`（tsdk）仍按上面的约定安静跳过、不提示；`:checkhealth zedext` 的
+  `native=` 一行与 `:ZedExt info` 仍是完整清单（enabled / 缺命令 / 你自己的配置）。
+
 `tailwindcss` 是 Zed 内置支持的 Tailwind（内置适配器，不是扩展）：插件不代装 LSP，先
 `npm i -g @tailwindcss/language-server`；没装就在 `native.state` 里记
 `missing:tailwindcss-language-server` 并安静跳过。它是附加服务器，和该语言自己的 LSP 并存

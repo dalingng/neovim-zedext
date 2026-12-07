@@ -3,7 +3,7 @@ local config = require("zedext.config")
 
 local M = {}
 
-local MISSING_BIN = "找不到 zdext CLI：插件目录的 bin/、target/release 和 PATH 里都没有——"
+local MISSING_BIN = "找不到 zedext CLI：插件目录的 bin/、target/release 和 PATH 里都没有——"
   .. "用 install.sh 装进 PATH 里的目录（如 ~/.local/bin），或 setup({ bin = ... }) 显式指定"
 
 --- 同步调 CLI。返回 { code, stdout, stderr }；二进制缺失时 code=127。
@@ -44,7 +44,7 @@ function M.list_extensions()
   end
   local ok, data = pcall(vim.json.decode, r.stdout)
   if not ok or type(data) ~= "table" then
-    return nil, "解析 `zdext plugin list --json` 输出失败"
+    return nil, "解析 `zedext plugin list --json` 输出失败"
   end
   return data
 end

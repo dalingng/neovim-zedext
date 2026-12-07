@@ -9,14 +9,14 @@ Cargo workspace（`Cargo.toml`：edition 2024、`rust-version = "1.85"`）：
 
 | 路径 | 作用 |
 |---|---|
-| `crates/cli` | `zdext` 二进制（包名 `zedext-cli`），子命令 `plugin` / `resolve` / `mcp` / `dap`；入口 `crates/cli/src/main.rs`，命令实现在 `crates/cli/src/commands.rs`，MCP 在 `crates/cli/src/mcp/`，DAP 在 `crates/cli/src/dap/`（`mod.rs` 编排、`client.rs` 传输与状态机） |
+| `crates/cli` | `zedext` 二进制（包名 `zedext-cli`），子命令 `plugin` / `resolve` / `mcp` / `dap`；入口 `crates/cli/src/main.rs`，命令实现在 `crates/cli/src/commands.rs`，MCP 在 `crates/cli/src/mcp/`，DAP 在 `crates/cli/src/dap/`（`mod.rs` 编排、`client.rs` 传输与状态机） |
 | `crates/host` | `zedext-host`：wasmtime 组件宿主 + Zed ABI 绑定；`crates/host/src/bindings.rs` 生成绑定，`crates/host/src/lib.rs` 负责实例化与解析，`crates/host/src/state.rs` 实现 host imports，`crates/host/src/abi.rs` 读 `zed:api-version` 自定义段 |
 | `crates/registry` | `zedext-registry`：`support.toml` 模型（`model.rs`，编译期 `include_str!` 嵌入）、下载（`download.rs`，`https://api.zed.dev/extensions/<id>/download`）、解包（`unpack.rs`） |
 | `crates/host/wit/` | 从 Zed `crates/extension_api/wit/since_v0.6.0/` 复制的 WIT（Apache-2.0，见同目录 `LICENSE-APACHE`）；`extension.wit` 定义 `world extension` |
 | `lua/zedext/` | Neovim 插件实现：`init.lua`（setup / resolve / enable）、`config.lua`（默认值）、`completion.lua`（打字补全）、`list.lua`、`picker.lua`、`colors.lua`、`diagnostics.lua`、`health.lua` 等 |
 | `plugin/zedext.lua` | 插件入口：定义 `:ZedExt` 命令，把 `refresh` / `info` / `colors` 分派到 `lua/zedext/` |
 | `support.toml` | 白名单（仓库根，编译期嵌入 CLI） |
-| `tests/lua/` | Lua headless 测试：自写 runner `run.lua`、夹具 `fake-zdext` 与 `fake-lsp.js`、`e2e-*.lua` |
+| `tests/lua/` | Lua headless 测试：自写 runner `run.lua`、夹具 `fake-zedext` 与 `fake-lsp.js`、`e2e-*.lua` |
 | `.github/workflows/` | `ci.yml`（Rust + Lua 双 job）与 `release.yml`（tag `v*` 发布） |
 | `doc/` | 本文件与用户文档 `user-guide.md`；`zedext.txt` 只是 `:h zedext` 的索引页 |
 
@@ -25,7 +25,7 @@ Rust 侧依赖边界：`crates/host` 不依赖 `crates/registry`；扩展元数�
 
 ## 2. 扩展是怎么被执行的
 
-一条 `zdext resolve <id> --worktree <root>` 的完整链路：
+一条 `zedext resolve <id> --worktree <root>` 的完整链路：
 
 1. **绑定**：`crates/host/src/bindings.rs` 用 `wasmtime::component::bindgen!` 生成组件绑定，
    `path: "wit"`、`world: "extension"`；`worktree` / `project` / `key-value-store` 三个资源
@@ -69,7 +69,7 @@ Rust 侧依赖边界：`crates/host` 不依赖 `crates/registry`；扩展元数�
 
 ## 3. 怎么新增一个白名单扩展
 
-准入判据（五条，缺一条只能留在 `pending`，见 README「准入记录」）：`zdext plugin check <id>`
+准入判据（五条，缺一条只能留在 `pending`，见 README「准入记录」）：`zedext plugin check <id>`
 通过、LSP 能起、补全有真实候选、诊断真实送达、退出无残留进程。
 
 `support.toml` 一条 `[[extension]]` 的字段（类型见 `crates/registry/src/model.rs:15-41`）：
@@ -90,11 +90,11 @@ Rust 侧依赖边界：`crates/host` 不依赖 `crates/registry`；扩展元数�
 新增流程：
 
 1. 在 `support.toml` 追加条目，`archive_sha256 = ""` 先留空；
-2. 跑 `zdext plugin install <id> --data-dir /tmp/zedext-admission`：下载并打印实测
+2. 跑 `zedext plugin install <id> --data-dir /tmp/zedext-admission`：下载并打印实测
    `sha256 <hex>`，**不解包**，退出码 0；
 3. 把 sha256 回填 `archive_sha256`，重跑同一条命令，解包到
    `<data-dir>/extensions/<id>/<version>/`（`extension.toml` + `extension.wasm`）；
-4. 装好 LSP 后跑 `zdext plugin check <id> --data-dir /tmp/zedext-admission`，再用
+4. 装好 LSP 后跑 `zedext plugin check <id> --data-dir /tmp/zedext-admission`，再用
    `tests/lua/e2e-admission*.lua` 跑真 LSP 闭环（见第 4 节）；
 5. 白名单是**编译期嵌入**的（`crates/registry/src/model.rs:6`，`include_str!`），改完必须重编
    CLI：`cargo build --release -p zedext-cli`；只改文件不重编，跑的还是旧白名单。
@@ -128,7 +128,7 @@ Demo = "demo"
 - `crates/cli/tests/plugin_cli.rs`、`crates/cli/tests/mcp_stdio.rs`：CLI 解析、白名单输出、MCP 帧；
 - `crates/cli/src/dap/`：假适配器测两种 `initialized` 顺序、`--adapter-cmd` 切分、断点分组、`--config` 解析、退出码映射；
 - `crates/host/tests/abi_rejection.rs`：合成了一个声明 `0.0.6` 的最小 wasm，断言被拒绝；
-- `crates/host/tests/real_extensions.rs`：用本机已装扩展跑真实 wasm；未设 `ZDEXT_TEST_DATA_DIR`
+- `crates/host/tests/real_extensions.rs`：用本机已装扩展跑真实 wasm；未设 `ZEDEXT_TEST_DATA_DIR`
   或扩展缺失时整组跳过，CI 无网络也能跑；
 - `crates/registry`：`support.toml` 解析与字段约束（`supported` 必须有 sha256 等）。
 
@@ -162,7 +162,7 @@ nvim --headless -u NONE -l tests/lua/run.lua
 
 夹具：
 
-- `tests/lua/fake-zdext`：假 CLI，协议与真 CLI 一致；在 `setup({ bin = fake })` 里替换真二进制。
+- `tests/lua/fake-zedext`：假 CLI，协议与真 CLI 一致；在 `setup({ bin = fake })` 里替换真二进制。
   用环境变量造场景：`FAKE_RESOLVE_ERROR`（`requires_download` / `unsupported_abi` /
   `lsp_missing` / `host_failed`）、`FAKE_RESOLVE_COMMAND`、`FAKE_SETTINGS_LOG`、
   `FAKE_CALL_LOG`、`FAKE_LIST_JSON`；
@@ -183,13 +183,13 @@ nvim --headless -u NONE -l tests/lua/run.lua
 
 两类都靠两个环境变量（未设置时脚本自行 SKIP 并以 0 退出）：
 
-- `ZDEXT_BIN`：编译好的 `zdext`；
-- `ZDEXT_TEST_DATA_DIR`：已 `zdext plugin install` 过的 data 目录（`crates/host/tests/real_extensions.rs`
+- `ZEDEXT_BIN`：编译好的 `zedext`；
+- `ZEDEXT_TEST_DATA_DIR`：已 `zedext plugin install` 过的 data 目录（`crates/host/tests/real_extensions.rs`
   也认这个变量）。
 
 ```sh
 cargo build --release -p zedext-cli
-ZDEXT_BIN=target/release/zdext ZDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext \
+ZEDEXT_BIN=target/release/zedext ZEDEXT_TEST_DATA_DIR=$XDG_DATA_HOME/zedext \
   nvim --headless -u NONE -l tests/lua/e2e-admission.lua
 ```
 
@@ -202,7 +202,7 @@ luacheck lua plugin tests/lua      # 配置在 .luacheckrc：std = "lua51"
 stylua --check lua plugin tests/lua
 ```
 
-## 5. 调试模块：`zdext dap run`
+## 5. 调试模块：`zedext dap run`
 
 两个文件分工：`crates/cli/src/dap/mod.rs` 管一次运行的编排（参数 → 适配器命令 → 会话 → 快照 →
 退出码，外加文本/JSON 两套渲染），`crates/cli/src/dap/client.rs` 只做传输与状态机（帧读写、请求
@@ -251,7 +251,7 @@ seq 记账、`run_to_first_stop` / `step_once` / `wait_stop`），不认 CLI 参
 
 ```sh
 python -m venv /tmp/dap-venv && /tmp/dap-venv/bin/pip install debugpy
-target/release/zdext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy.adapter" \
+target/release/zedext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy.adapter" \
   --program sample.py --break sample.py:2 --worktree /tmp/dap-demo ; echo "exit=$?"
 ```
 
@@ -262,7 +262,7 @@ target/release/zdext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy.
   （`tests/lua/run.lua:212`）。
 - `vim.lsp.enable` 对“已经打开的 buffer”补接管有边界：插件在 enable 后自己遍历 buffer 触发
   `FileType`（`lua/zedext/init.lua:294-306`），否则用户得重新 `:e`。
-- `zdext mcp` 的 stdio 帧是**每行一个 JSON**，不是 LSP 的 `Content-Length` 头；写入只写
+- `zedext mcp` 的 stdio 帧是**每行一个 JSON**，不是 LSP 的 `Content-Length` 头；写入只写
   JSON-lines，读取两种都接受（`crates/cli/src/mcp/mod.rs:1-4`）。
 - DAP 扩展只认 `user-installed-path` 给的适配器路径，不给就去 GitHub 下载（宿主不支持）；
   CLI 缺省按适配器名在 `PATH` 找一次，或由 `--adapter-path` 显式指定
@@ -277,7 +277,7 @@ target/release/zdext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy.
   （`crates/cli/src/commands.rs:869-882`）；走到 Neovim 侧才在 stderr 提示一次。插件侧固定
   `stdpath("data")/zedext`。写测试时别假设两边是同一个目录。
 - `support.toml` 编译期嵌入：改白名单后必须 `cargo build --release -p zedext-cli`，否则
-  `zdext` 还是旧列表。
+  `zedext` 还是旧列表。
 
 ## 7. 发布流程
 
@@ -285,13 +285,13 @@ target/release/zdext dap run --adapter-cmd "/tmp/dap-venv/bin/python -m debugpy.
 
 | target | runner | 产物 |
 |---|---|---|
-| `x86_64-unknown-linux-gnu` | `ubuntu-22.04` | `zdext-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| `x86_64-unknown-linux-gnu` | `ubuntu-22.04` | `zedext-<version>-x86_64-unknown-linux-gnu.tar.gz` |
 | `aarch64-unknown-linux-gnu` | `ubuntu-22.04`（`cross` 0.2.5） | 同上换 target |
-| `x86_64-apple-darwin` | `macos-14` | `.tar.gz` |
-| `aarch64-apple-darwin` | `macos-14` | `.tar.gz` |
+| `x86_64-apple-darwin` | `macos-15` | `.tar.gz` |
+| `aarch64-apple-darwin` | `macos-15` | `.tar.gz` |
 
 流程：`cargo build --release --locked --target <target> -p zedext-cli` → 打包（包内只有
-`zdext`）→ 上传 artifact；`release` job 汇总生成 `sha256sums.txt`，用
+`zedext`）→ 上传 artifact；`release` job 汇总生成 `sha256sums.txt`，用
 `.github/release-notes.md` 渲染发布说明，再 `softprops/action-gh-release` 发到 GitHub Release。
 runner 一律钉版本，Linux 产物下界是 glibc 2.35，不提供 musl 静态二进制。
 

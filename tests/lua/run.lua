@@ -31,7 +31,7 @@ local function reset_lsp_config(name)
   end
 end
 
-local fake = root .. "/tests/lua/fake-zdext"
+local fake = root .. "/tests/lua/fake-zedext"
 check("假 CLI 可执行", vim.fn.executable(fake) == 1, fake)
 
 vim.cmd("runtime! plugin/zedext.lua")
@@ -296,7 +296,7 @@ check(
   supported_text
 )
 
--- LSP 键位：LspAttach 后只给 zdext-* 客户端建 buffer-local 映射；不覆盖用户映射；
+-- LSP 键位：LspAttach 后只给 zedext-* 客户端建 buffer-local 映射；不覆盖用户映射；
 -- keymaps.lsp / keymaps=false 两级开关。
 local keymaps = require("zedext.keymaps")
 
@@ -1057,7 +1057,7 @@ vim.keymap.set("n", "K", function() end, { desc = "vim.lsp.buf.hover()" })
 lsp_keymaps.attach(kb_buf, fake_client)
 local grr = buffer_map(kb_buf, "grr")
 check(
-  "非 zdext 客户端也建了 buffer-local grr 并覆盖内置默认",
+  "非 zedext 客户端也建了 buffer-local grr 并覆盖内置默认",
   grr ~= nil and grr.buffer == kb_buf and (grr.desc or ""):find("引用列表") ~= nil,
   vim.inspect(grr)
 )
@@ -1067,7 +1067,7 @@ check(
   vim.inspect(buffer_map(kb_buf, "gr"))
 )
 
--- ⑥b 闸门已放开：非 zdext-* 客户端（gopls）也建全组，四条补位键都在
+-- ⑥b 闸门已放开：非 zedext-* 客户端（gopls）也建全组，四条补位键都在
 for _, spec in ipairs({
   { "gd", "跳到定义" },
   { "gD", "跳到声明" },
@@ -1077,7 +1077,7 @@ for _, spec in ipairs({
 }) do
   local found = buffer_map(kb_buf, spec[1])
   check(
-    "非 zdext 客户端也建了 buffer-local " .. spec[1],
+    "非 zedext 客户端也建了 buffer-local " .. spec[1],
     found ~= nil and found.buffer == kb_buf and (found.desc or ""):find(spec[2]) ~= nil,
     vim.inspect(found)
   )
@@ -1677,7 +1677,7 @@ do
   local bin_cfg = require("zedext.config")
   local function fake_bin(dir)
     vim.fn.mkdir(dir, "p")
-    local path = vim.fs.joinpath(dir, "zdext")
+    local path = vim.fs.joinpath(dir, "zedext")
     vim.fn.writefile({ "#!/bin/sh", "exit 0" }, path)
     vim.fn.setfperm(path, "rwxr-xr-x")
     return path
@@ -1694,7 +1694,7 @@ do
     return empty_root
   end
   local found = bin_cfg.find_bin()
-  check("find_bin：PATH 里的 zdext 兜底命中", found == path_bin, tostring(found))
+  check("find_bin：PATH 里的 zedext 兜底命中", found == path_bin, tostring(found))
 
   bin_cfg.plugin_root = function()
     return vim.fs.dirname(vim.fs.dirname(plugin_bin))
@@ -1772,8 +1772,8 @@ do
 end
 
 -- 残留检查：测试脚本内所有 CLI 都是同步 wait，不应有存活 job。
-local procs = vim.system({ "pgrep", "-f", "fake-zdext" }, { text = true }):wait()
-check("无残留 fake-zdext 进程", procs.code == 1, procs.stdout)
+local procs = vim.system({ "pgrep", "-f", "fake-zedext" }, { text = true }):wait()
+check("无残留 fake-zedext 进程", procs.code == 1, procs.stdout)
 
 if #failures > 0 then
   print(("FAILED: %d 项"):format(#failures))

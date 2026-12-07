@@ -1,4 +1,4 @@
---- zdext 的 LSP 通用键位：任何 LSP 客户端 attach 到 buffer 就建 buffer-local 映射
+--- zedext 的 LSP 通用键位：任何 LSP 客户端 attach 到 buffer 就建 buffer-local 映射
 --- （zedext-* 与原生语言预设一视同仁），不动全局键位，也不覆盖用户自己设过的同名映射。
 local config = require("zedext.config")
 
@@ -181,7 +181,7 @@ function M.setup(options)
   local group = vim.api.nvim_create_augroup(GROUP, { clear = true })
   vim.api.nvim_create_autocmd("LspAttach", {
     group = group,
-    desc = "zedext: 给 zdext 客户端加 LSP 键位",
+    desc = "zedext: 给 zedext 客户端加 LSP 键位",
     callback = function(args)
       M.attach(args.buf, vim.lsp.get_client_by_id(args.data.client_id))
     end,

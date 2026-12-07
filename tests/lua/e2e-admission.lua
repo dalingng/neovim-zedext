@@ -1,8 +1,8 @@
 -- 准入验收：真 CLI + 真 toml 扩展 wasm + 真 taplo LSP。
 --
 -- 需要三个条件，缺一个就 SKIP（exit 0）：
---   ZDEXT_BIN            指向编译好的 zdext
---   ZDEXT_TEST_DATA_DIR  已安装 toml 1.1.0 的 data 目录
+--   ZEDEXT_BIN            指向编译好的 zedext
+--   ZEDEXT_TEST_DATA_DIR  已安装 toml 1.1.0 的 data 目录
 --   PATH 里有 taplo（cargo install taplo-cli --locked）
 --
 -- 验的是「闭环」而不是「配置拼对」：补全真的返回候选、诊断真的送到 Neovim。
@@ -14,13 +14,13 @@ local function skip(reason)
   os.exit(0)
 end
 
-local bin = vim.env.ZDEXT_BIN
-local data_dir = vim.env.ZDEXT_TEST_DATA_DIR
+local bin = vim.env.ZEDEXT_BIN
+local data_dir = vim.env.ZEDEXT_TEST_DATA_DIR
 if not bin or not data_dir then
-  skip("未设置 ZDEXT_BIN / ZDEXT_TEST_DATA_DIR")
+  skip("未设置 ZEDEXT_BIN / ZEDEXT_TEST_DATA_DIR")
 end
 if vim.fn.executable(bin) ~= 1 then
-  skip("ZDEXT_BIN 不可执行：" .. bin)
+  skip("ZEDEXT_BIN 不可执行：" .. bin)
 end
 local wasm = vim.fs.joinpath(data_dir, "extensions", "toml", "1.1.0", "extension.wasm")
 if vim.fn.filereadable(wasm) ~= 1 then

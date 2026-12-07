@@ -1,5 +1,5 @@
 -- 端到端测试：真 CLI + 真扩展 wasm + 假 LSP 脚本。
--- 需要：ZDEXT_BIN 指向编译好的 release 二进制，ZDEXT_TEST_DATA_DIR 指向已安装
+-- 需要：ZEDEXT_BIN 指向编译好的 release 二进制，ZEDEXT_TEST_DATA_DIR 指向已安装
 -- emmylua 0.20.2 的 data 目录。缺任一条件或扩展未装时跳过（exit 0）。
 -- 验证：vim.lsp.config["zedext-emmylua"] 拿到真实 cmd/init_options/settings，
 -- 并且假 LSP 脚本真的被启动（其日志文件出现）。
@@ -11,13 +11,13 @@ local function skip(reason)
   os.exit(0)
 end
 
-local bin = vim.env.ZDEXT_BIN
-local data_dir = vim.env.ZDEXT_TEST_DATA_DIR
+local bin = vim.env.ZEDEXT_BIN
+local data_dir = vim.env.ZEDEXT_TEST_DATA_DIR
 if not bin or not data_dir then
-  skip("未设置 ZDEXT_BIN / ZDEXT_TEST_DATA_DIR")
+  skip("未设置 ZEDEXT_BIN / ZEDEXT_TEST_DATA_DIR")
 end
 if vim.fn.executable(bin) ~= 1 then
-  skip("ZDEXT_BIN 不可执行：" .. bin)
+  skip("ZEDEXT_BIN 不可执行：" .. bin)
 end
 local wasm = vim.fs.joinpath(data_dir, "extensions", "emmylua", "0.20.2", "extension.wasm")
 if vim.fn.filereadable(wasm) ~= 1 then

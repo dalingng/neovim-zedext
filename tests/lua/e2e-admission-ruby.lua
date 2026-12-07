@@ -1,8 +1,8 @@
 -- 准入验收（第三条）：真 CLI + 真 ruby 扩展 wasm + 真 ruby-lsp。
 --
 -- 需要三个条件，缺一个就 SKIP（exit 0）：
---   ZDEXT_BIN            指向编译好的 zdext
---   ZDEXT_TEST_DATA_DIR  已安装 ruby 0.16.22 的 data 目录
+--   ZEDEXT_BIN            指向编译好的 zedext
+--   ZEDEXT_TEST_DATA_DIR  已安装 ruby 0.16.22 的 data 目录
 --   PATH 里有 ruby-lsp（gem install ruby-lsp）
 --
 -- 验的是闭环：String 方法补全真的返回候选、语法错误真的报诊断。
@@ -14,13 +14,13 @@ local function skip(reason)
   os.exit(0)
 end
 
-local bin = vim.env.ZDEXT_BIN
-local data_dir = vim.env.ZDEXT_TEST_DATA_DIR
+local bin = vim.env.ZEDEXT_BIN
+local data_dir = vim.env.ZEDEXT_TEST_DATA_DIR
 if not bin or not data_dir then
-  skip("未设置 ZDEXT_BIN / ZDEXT_TEST_DATA_DIR")
+  skip("未设置 ZEDEXT_BIN / ZEDEXT_TEST_DATA_DIR")
 end
 if vim.fn.executable(bin) ~= 1 then
-  skip("ZDEXT_BIN 不可执行：" .. bin)
+  skip("ZEDEXT_BIN 不可执行：" .. bin)
 end
 local wasm = vim.fs.joinpath(data_dir, "extensions", "ruby", "0.16.22", "extension.wasm")
 if vim.fn.filereadable(wasm) ~= 1 then

@@ -50,7 +50,7 @@ zedext CLI 安装脚本（Linux / macOS）
   Linux arm64          -> aarch64-unknown-linux-gnu
   macOS Intel          -> x86_64-apple-darwin
   macOS Apple Silicon  -> aarch64-apple-darwin
-  Windows 不管：请用 release 里的 .zip 手动解压。
+  Windows 原生不支持；Windows 用户请在 WSL 里按 Linux 装。
 
 校验:
   优先 sha256sum，macOS 上退回 shasum -a 256；两个都没有就报错退出，不跳过校验。

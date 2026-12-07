@@ -1672,6 +1672,62 @@ if has_012 then
   vim.o.autocomplete = saved_autocomplete
 end
 
+-- ⑬ config.find_bin()：插件目录内优先，PATH 兜底；显式 setup({ bin }) 不探测。
+do
+  local bin_cfg = require("zedext.config")
+  local function fake_bin(dir)
+    vim.fn.mkdir(dir, "p")
+    local path = vim.fs.joinpath(dir, "zdext")
+    vim.fn.writefile({ "#!/bin/sh", "exit 0" }, path)
+    vim.fn.setfperm(path, "rwxr-xr-x")
+    return path
+  end
+
+  local saved_path, saved_root = vim.env.PATH, bin_cfg.plugin_root
+  local path_bin = fake_bin(vim.fn.tempname() .. "/path")
+  local plugin_bin = fake_bin(vim.fn.tempname() .. "/plug/bin")
+  local empty_root = vim.fn.tempname() .. "/plug"
+  local path_dir = vim.fs.dirname(path_bin)
+  vim.env.PATH = path_dir .. ":" .. saved_path
+
+  bin_cfg.plugin_root = function()
+    return empty_root
+  end
+  local found = bin_cfg.find_bin()
+  check("find_bin：PATH 里的 zdext 兜底命中", found == path_bin, tostring(found))
+
+  bin_cfg.plugin_root = function()
+    return vim.fs.dirname(vim.fs.dirname(plugin_bin))
+  end
+  found = bin_cfg.find_bin()
+  check("find_bin：插件目录内优先于 PATH", found == plugin_bin, tostring(found))
+
+  vim.env.PATH = vim.fn.tempname() .. "/empty"
+  bin_cfg.plugin_root = function()
+    return empty_root
+  end
+  found = bin_cfg.find_bin()
+  check("find_bin：插件目录与 PATH 都没有时返回 nil", found == nil, tostring(found))
+
+  vim.env.PATH = path_dir .. ":" .. saved_path
+  local probes = 0
+  bin_cfg.plugin_root = function()
+    probes = probes + 1
+    return empty_root
+  end
+  local opts = bin_cfg.setup({ bin = "/x/y/z", data_dir = vim.fn.tempname() .. "/zedext" })
+  check("setup({ bin }) 原样使用给定值", opts.bin == "/x/y/z", tostring(opts.bin))
+  check(
+    "setup({ bin }) 不探测插件目录",
+    probes == 0,
+    "plugin_root 调用了 " .. probes .. " 次"
+  )
+
+  bin_cfg.plugin_root = saved_root
+  vim.env.PATH = saved_path
+  zedext.setup({ bin = fake, data_dir = data_dir, lsp_autostart = false })
+end
+
 -- 残留检查：测试脚本内所有 CLI 都是同步 wait，不应有存活 job。
 local procs = vim.system({ "pgrep", "-f", "fake-zdext" }, { text = true }):wait()
 check("无残留 fake-zdext 进程", procs.code == 1, procs.stdout)

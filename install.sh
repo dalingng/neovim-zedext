@@ -303,8 +303,9 @@ mv -f "$staged" "$bin_dir/zdext"
 
 printf '已安装：%s（zdext %s，target=%s）\n' "$bin_dir/zdext" "$version" "$target"
 
+in_path=0
 case ":$PATH:" in
-  *":$bin_dir:"*) ;;
+  *":$bin_dir:"*) in_path=1 ;;
   *)
     printf '\n%s 不在 PATH 里，加一行（按你的 shell 选）：\n' "$bin_dir"
     printf '  export PATH="%s:$PATH"\n' "$bin_dir"
@@ -312,9 +313,15 @@ case ":$PATH:" in
 esac
 
 printf '\n下一步：装 Neovim 插件（本脚本只装 CLI）\n'
-printf '插件只在 <插件目录>/bin/zdext、<插件目录>/target/release/zdext 找 CLI，不搜 PATH，所以要指过去：\n'
-printf '  lazy.nvim:\n'
-printf '    { "dalingng/neovim-zedext",\n'
-printf '      config = function() require("zedext").setup({ bin = "%s" }) end }\n' "$bin_dir/zdext"
-printf '  或者把 CLI 直接装进插件目录：install.sh --bin-dir <插件目录>/bin\n'
+printf '插件依次找 <插件目录>/bin/zdext、<插件目录>/target/release/zdext，最后才是 PATH 里的 zdext：\n'
+if [ "$in_path" = 1 ]; then
+  printf '  %s 已在 PATH 里，插件自己就能找到，setup() 就够：\n' "$bin_dir"
+  printf '    { "dalingng/neovim-zedext", config = function() require("zedext").setup() end }\n'
+else
+  printf '  %s 不在 PATH 里，插件找不到它——三选一：\n' "$bin_dir"
+  printf '    1) 把上面那行 export 写进 shell 配置，重开 shell\n'
+  printf '    2) 显式指定：config = function() require("zedext").setup({ bin = "%s" }) end\n' \
+    "$bin_dir/zdext"
+  printf '    3) 装进插件目录：install.sh --bin-dir <插件目录>/bin\n'
+fi
 printf '  文档: https://github.com/dalingng/neovim-zedext\n'

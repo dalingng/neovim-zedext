@@ -37,8 +37,9 @@ Linux / macOS 一条命令（不需要 Rust，装到 `${ZDEXT_BIN_DIR:-$HOME/.lo
 curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
 ```
 
-插件只在 `<插件目录>/bin/zdext`、`<插件目录>/target/release/zdext` 找 CLI，**不搜 `PATH`**——装到
-`~/.local/bin` 时要么 `setup({ bin = vim.fn.exepath("zdext") })`，要么直接把 CLI 装进插件目录：
+插件依次找 `<插件目录>/bin/zdext`、`<插件目录>/target/release/zdext`，最后 `PATH` 里的 `zdext`
+（`vim.fn.exepath`）——装到 `~/.local/bin` 且该目录在 `PATH` 里就能直接用；想钉死某个 binary 就
+`setup({ bin = ... })`，也可以直接把 CLI 装进插件目录：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh \
@@ -247,7 +248,7 @@ Zed 扩展 manifest 能声明的类别（`zed/crates/extension/src/extension_man
 lazy.nvim（上面「快速开始」里的完整片段）、[vim.pack](https://neovim.io/doc/user/pack.html)、
 mini.deps、packer 都行——本插件只依赖 Neovim 自带的 `vim.lsp.config`，**没有 Lua 依赖**。
 插件目录必须在 `runtimepath` 里，CLI 探测按 `<插件目录>/bin/zdext` → `<插件目录>/target/release/zdext`
-顺序找，都没命中就报「找不到 zdext CLI」。
+→ `PATH` 里的 `zdext`（`vim.fn.exepath`）顺序找，都没命中就报「找不到 zdext CLI」。
 
 用 `vim.pack`（Neovim 0.12+）的话：
 
@@ -274,8 +275,9 @@ curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install
 - 参数：`--version <X>`（`1.2.3` 或 `v1.2.3` 都认）、`--bin-dir <目录>`、`--dry-run`（只打印解析出的
   os / arch / target / 下载 URL / 安装路径）、`--help`。走管道传参要带 `-s --`：
   `... | bash -s -- --version 0.1.0`。
-- 脚本只装 CLI，**Neovim 插件还是用 lazy.nvim / vim.pack 装**；插件不搜 `PATH`，装到 `~/.local/bin`
-  要么 `setup({ bin = vim.fn.exepath("zdext") })`，要么 `--bin-dir` 指到插件的 `bin/`。
+- 脚本只装 CLI，**Neovim 插件还是用 lazy.nvim / vim.pack 装**；装到 `~/.local/bin` 且该目录在
+  `PATH` 里，插件自己就能找到（最后才查 `PATH`）；想换位置就 `setup({ bin = ... })`，或者
+  `--bin-dir` 指到插件的 `bin/`。
 - 校验不过、版本不存在、平台不支持、下载失败都会打印可照做的错误并退出非 0，不会留下半个二进制。
 - 卸载：`rm <bin-dir>/zdext`。
 
@@ -305,7 +307,8 @@ Linux 预编译包要求 **glibc ≥ 2.35**（`ubuntu-22.04` runner 构建；本
 `GLIBC_2.34`，CI 以实际产物为准）。需要更老的发行版下界（例如 glibc 2.17）请走源码构建——本版
 **不提供 musl 静态二进制**。`zdext --version` 能打印版本号就说明二进制可用。
 
-CLI 装在别处时用 `setup({ bin = "/path/to/zdext" })` 指定；Windows 上 `bin/zdext.exe` 同样会被探测。
+CLI 既不在插件目录也不在 `PATH` 时用 `setup({ bin = "/path/to/zdext" })` 指定；Windows 上
+`bin/zdext.exe` 同样会被探测。
 
 ### 3. 从源码构建（没有对应平台包时的备选）
 
@@ -320,7 +323,7 @@ mkdir -p bin && cp target/release/zdext bin/
 
 ```lua
 require("zedext").setup({
-  bin = nil,            -- CLI 路径；nil = 自动探测 <插件>/bin/zdext、<插件>/target/release/zdext
+  bin = nil,            -- CLI 路径；nil = 自动探测 <插件>/bin/zdext、<插件>/target/release/zdext、PATH
   data_dir = nil,       -- 扩展与缓存放哪；nil = stdpath("data")/zedext
   conflict = "warn",    -- 与已有 vim.lsp.config["zedext-<id>"] 撞车：warn | skip | force
   lsp_autostart = true, -- 写入配置后是否立刻 vim.lsp.enable

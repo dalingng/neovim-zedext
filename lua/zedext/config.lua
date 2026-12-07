@@ -2,7 +2,7 @@
 local M = {}
 
 M.defaults = {
-  --- zdext CLI 路径；nil 时按插件 bin/ → target/release 顺序探测。
+  --- zdext CLI 路径；nil 时按插件 bin/ → target/release → PATH 顺序探测。
   bin = nil,
   --- 扩展安装根目录；nil 时用 stdpath('data')/zedext。
   data_dir = nil,
@@ -57,11 +57,14 @@ function M.plugin_root()
   return vim.fs.dirname(vim.fs.dirname(dir))
 end
 
+--- 插件目录内的 binary 优先，PATH 里的 zdext 只作兜底：开发者本地 target/release
+--- 不该被系统里装过的旧版本抢走。
 function M.find_bin()
   local root = M.plugin_root()
   local candidates = {
     vim.fs.joinpath(root, "bin", "zdext"),
     vim.fs.joinpath(root, "target", "release", "zdext"),
+    vim.fn.exepath("zdext"), -- 没找到时返回空串，executable("") == 0
   }
   for _, path in ipairs(candidates) do
     if vim.fn.executable(path) == 1 then

@@ -26,8 +26,9 @@ curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install
 - `--version <X>`（`1.2.3` / `v1.2.3` 都认）、`--bin-dir <目录>`、`--dry-run`（只打印解析结果）、
   `--help`；管道传参写成 `... | bash -s -- --version 0.1.0`。
 - **脚本只装 CLI**：Neovim 插件仍用 lazy.nvim / `vim.pack` 装（见 [README](../README.md)）。
-  插件不搜 `PATH`，装到 `~/.local/bin` 时要么 `setup({ bin = vim.fn.exepath("zdext") })`，
-  要么把 CLI 装进插件目录：`... | bash -s -- --bin-dir ~/.local/share/nvim/lazy/neovim-zedext/bin`。
+  默认装到 `~/.local/bin`，只要这个目录在 `PATH` 里，插件就能找到它（`PATH` 是最后一道兜底）；
+  想换位置就 `setup({ bin = ... })`，或者把 CLI 装进插件目录：
+  `... | bash -s -- --bin-dir ~/.local/share/nvim/lazy/neovim-zedext/bin`。
 - 卸载：`rm <bin-dir>/zdext`。
 
 ### 预编译包
@@ -58,7 +59,7 @@ cargo build --release -p zedext-cli
 mkdir -p bin && cp target/release/zdext bin/
 ```
 
-或者直接装进 Cargo 的 `PATH`：
+或者让 Cargo 装进 `~/.cargo/bin`（该目录在 `PATH` 里的话插件就能找到，见下一节）：
 
 ```sh
 cargo install --path crates/cli
@@ -66,12 +67,14 @@ cargo install --path crates/cli
 
 ### 插件如何找到 CLI
 
-不传 `bin` 时按顺序探测（`lua/zedext/config.lua:57-69`）：
+不传 `bin` 时按顺序探测（`lua/zedext/config.lua:62-75`）：
 
 1. `<插件目录>/bin/zdext`
 2. `<插件目录>/target/release/zdext`
+3. `PATH` 里的 `zdext`（`vim.fn.exepath`，兜底）
 
-装在别处就显式指定：`require("zedext").setup({ bin = "/path/to/zdext" })`。
+前两个是插件目录内的 binary，优先于 `PATH`，避免本地开发时的 `target/release` 被系统里装的旧版本抢走。
+装到别处、又不在 `PATH` 里，就显式指定：`require("zedext").setup({ bin = "/path/to/zdext" })`。
 
 ### data_dir 怎么选
 
@@ -107,7 +110,7 @@ require("zedext").setup()
 
 | 选项 | 默认 | 说明 |
 |---|---|---|
-| `bin` | `nil` | `zdext` 路径；`nil` 按 `bin/zdext` → `target/release/zdext` 探测 |
+| `bin` | `nil` | `zdext` 路径；`nil` 按 `bin/zdext` → `target/release/zdext` → `PATH` 探测 |
 | `data_dir` | `nil` | 扩展安装根目录；`nil` 用 `stdpath("data")/zedext` |
 | `conflict` | `"warn"` | 与已有 `vim.lsp.config["zedext-<id>"]` 撞车：`warn` / `skip` / `force` |
 | `lsp_autostart` | `true` | 启用扩展后是否立即 `vim.lsp.enable` |

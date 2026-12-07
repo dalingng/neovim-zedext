@@ -603,6 +603,29 @@ snippet files and wires them up:
 - Turn it off / change the key: `setup({ snippets = false })` /
   `setup({ snippets = { keys = { expand = "<C-j>" } } })`.
 
+### Inline blame and the changed-files list (on by default)
+
+Display only — there is no stage / commit / checkout entry point:
+
+- Wherever the cursor sits, the end of that line shows `author · 3 days ago` (relative time, the
+  same as Zed's `inline_blame.date_style = "relative"`). It renders once **300 ms** after the cursor
+  stops moving — Zed's `inline_blame.delay_ms` defaults to 0, but we deliberately debounce so a
+  cursor move never forks a `git blame` each time.
+- Turn it off: `setup({ git = { inline_blame = false } })`; `setup({ git = false })` also turns off
+  the change markers.
+- `:ZedExt git status` lists changed files through the same picker backends (telescope / fzf-lua /
+  snacks / built-in float), one entry per file: `M  path` (modified), `A` (added), `D` (deleted),
+  `R` (renamed), `U` (conflict), `?` (untracked); staged entries are marked `(staged)`. `<CR>` opens
+  the file, and on the built-in float `<C-v>` / `<C-x>` open it in a vertical / horizontal split.
+- `require("zedext").git_branch()`: the current branch name, the 7-character short sha on a detached
+  HEAD, and `nil` outside a repository. lualine example:
+
+```lua
+require("lualine").setup({
+  sections = { lualine_b = { function() return require("zedext").git_branch() or "" end } },
+})
+```
+
 ### Pull diagnostics (off by default)
 
 Some LSPs only do **pull diagnostics**: the server declares `textDocument/diagnostic` via dynamic

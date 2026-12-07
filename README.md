@@ -528,6 +528,26 @@ LSP 的候选原来只到「数据层」：`vim.lsp.completion.enable` 没被调
   `shell script → sh`、`c++ → cpp`、`c# → cs` 的别名，其余按同名匹配。
 - 关掉 / 换键：`setup({ snippets = false })` / `setup({ snippets = { keys = { expand = "<C-j>" } } })`。
 
+### 光标行 blame 与变更文件列表（默认开）
+
+只读展示，没有任何 stage / commit / checkout 入口：
+
+- 光标停在哪一行，行末就显示 `作者 · 3 天前`（相对时间，和 Zed 的
+  `inline_blame.date_style = "relative"` 一致）。移动光标 **300 ms** 后才渲染一次——Zed 的
+  `inline_blame.delay_ms` 默认 0，这里刻意加了防抖，免得每次移动都 fork 一个 `git blame`。
+- 关掉：`setup({ git = { inline_blame = false } })`；`setup({ git = false })` 连变更标记一起关。
+- `:ZedExt git status` 用同一个选择器后端（telescope / fzf-lua / snacks / 内置浮窗）列变更文件，
+  每行 `M  path`（修改）、`A`（新增）、`D`（删除）、`R`（重命名）、`U`（冲突）、`?`（未跟踪），
+  已暂存的条目后面标「（已暂存）」；`<CR>` 打开、内置浮窗上 `<C-v>` / `<C-x>` 竖/横分屏。
+- `require("zedext").git_branch()`：当前分支名，detached HEAD 返回 7 位短 sha，非仓库返回
+  `nil`。lualine 接入示例：
+
+```lua
+require("lualine").setup({
+  sections = { lualine_b = { function() return require("zedext").git_branch() or "" end } },
+})
+```
+
 ### pull 诊断（默认关闭）
 
 有些 LSP 只做 **pull 诊断**：服务端用动态注册声明 `textDocument/diagnostic`，客户端一旦宣告了

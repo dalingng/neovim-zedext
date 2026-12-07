@@ -586,6 +586,20 @@ local function apply_keymaps(keymaps)
   end
 end
 
+--- 当前分支名（detached HEAD 时是短 sha，非仓库返回 nil）。给状态栏之类的调用方用：
+--- `require("zedext").git_branch()`；git 模块不在（#83 未装的那一档）时安静返回 nil。
+function M.git_branch(cwd)
+  local ok, git = pcall(require, "zedext.git")
+  if not ok or type(git) ~= "table" or type(git.branch) ~= "function" then
+    return nil
+  end
+  local ok2, branch = pcall(git.branch, cwd or vim.fn.getcwd())
+  if not ok2 then
+    return nil
+  end
+  return branch
+end
+
 function M.setup(opts)
   local options = config.setup(opts)
   apply_keymaps(options.keymaps)
@@ -598,6 +612,7 @@ function M.setup(opts)
   require("zedext.completion").setup(options)
   require("zedext.snippets").setup(options.snippets)
   require("zedext.git").setup(options.git)
+  require("zedext.git_blame").setup(options.git)
   require("zedext.float_close").setup(options)
   require("zedext.colors").setup(options.colors)
   return M

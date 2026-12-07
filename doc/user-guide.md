@@ -1011,6 +1011,41 @@ VSCode 风格的文件（`{ "<名字>": { prefix, body, description } }`），�
 - 坏文件 / 坏条目跳过，不弹提示（扩展代码不是用户写的）。
 - 关掉：`setup({ snippets = false })`；换键：`setup({ snippets = { keys = { expand = "<C-j>" } } })`。
 
+## 光标行 blame 与变更文件列表
+
+只读展示，没有 stage / commit / checkout / stash 的任何入口。
+
+- **光标行 blame**：光标停在哪一行，行末（`virt_text_pos="eol"`）显示 `作者 · 3 天前`，高亮组
+  `ZedextGitBlame` 默认 link 到 `Comment`。相对时间的档位：刚刚 / N 分钟前 / N 小时前 / N 天前 /
+  N 个月前 / N 年前——和 Zed 的 `inline_blame.date_style = "relative"` 一致。
+- **300 ms 防抖**：Zed 的 `inline_blame.delay_ms` 默认 0，我们固定 300 ms，避免光标每动一格就
+  fork 一个 `git blame`。这是本项目对 Zed 的一处口径差异。
+- 开关：`setup({ git = { inline_blame = false } })` 只关 blame（`git.gutter` 那套变更标记不受影响）；
+  `setup({ git = false })` 连变更标记一起关。关掉时零 extmark、不装 autocmd。
+- 非 git 仓库 / 未跟踪文件：安静跳过，不弹通知。
+- **`:ZedExt git status`**：用和 `gd` / 引用列表同一个选择器后端（telescope / fzf-lua / snacks /
+  内置浮窗）列出变更文件，每行 `标记  path`：
+
+  | 标记 | 含义 |
+  |---|---|
+  | `M` | 修改 |
+  | `A` | 新增 |
+  | `D` | 删除 |
+  | `R` | 重命名 |
+  | `U` | 冲突 |
+  | `?` | 未跟踪 |
+
+  已暂存的条目在行尾补「（已暂存）」。`<CR>` 打开文件；内置浮窗上 `<C-v>` / `<C-x>` 竖 / 横分屏
+  （telescope / fzf-lua / snacks 用它们自己的分屏键位）。
+- **`git_branch()`**：`require("zedext").git_branch()` 返回当前分支名，detached HEAD 时返回 7 位
+  短 sha，非仓库返回 `nil`。lualine 接入：
+
+```lua
+require("lualine").setup({
+  sections = { lualine_b = { function() return require("zedext").git_branch() or "" end } },
+})
+```
+
 ## pull 诊断
 
 有些 LSP 只做 pull 诊断（如 `csharp-ls`）：服务端动态注册 `textDocument/diagnostic`，客户端
@@ -1039,6 +1074,7 @@ zedext.list_extensions()           -- 已装扩展数组
 zedext.resolve(id, worktree)       -- 宿主解析结果
 zedext.refresh()                   -- 清空 resolve 缓存
 zedext.explain_error(err, ext)     -- 把宿主错误翻成人话
+zedext.git_branch()                -- 分支名 / detached 时的短 sha / 非仓库 nil
 require("zedext.picker").select(items, opts, on_choice) -- 用同一选择器选任意列表
 ```
 

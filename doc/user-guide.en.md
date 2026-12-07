@@ -1126,6 +1126,44 @@ A stem not listed above matches only when it equals the filetype (`go.json` → 
 - Turn it off: `setup({ snippets = false })`; change the key:
   `setup({ snippets = { keys = { expand = "<C-j>" } } })`.
 
+## Inline blame and the changed-files list
+
+Display only — there is no stage / commit / checkout / stash entry point of any kind.
+
+- **Inline blame**: wherever the cursor sits, the end of that line (`virt_text_pos="eol"`) shows
+  `author · 3 days ago`; the highlight group `ZedextGitBlame` links to `Comment` by default.
+  Relative-time buckets: just now / N minutes ago / N hours ago / N days ago / N months ago /
+  N years ago — the same as Zed's `inline_blame.date_style = "relative"`.
+- **300 ms debounce**: Zed's `inline_blame.delay_ms` defaults to 0, but we pin it to 300 ms so
+  moving the cursor one cell never forks a `git blame`. That is one deliberate difference from Zed.
+- Switch it off: `setup({ git = { inline_blame = false } })` turns off blame only (the change
+  markers behind `git.gutter` stay); `setup({ git = false })` turns the change markers off too.
+  While off there are no extmarks and no autocmds.
+- Outside a repository, or for an untracked file: skipped silently, with no notification.
+- **`:ZedExt git status`** lists changed files through the same picker backends as `gd` / the
+  reference list (telescope / fzf-lua / snacks / built-in float), one entry per file, `mark  path`:
+
+  | Mark | Meaning |
+  |---|---|
+  | `M` | modified |
+  | `A` | added |
+  | `D` | deleted |
+  | `R` | renamed |
+  | `U` | conflicted |
+  | `?` | untracked |
+
+  Staged entries carry a trailing `(staged)`. `<CR>` opens the file; on the built-in float
+  `<C-v>` / `<C-x>` open it in a vertical / horizontal split (telescope / fzf-lua / snacks use
+  their own split keys).
+- **`git_branch()`**: `require("zedext").git_branch()` returns the current branch name, the
+  7-character short sha on a detached HEAD, and `nil` outside a repository. lualine example:
+
+```lua
+require("lualine").setup({
+  sections = { lualine_b = { function() return require("zedext").git_branch() or "" end } },
+})
+```
+
 ## Pull diagnostics
 
 Some LSPs only do pull diagnostics (e.g. `csharp-ls`): the server dynamically registers
@@ -1158,6 +1196,7 @@ zedext.list_extensions()           -- installed extension array
 zedext.resolve(id, worktree)       -- host resolution result
 zedext.refresh()                   -- clear the resolve cache
 zedext.explain_error(err, ext)     -- turn host errors into plain language
+zedext.git_branch()                -- branch name / short sha when detached / nil outside a repo
 require("zedext.picker").select(items, opts, on_choice) -- pick any list with the same picker
 ```
 

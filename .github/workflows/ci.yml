@@ -68,6 +68,8 @@ jobs:
       - run: nvim --headless -u NONE -l tests/lua/git-gutter.lua
       # 扩展 snippet：stem→filetype 过滤 / 缓存 / <Tab> 精确匹配展开 / :ZedExt snippets。
       - run: nvim --headless -u NONE -l tests/lua/snippets.lua
+      # git 展示层：光标行 blame（300 ms 防抖 / 开关 / 非仓库安静）+ :ZedExt git status + git_branch()。
+      - run: nvim --headless -u NONE -l tests/lua/git-blame.lua
       # native 已接管的 filetype 不再跑扩展：不 resolve、不 notify、不挂第二个客户端。
       - run: nvim --headless -u NONE -l tests/lua/auto-native.lua
       # gd/gD 多结果走浮窗（不开 quickfix）+ picker 预览/分屏。

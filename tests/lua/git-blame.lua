@@ -60,119 +60,12 @@ vim.fn.writefile({ "line one", "line two", "line three by bob" }, file)
 git_run(repo, { "add", "a.lua" })
 check("夹具：第二个提交成功（Bob，1 天前）", commit(repo, "second", 86400, "Bob"))
 
----------------------------------------------------------------- git 模块（真模块或最小桩）
+---------------------------------------------------------------- git 模块
 
-local git_ok, git = pcall(require, "zedext.git")
-local using_stub = false
-
-if not git_ok then
-  using_stub = true
-  local function cmd(cwd, argv)
-    local res = git_run(cwd, argv)
-    if res.code ~= 0 then
-      return nil
-    end
-    return res.stdout
-  end
-
-  local function toplevel(path)
-    local dir = vim.fs.dirname(path)
-    local out = cmd(dir, { "rev-parse", "--show-toplevel" })
-    return out and vim.trim(out) or nil
-  end
-
-  git = {}
-  package.loaded["zedext.git"] = git
-
-  function git.repo_root(bufnr)
-    local name = vim.api.nvim_buf_get_name(bufnr or 0)
-    if name == "" then
-      name = vim.fs.joinpath(vim.fn.getcwd(), "dummy")
-    end
-    return toplevel(name)
-  end
-
-  function git.blame(bufnr)
-    local name = vim.api.nvim_buf_get_name(bufnr)
-    if name == "" then
-      return nil
-    end
-    local top = toplevel(name)
-    if top == nil then
-      return nil
-    end
-    local out = cmd(top, { "blame", "--line-porcelain", "--", name:sub(#top + 2) })
-    if out == nil then
-      return nil
-    end
-    local result, current = {}, nil
-    for line in (out .. "\n"):gmatch("(.-)\n") do
-      local sha, _, final = line:match("^(%x+) (%d+) (%d+)")
-      if sha ~= nil then
-        current = { sha = sha }
-        result[tonumber(final)] = current
-      elseif current ~= nil then
-        local key, value = line:match("^(%w[%w%-]*) (.*)$")
-        if key == "author" then
-          current.author = value
-        elseif key == "author-time" then
-          current.time = tonumber(value)
-        elseif key == "summary" then
-          current.summary = value
-        end
-      end
-    end
-    return result
-  end
-
-  function git.status(cwd)
-    local out = cmd(cwd, { "status", "--porcelain=v1", "-uall" })
-    if out == nil then
-      return nil
-    end
-    local entries = {}
-    for line in out:gmatch("([^\n]+)") do
-      local xy, path = line:sub(1, 2), line:sub(4)
-      local mark = "M"
-      if xy == "??" then
-        mark = "?"
-      elseif xy:find("U") or xy == "DD" or xy == "AA" then
-        mark = "U"
-      elseif xy:find("R") then
-        mark = "R"
-      elseif xy:find("A") then
-        mark = "A"
-      elseif xy:find("D") then
-        mark = "D"
-      end
-      entries[#entries + 1] = {
-        path = path,
-        status = mark,
-        staged = xy:sub(1, 1) ~= " " and xy:sub(1, 1) ~= "?",
-      }
-    end
-    return entries
-  end
-
-  function git.branch(cwd)
-    local out = cmd(cwd, { "rev-parse", "--abbrev-ref", "HEAD" })
-    if out == nil then
-      return nil
-    end
-    local name = vim.trim(out)
-    if name ~= "HEAD" then
-      return name
-    end
-    local short = cmd(cwd, { "rev-parse", "--short", "HEAD" })
-    return short and vim.trim(short) or nil
-  end
-end
-
-check(
-  "git 模块可用（真模块或最小桩）",
-  type(git) == "table",
-  using_stub and "用桩" or "真模块"
-)
+-- 依赖 #83 的 lua/zedext/git.lua（`blame` / `status` / `branch` / `repo_root`）。
+-- 缺模块直接红：本卡的真仓库断言没有它就不是真证据。
+local git = require("zedext.git")
+check("zedext.git 可用（#83 地基）", type(git) == "table")
 
 ---------------------------------------------------------------- 工具
 
@@ -265,8 +158,8 @@ local text3 = blame_text(bufnr)
 check("②g 第 3 行换成 Bob", type(text3) == "string" and text3:find("Bob") ~= nil, text3)
 check("②h 只有一条 extmark", #extmarks(bufnr) == 1, tostring(#extmarks(bufnr)))
 
--- 同一 commit 的连续行（第 1、2 行都是 Alice）不重复调 git：桩没缓存，这里只对真模块断言。
-if not using_stub then
+-- 同一 commit 的连续行（第 1、2 行都是 Alice）不重复跑 git：300 ms 防抖把两次移动合并成一次渲染。
+do
   local calls = 0
   local real_blame = git.blame
   git.blame = function(...)
@@ -275,11 +168,12 @@ if not using_stub then
   end
   move_to(bufnr, 1)
   move_to(bufnr, 2)
-  vim.wait(50)
+  -- 300 ms 防抖窗口过完，合并后的那一次渲染才算发生
+  vim.wait(500)
   git.blame = real_blame
   check(
-    "②i 缓存生效：同 commit 内两次移动 ≤ 1 次 git 调用",
-    calls <= 1,
+    "②i 防抖合并：两次移动只渲染一次（1 次 blame 调用）",
+    calls == 1,
     tostring(calls)
   )
 end
@@ -293,12 +187,12 @@ end
 vim.api.nvim_exec_autocmds("User", { pattern = "ZedextGitUpdate" })
 local refreshed = blame_text(bufnr)
 check(
-  "②i User ZedextGitUpdate 后立刻重画",
+  "②j User ZedextGitUpdate 后立刻重画",
   type(refreshed) == "string" and refreshed:find("Carol") ~= nil,
   refreshed
 )
 check(
-  "②j 重画后的相对时间",
+  "②k 重画后的相对时间",
   type(refreshed) == "string" and refreshed:find("2 小时前") ~= nil,
   refreshed
 )
@@ -440,10 +334,6 @@ check("⑦c 非仓库返回 nil", zedext.git_branch(outside_dir) == nil)
 ---------------------------------------------------------------- 收尾
 
 vim.notify = real_notify
-
-if using_stub then
-  print("# 注意：#83 的 lua/zedext/git.lua 还没合入，本轮用的是测试内最小桩")
-end
 
 if #failures > 0 then
   print(("FAILED: %d 项"):format(#failures))

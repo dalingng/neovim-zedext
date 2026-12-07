@@ -11,8 +11,9 @@ local M = {}
 
 local GROUP = "zedext_completion"
 
---- 追加进 'completeopt' 的项。menu 少了整串菜单都不显示（踩过一次）；
---- menuone 让单个候选也弹，noselect 不预选，popup 让候选窗浮在光标旁。
+--- 追加进 'completeopt' 的项：menu 是 0.12 的默认值（保留即可，缺了也不影响弹窗），
+--- menuone 让单个候选也弹，noselect 不预选（否则首个候选会被直接插进 buffer），
+--- popup 让候选窗浮在光标旁。
 local COMPLETEOPT = { "menu", "menuone", "noselect", "popup" }
 
 --- 'autocomplete' 是 0.12 新选项，0.11 上读写会直接报错。

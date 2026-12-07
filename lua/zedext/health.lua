@@ -1,13 +1,57 @@
 --- :checkhealth zedext
 local M = {}
 
+--- native 的当前状态：setup() 已经记在 native.state（enabled / missing:<cmd> / user-config），
+--- 这里只做展示，不再解析一遍配置表。
+local function describe_native()
+  local native = require("zedext.native")
+  if not native.active then
+    return "关"
+  end
+  local parts = {}
+  for name, state in pairs(native.state) do
+    local missing = state:match("^missing:(.*)$")
+    if state == "enabled" then
+      parts[#parts + 1] = name
+    elseif missing then
+      parts[#parts + 1] = ("%s（缺 %s）"):format(name, missing ~= "" and missing or "命令")
+    elseif state == "user-config" then
+      parts[#parts + 1] = name .. "（沿用你的配置）"
+    end
+  end
+  table.sort(parts)
+  if #parts == 0 then
+    return "开，但没有可用的预设"
+  end
+  return table.concat(parts, ", ")
+end
+
 function M.check()
   local health = vim.health
   local config = require("zedext.config")
+  -- ensure() 会按默认值 setup()，所以「是否调过 setup」必须在它之前判断。
+  local configured = config.options ~= nil
   local opts = config.ensure()
   local zedext = require("zedext")
 
   health.start("zedext")
+
+  if configured then
+    health.ok(
+      ("setup() 已调用：auto_enable=%s，native=%s"):format(
+        tostring(opts.auto_enable),
+        describe_native()
+      )
+    )
+  else
+    health.warn(
+      "从未调用 setup()：只有 :ZedExt 命令可用，键位 / 按 filetype 自动启用 / 补全 / native 预设都没接线",
+      {
+        'require("zedext").setup({})',
+        "要 Go / Rust / TS 就写 setup({ native = true })（或 native = { go = true } 按需开）",
+      }
+    )
+  end
 
   if opts.bin and vim.fn.executable(opts.bin) == 1 then
     local r = zedext.run_cli({ "--version" })

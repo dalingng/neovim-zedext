@@ -7,7 +7,7 @@ extension, instantiates it inside wasmtime, calls the `language-server-command` 
 exports, and writes the result into `vim.lsp.config("zedext-<id>")`.
 It only handles the long-tail **non-native** language extensions from the marketplace; Zed built-in
 languages such as Rust / Go / Python / TS ship no extension — use nvim-lspconfig, or the plugin's
-built-in native presets (see "Native presets").
+built-in native presets (currently Go / Rust / TS / Vue / YAML / JSON / CSS, see "Native presets").
 
 Requirements: Neovim ≥ 0.11; the LSP binaries an extension depends on must be installed by you
 (this plugin does not download them).
@@ -114,10 +114,12 @@ lua require("zedext").setup({})
 Plugin directory: `~/.local/share/nvim/plugged/neovim-zedext` (change the root with
 `plug#begin('~/.vim/plugged')`).
 
-`setup({})` is optional: `plugin/zedext.lua` already registers `:ZedExt` and the default behaviour
-at startup, so the plugin works without calling it; if you do call it, make sure it runs before the
-first `FileType` (don't lazy-load it to `event = "VeryLazy"`), otherwise the first file you open
-will not be auto-enabled.
+`plugin/zedext.lua` only registers the `:ZedExt` command, nothing else: keymaps, automatic per-filetype
+extension enabling, completion, and the `native` language presets all take effect only after you call
+`setup()` — so the normal usage is to call `setup({})` once (for Go / Rust / TS pass
+`native = { go = true }` or `native = true`). Make sure it runs before the first `FileType`
+(don't lazy-load it to `event = "VeryLazy"`), otherwise the first file you open will not be
+auto-enabled; without `setup()`, `:checkhealth zedext` warns about exactly this.
 
 ### ④ Use a local clone directory
 
@@ -254,6 +256,14 @@ Minimal flow:
 The LSP an extension needs must already be on `PATH`: for example install `taplo` before using the
 `toml` extension (`cargo install taplo-cli --locked`). With the LSP missing, `enable` reports
 `lsp_missing` (exit code 6); once installed, `:ZedExt refresh` clears the cache and try again.
+
+The flow above is the **extension** path. Zed's built-in languages such as Go / Rust / TS / YAML have
+no marketplace extension and go through the "native language presets": you must pass
+`setup({ native = true })` (or `native = { go = true }` to pick individually) before `gopls` /
+`rust-analyzer` / `ts_ls` / `yaml-language-server` start; it is off by default, so **opening a `.go`
+file and seeing nothing means `native` is off**, not that the plugin is broken. Python has no built-in
+preset yet — configure it yourself with `vim.lsp.config("pyright", { ... })` and
+`vim.lsp.enable("pyright")`.
 
 ## Configuration
 

@@ -5,7 +5,8 @@
 neovim-zedext 把 Zed 的语言类扩展（wasm）翻译成 Neovim 的 LSP 配置：下载扩展、在 wasmtime 里实例化、
 调用扩展导出的 `language-server-command`，再把结果写进 `vim.lsp.config("zedext-<id>")`。
 它只管 marketplace 里的**非原生**长尾语言扩展；Rust / Go / Python / TS 这类 Zed 内置语言
-没有扩展，请用 nvim-lspconfig，或本插件内置的原生语言预设（见「原生语言预设」）。
+没有扩展，请用 nvim-lspconfig，或本插件内置的原生语言预设（目前是 Go / Rust / TS / Vue / YAML /
+JSON / CSS，见「原生语言预设」）。
 
 要求：Neovim ≥ 0.11；扩展依赖的 LSP 二进制要自己装（本插件不代下载）。
 
@@ -99,9 +100,11 @@ lua require("zedext").setup({})
 
 插件目录 `~/.local/share/nvim/plugged/neovim-zedext`（`plug#begin('~/.vim/plugged')` 可改）。
 
-`setup({})` 是可选的：`plugin/zedext.lua` 启动时已注册 `:ZedExt` 与默认行为，不调它也能用；调了就要
-让它赶在第一次 `FileType` 之前跑（别 lazy-load 到 `event = "VeryLazy"` 之后），否则打开的第一个文件
-不会被自动启用。
+`plugin/zedext.lua` 只注册 `:ZedExt` 命令，**不做别的**：键位、按 filetype 自动启用扩展、补全、
+`native` 原生语言预设都只在你调用 `setup()` 之后生效——所以正常用法是调一次 `setup({})`（要
+Go / Rust / TS 就带 `native = { go = true }` 或 `native = true`）。调了就要让它赶在第一次
+`FileType` 之前跑（别 lazy-load 到 `event = "VeryLazy"` 之后），否则打开的第一个文件不会被自动启用；
+不调 `setup()` 时 `:checkhealth zedext` 会直接警告这一点。
 
 ### ④ 用本地 clone 目录
 
@@ -223,6 +226,12 @@ require("zedext").setup()
 扩展依赖的 LSP 必须已在 `PATH`：比如用 `toml` 扩展前先装 `taplo`
 （`cargo install taplo-cli --locked`）。缺 LSP 时 `enable` 报 `lsp_missing`（退出码 6）；
 装好后 `:ZedExt refresh` 清缓存再试。
+
+上面是**扩展**这条路。Go / Rust / TS / YAML 这类 Zed 内置语言没有 marketplace 扩展，
+走「原生语言预设」：必须 `setup({ native = true })`（或 `native = { go = true }` 按需开）才会起
+`gopls` / `rust-analyzer` / `ts_ls` / `yaml-language-server`；默认关着，**打开 `.go` 没反应就是没开
+`native`**，不是插件坏了。Python 目前没有内置预设，自己用 `vim.lsp.config("pyright", { ... })` +
+`vim.lsp.enable("pyright")` 配。
 
 ## 配置项
 

@@ -310,8 +310,8 @@ Therefore:
 
 - **Mainstream languages do not go through extensions.** Rust/Go/Python/TS have no language-server extension
   in the marketplace at all (`api.zed.dev/extensions/rust` returns an empty array), so this plugin cannot
-  make them appear. If you do not want another nvim-lspconfig install, use the plugin's built-in "native
-  presets" (`setup({ native = true })`, see "Native presets"); otherwise go straight to nvim-lspconfig.
+  make them appear. Go / Rust / TS can use the plugin's built-in "native presets"
+  (`setup({ native = true })`, see "Native presets"); Python has no preset and needs nvim-lspconfig.
 - This plugin covers **long-tail language extensions** — languages where the community wraps an LSP into a
   Zed extension via `zed_extension_api`. `toml` works precisely because TOML is not on the native list.
 
@@ -381,9 +381,11 @@ vim.pack.add({ { src = "https://github.com/dalingng/neovim-zedext" } })
 Plug 'dalingng/neovim-zedext', { 'do': 'bash install.sh --bin-dir ./bin' }
 ```
 
-The plugin only depends on Neovim ≥ 0.11's `vim.lsp.config`; `setup({})` is optional (`plugin/zedext.lua`
-already registers `:ZedExt` and the default behavior). If you do call it, make sure it runs before the first
-`FileType`, i.e. do not lazy-load past `VeryLazy`.
+The plugin only depends on Neovim ≥ 0.11's `vim.lsp.config`; `plugin/zedext.lua` only registers
+`:ZedExt` — keymaps, automatic per-filetype enabling, completion and the `native` presets all need
+`setup()` — so call `setup({})` once (pass `native = { go = true }` or `native = true` for Go / Rust /
+TS) before the first `FileType`, i.e. do not lazy-load past `VeryLazy`; without `setup()`,
+`:checkhealth zedext` warns.
 Other managers (mini.deps / dein.vim), a local clone directory (`rtp` / `pack/*/start/` / lazy `dir`,
 pick one — see ④) and offline manual installs are covered in the
 [user guide · install](doc/user-guide.en.md#install).

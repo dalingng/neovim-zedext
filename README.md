@@ -274,9 +274,9 @@ Zed 把语言支持分成两类，这个切面决定了本插件的能力边界�
 所以：
 
 - **主流语言不走扩展**。Rust/Go/Python/TS 在 marketplace 里根本没有对应的语言服务器扩展
-  （`api.zed.dev/extensions/rust` 直接返回空数组），装上本插件也变不出来。不想再装
-  nvim-lspconfig 的话，用插件内置的「原生语言预设」（`setup({ native = true })`，见
-  「原生语言预设」一节）；否则直接上 nvim-lspconfig。
+  （`api.zed.dev/extensions/rust` 直接返回空数组），装上本插件也变不出来。Go / Rust / TS 可以
+  用插件内置的「原生语言预设」（`setup({ native = true })`，见「原生语言预设」一节）；Python
+  没有预设，得自己上 nvim-lspconfig。
 - 本插件吃的是**长尾语言扩展**——那些社区用 `zed_extension_api` 写、把 LSP 包装成 Zed 扩展的
   语言。`toml` 能成，正因为 TOML 不在原生列表里。
 
@@ -342,7 +342,7 @@ vim.pack.add({ { src = "https://github.com/dalingng/neovim-zedext" } })
 Plug 'dalingng/neovim-zedext', { 'do': 'bash install.sh --bin-dir ./bin' }
 ```
 
-插件只依赖 Neovim ≥ 0.11 的 `vim.lsp.config`；`setup({})` 可选（`plugin/zedext.lua` 已注册 `:ZedExt` 与默认行为），调了就要赶在第一次 `FileType` 前，别 lazy-load 到 `VeryLazy` 之后。
+插件只依赖 Neovim ≥ 0.11 的 `vim.lsp.config`；`plugin/zedext.lua` 只注册 `:ZedExt`，**键位 / 自动按 filetype 启用 / 补全 / `native` 预设都要调了 `setup()` 才生效**，正常用法是调一次 `setup({})`（要 Go / Rust / TS 带 `native = { go = true }` 或 `native = true`），且要赶在第一次 `FileType` 前，别 lazy-load 到 `VeryLazy` 之后；不调 `setup()` 时 `:checkhealth zedext` 会警告。
 其他管理器（mini.deps / dein.vim）、本地 clone 目录（`rtp` / `pack/*/start/` / lazy `dir` 三选一，见 ④）与离线手动装法见 [用户指南 · 安装](doc/user-guide.md#安装)。
 
 | 顺序 | 位置 |

@@ -157,6 +157,8 @@ assert_eq "装完打印片段的安装退出码" "$code" "0"
 assert_contains "片段覆盖 lazy.nvim" "$out" "lazy.nvim"
 assert_contains "片段覆盖 vim.pack" "$out" "vim.pack.add"
 assert_contains "片段覆盖 vim-plug" "$out" "Plug 'dalingng/neovim-zedext'"
+assert_contains "vim-plug 片段提醒已有 plug#begin/end 时只抄 Plug 行" "$out" \
+  "已有 plug#begin/end 就只抄 Plug 行和最后的 lua 行"
 assert_contains "片段覆盖 dein.vim" "$out" "dein#add"
 assert_contains "片段覆盖 mini.deps" "$out" "MiniDeps.add"
 assert_contains "片段里的仓库地址是真 GitHub" "$out" "https://github.com/dalingng/neovim-zedext"

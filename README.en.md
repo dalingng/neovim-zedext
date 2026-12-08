@@ -376,7 +376,9 @@ lua require("zedext").setup()
 ```
 
 After installing the CLI, `install.sh` prints five paste-ready snippets (lazy.nvim / vim.pack /
-vim-plug / dein.vim / mini.deps). The plugin only depends on Neovim ≥ 0.11's `vim.lsp.config`;
+vim-plug / dein.vim / mini.deps); for vim-plug, when init.vim already has `plug#begin()/end()`, copy
+only the `Plug` line and the final `lua` line. The plugin only depends on Neovim ≥ 0.11's
+`vim.lsp.config`;
 `plugin/zedext.lua` only registers `:ZedExt` — keymaps, automatic per-filetype enabling, completion,
 the `native` presets and Zed colors all need `setup()` — so call `setup({})` once before the first
 `FileType`, i.e. do not lazy-load past `VeryLazy`; without `setup()`, `:checkhealth zedext` warns.

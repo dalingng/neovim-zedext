@@ -32,7 +32,8 @@ CLI 不在包里，单独装。插件按自己所在的目录找 CLI（`lua/zede
 ### 插件：管理器整仓安装
 
 lazy.nvim / vim.pack / vim-plug / dein.vim / mini.deps 任选其一。`install.sh` 装完 CLI 会打印五段
-可以直接粘贴的 init.lua 片段（每段都带 `require("zedext").setup()`），复制即可。以 lazy.nvim 为例
+可以直接粘贴的 init.lua 片段（每段都带 `require("zedext").setup()`），复制即可。vim-plug 那段带了
+`call plug#begin()/end()`，init.vim 里已经有这对调用时只抄 `Plug` 行和最后的 `lua` 行。以 lazy.nvim 为例
 （新建 `~/.config/nvim/lua/plugins/zedext.lua`）：
 
 ```lua

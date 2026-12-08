@@ -331,7 +331,7 @@ return {
 vim.pack.add({ "$DEFAULT_BASE_URL" })
 require("zedext").setup()
 
-" vim-plug（init.vim，最后一行是 lua 代码）
+" vim-plug（init.vim；已有 plug#begin/end 就只抄 Plug 行和最后的 lua 行）
 call plug#begin()
 Plug 'dalingng/neovim-zedext'
 call plug#end()

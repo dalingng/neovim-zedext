@@ -43,7 +43,9 @@ install it (see "CLI: bootstrap").
 
 Pick one of lazy.nvim / vim.pack / vim-plug / dein.vim / mini.deps. After installing the CLI,
 `install.sh` prints five init.lua snippets you can paste as-is (each calls
-`require("zedext").setup()`). With lazy.nvim, for example (create
+`require("zedext").setup()`). The vim-plug snippet includes `call plug#begin()/end()`; when your
+init.vim already has that pair, copy only the `Plug` line and the final `lua` line. With lazy.nvim,
+for example (create
 `~/.config/nvim/lua/plugins/zedext.lua`):
 
 ```lua

@@ -335,7 +335,8 @@ lua require("zedext").setup()
 ```
 
 `install.sh` 装完 CLI 会打印五段可直接粘贴的片段（lazy.nvim / vim.pack / vim-plug / dein.vim /
-mini.deps），复制即可。插件只依赖 Neovim ≥ 0.11 的 `vim.lsp.config`；`plugin/zedext.lua` 只注册
+mini.deps），复制即可；vim-plug 那段在 init.vim 已有 `plug#begin()/end()` 时只抄 `Plug` 行和最后的
+`lua` 行。插件只依赖 Neovim ≥ 0.11 的 `vim.lsp.config`；`plugin/zedext.lua` 只注册
 `:ZedExt`，**键位 / 自动按 filetype 启用 / 补全 / `native` 预设 / Zed 配色都要调了 `setup()` 才生效**，
 正常用法是调一次 `setup({})`，且要赶在第一次 `FileType` 前，别 lazy-load 到 `VeryLazy` 之后；不调
 `setup()` 时 `:checkhealth zedext` 会警告。

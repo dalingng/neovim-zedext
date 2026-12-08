@@ -43,6 +43,9 @@ local zedext = require("zedext")
 local config = require("zedext.config")
 config.defaults.native = false
 config.defaults.colors = false
+-- 文案断言按中文写：这套测试反复 setup()，每次都按 config.lang（默认 auto）重判语言，
+-- 所以钉住环境变量（双语覆盖与语言检测在 tests/lua/gettext.lua）。
+vim.env.LANGUAGE = "zh_CN"
 local data_dir = vim.fn.tempname() .. "/zedext"
 zedext.setup({
   bin = fake,

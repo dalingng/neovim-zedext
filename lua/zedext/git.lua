@@ -1,6 +1,7 @@
 --- zedext git 显示层：gutter 变更标记 + 给 #84 / #85 的只读缓存接口。
 --- 全插件唯一调用 `git` 的地方——别的模块要 git 数据一律走这里，不要自己 vim.system。
 local config = require("zedext.config")
+local gettext = require("zedext.gettext")
 
 local M = {}
 
@@ -71,7 +72,7 @@ end
 --- 同步跑 git；root 非空时统一 `git -C <root>`（不 cd）。失败只回错误码，不抛异常。
 local function run(root, args)
   if not git_available() then
-    return { code = 127, stdout = "", stderr = "找不到 git" }
+    return { code = 127, stdout = "", stderr = gettext.t("找不到 git") }
   end
   local cmd = { "git" }
   if root then
@@ -83,7 +84,7 @@ local function run(root, args)
     return vim.system(cmd, { text = true, timeout = 15000 }):wait()
   end)
   if not ok or result == nil then
-    return { code = -1, stdout = "", stderr = "git 调用失败" }
+    return { code = -1, stdout = "", stderr = gettext.t("git 调用失败") }
   end
   return { code = result.code or -1, stdout = result.stdout or "", stderr = result.stderr or "" }
 end
@@ -499,35 +500,35 @@ function M.setup(opts)
   local group = vim.api.nvim_create_augroup(AUGROUP, { clear = true })
   vim.api.nvim_create_autocmd("BufEnter", {
     group = group,
-    desc = "zedext: 进入 buffer 时刷新 git 变更标记",
+    desc = gettext.t("zedext: 进入 buffer 时刷新 git 变更标记"),
     callback = function(args)
       schedule(args.buf, true)
     end,
   })
   vim.api.nvim_create_autocmd("BufWritePost", {
     group = group,
-    desc = "zedext: 保存后刷新 git 变更标记",
+    desc = gettext.t("zedext: 保存后刷新 git 变更标记"),
     callback = function(args)
       schedule(args.buf, true)
     end,
   })
   vim.api.nvim_create_autocmd("InsertLeave", {
     group = group,
-    desc = "zedext: 退出插入模式时刷新 git 变更标记",
+    desc = gettext.t("zedext: 退出插入模式时刷新 git 变更标记"),
     callback = function(args)
       schedule(args.buf, true)
     end,
   })
   vim.api.nvim_create_autocmd("TextChanged", {
     group = group,
-    desc = "zedext: 文本变化时刷新 git 变更标记（节流）",
+    desc = gettext.t("zedext: 文本变化时刷新 git 变更标记（节流）"),
     callback = function(args)
       schedule(args.buf, false, true)
     end,
   })
   vim.api.nvim_create_autocmd("TextChangedI", {
     group = group,
-    desc = "zedext: 输入中刷新 git 变更标记（节流）",
+    desc = gettext.t("zedext: 输入中刷新 git 变更标记（节流）"),
     callback = function(args)
       schedule(args.buf, false, true)
     end,
@@ -535,14 +536,14 @@ function M.setup(opts)
   vim.api.nvim_create_autocmd("User", {
     group = group,
     pattern = "ZedextGitRefresh",
-    desc = "zedext: 外部请求刷新 git 变更标记",
+    desc = gettext.t("zedext: 外部请求刷新 git 变更标记"),
     callback = function(args)
       schedule(args.buf, true)
     end,
   })
   vim.api.nvim_create_autocmd("BufDelete", {
     group = group,
-    desc = "zedext: buffer 删除时清缓存与 sign",
+    desc = gettext.t("zedext: buffer 删除时清缓存与 sign"),
     callback = function(args)
       M.hunks_cache[args.buf] = nil
       M.blame_cache[args.buf] = nil

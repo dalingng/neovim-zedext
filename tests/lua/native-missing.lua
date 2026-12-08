@@ -3,6 +3,9 @@
 -- 跑法：nvim --headless -u NONE -l tests/lua/native-missing.lua
 local root = vim.fn.getcwd()
 vim.opt.runtimepath:append(root)
+-- 断言按中文文案写：钉住语言，别让 CI 的 LANG（常常是 C / 没设）把界面变成英文。
+-- 两种语言的覆盖在 tests/lua/gettext.lua，这里只验内容。
+vim.env.LANGUAGE = "zh_CN"
 
 local failures = {}
 local function check(name, cond, detail)
@@ -113,10 +116,8 @@ for name, preset in pairs(native.PRESETS) do
   end
 end
 check("每条预设都有非空 hint", #no_hint == 0, table.concat(no_hint, ", "))
-check(
-  "clangd 的 hint 是 apt 安装命令",
-  native.PRESETS.clangd.hint == "apt install clangd（macOS：brew install llvm）"
-)
+-- hint 只留能直接复制的命令（ASCII），macOS 那条替代命令走 gettext 备注，见 native.hint_text。
+check("clangd 的 hint 是 apt 安装命令", native.PRESETS.clangd.hint == "apt install clangd")
 check(
   "hint 不透传给 vim.lsp.config",
   vim.lsp.config.clangd ~= nil and vim.lsp.config.clangd.hint == nil,

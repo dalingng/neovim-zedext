@@ -1,0 +1,655 @@
+# zedext 的英文翻译。源语言是中文：msgid 就是源码里的中文文案，msgstr 是英文。
+# 改文案流程见 doc/user-guide.md「语言（中英）」：
+#   1) 改本文件（或用 Poedit 打开）；2) nvim --headless -l scripts/po2mo.lua；
+#   3) .po 与 locale/en/LC_MESSAGES/zedext.mo 一起提交（测试会比对两者是否一致）。
+# 约定：键位 / autocmd 的说明自带 `zedext: ` 前缀（:map 里看得到）；通知的 msgid 不带前缀，
+# 前缀由 notify 那几行自己拼。
+msgid ""
+msgstr ""
+"Project-Id-Version: neovim-zedext\n"
+"Report-Msgid-Bugs-To: https://github.com/dalingng/neovim-zedext/issues\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: en\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+msgid "  2) cargo build --release -p zedext-cli（产物在 target/release/，插件第二档直接认）"
+msgstr "  2) cargo build --release -p zedext-cli (artifact in target/release/, the plugin's second slot)"
+
+msgid " ZedExt 安装 "
+msgstr " ZedExt install "
+
+msgid " 预览 "
+msgstr " Preview "
+
+msgid "%d 个月前"
+msgstr "%d mo ago"
+
+msgid "%d 分钟前"
+msgstr "%d min ago"
+
+msgid "%d 天前"
+msgstr "%d d ago"
+
+msgid "%d 小时前"
+msgstr "%d h ago"
+
+msgid "%d 年前"
+msgstr "%d y ago"
+
+msgid "%s 不支持引用列表"
+msgstr "%s does not support the references list"
+
+msgid "%s 不支持跳%s"
+msgstr "%s does not support jumping to %s"
+
+msgid "%s 依赖的 LSP 不在 PATH：%s"
+msgstr "LSP needed by %s is not on PATH: %s"
+
+msgid "%s 依赖的 LSP 已找到：%s"
+msgstr "LSP needed by %s found: %s"
+
+msgid "%s 在 InsertEnter 才加载，补全让给它"
+msgstr "%s loads on InsertEnter, completion handed over"
+
+msgid "%s 已启用"
+msgstr "%s enabled"
+
+msgid "%s 已存在配置，%s（conflict=%s）"
+msgstr "%s already exists, %s (conflict=%s)"
+
+msgid "%s 找不到%s（多半是索引还没建完：等一下再试，或 :LspInfo 看语言服务器状态）"
+msgstr "%s cannot find a %s (the index is probably not built yet: retry later, or check :LspInfo for the server status)"
+
+msgid "%s 操作"
+msgstr "%s actions"
+
+msgid "%s 未启用"
+msgstr "%s not enabled"
+
+msgid "%s 未开（配置里 native = false）"
+msgstr "%s off (native = false in the config)"
+
+msgid "%s 没有引用"
+msgstr "%s has no references"
+
+msgid "%s 没装（缺 %s）"
+msgstr "%s is not installed (missing %s)"
+
+msgid "%s 的 ABI 未适配（扩展声明 %s），第一版只支持 %s"
+msgstr "ABI of %s is not supported (declared %s); this version supports only %s"
+
+msgid "%s 缺 typescript（`.vue` 找不到 tsdk：装进项目或服务器旁边后重启 Neovim）"
+msgstr "%s is missing typescript (`.vue` cannot find tsdk: install it into the project or next to the server, then restart Neovim)"
+
+msgid "%s 解析失败：%s"
+msgstr "%s failed to resolve: %s"
+
+msgid "%s 走你自己的配置"
+msgstr "%s goes through your own config"
+
+msgid "%s 里没有 theme"
+msgstr "%s has no theme"
+
+msgid "%s 里没有第 %d 个主题"
+msgstr "%s has no theme #%d"
+
+msgid "%s 需要自动下载 LSP，第一版不支持；请先手动安装 %s 并确保在 PATH 中"
+msgstr "%s needs an automatically downloaded LSP, which this version does not support; install %s manually and make sure it is on PATH"
+
+msgid "%s（沿用你的配置）"
+msgstr "%s (kept your config)"
+
+msgid "%s（缺 %s）"
+msgstr "%s (missing %s)"
+
+msgid "%s；配色保持现状"
+msgstr "%s; colors left as they are"
+
+msgid "--version 退出码 %d"
+msgstr "--version exited with %d"
+
+msgid ":ZedExt cli 从 Releases 下载，或在本地用 cargo 编译"
+msgstr ":ZedExt cli downloads from Releases, or builds locally with cargo"
+
+msgid "A 从 Releases 下载（装到 %s）"
+msgstr "A Download from Releases (installs into %s)"
+
+msgid "ABI 不兼容"
+msgstr "incompatible ABI"
+
+msgid "B 用 cargo 本地编译（几分钟，要 crates.io 可达）"
+msgstr "B Build locally with cargo (a few minutes; needs crates.io)"
+
+msgid "C 这次先算了（之后 :ZedExt cli 再来）"
+msgstr "C Skip for now (run :ZedExt cli later)"
+
+msgid "CLI 就位：%s（%s），不用重启 Neovim，直接 :ZedExt 装语言扩展"
+msgstr "CLI ready: %s (%s); no restart needed — use :ZedExt to install language extensions"
+
+msgid "Zed 主题"
+msgstr "Zed theme"
+
+msgid "Zed 扩展安装窗口：分类页签 / 输入过滤 / 已装筛选（:ZedExt refresh 清解析缓存，:ZedExt info 看当前 buffer 的语言状态，:ZedExt colors 用 Zed 主题配色，:ZedExt snippets 展开扩展自带的代码片段，:ZedExt git status 看变更文件，:ZedExt git diff [path] 看本文件与 HEAD 的改动，:ZedExt cli 手动装 CLI，:ZedExt lang 切中英）"
+msgstr "Zed extension install window: category tabs / live filter / installed filter (:ZedExt refresh clears the resolve cache, :ZedExt info shows the current buffer's language status, :ZedExt colors uses Zed theme colors, :ZedExt snippets expands extension snippets, :ZedExt git status lists changed files, :ZedExt git diff [path] shows this file vs HEAD, :ZedExt cli installs the CLI, :ZedExt lang switches zh/en)"
+
+msgid "`:ZedExt git` 只支持 `status`（看变更文件）与 `diff [path]`（看本文件与 HEAD 的改动）"
+msgstr "`:ZedExt git` only supports `status` (changed files) and `diff [path]` (this file vs HEAD)"
+
+msgid "cargo 编译失败（退出码 %d）：\n%s\n装 Rust（https://rustup.rs）后重来，或改用从 Releases 下载（A）"
+msgstr "cargo build failed (exit %d):\n%s\nInstall Rust (https://rustup.rs) and retry, or switch to the Releases download (A)"
+
+msgid "colors 配置不认识（%s），按 false 处理"
+msgstr "colors config not understood (%s), treating as false"
+
+msgid "git 变更"
+msgstr "git changes"
+
+msgid "git 调用失败"
+msgstr "git call failed"
+
+msgid "git=可用（%s），但当前目录不是 git 仓库"
+msgstr "git=available (%s), but the current directory is not a git repository"
+
+msgid "git=可用（%s），当前目录在仓库 %s 里"
+msgstr "git=available (%s), current directory is in repository %s"
+
+msgid "git=已关闭（setup 里 git=false 或 git.enabled=false），侧栏变更标记不工作"
+msgstr "git=off (setup git=false or git.enabled=false); gutter marks are not working"
+
+msgid "git=没装 git，侧栏变更标记不可用"
+msgstr "git=not installed; gutter marks are unavailable"
+
+msgid "native 只接受 true / false / 表，已忽略"
+msgstr "native only accepts true / false / a table; ignored"
+
+msgid "picker %s 不可用（%s），回退内置浮窗"
+msgstr "picker %s unavailable (%s), falling back to the builtin float"
+
+msgid "pull 诊断失败（%s, bufnr=%d）: %s"
+msgstr "pull diagnostics failed (%s, bufnr=%d): %s"
+
+msgid "pull 诊断请求发不出去（%s）: %s"
+msgstr "cannot send the pull diagnostics request (%s): %s"
+
+msgid "setup() 已调用：auto_enable=%s，native=%s"
+msgstr "setup() called: auto_enable=%s, native=%s"
+
+msgid "snippet 已关闭（setup({ snippets = false }) 后不展开）"
+msgstr "snippets are off (nothing expands after setup({ snippets = false }))"
+
+msgid "zedext 可执行：%s（%s）"
+msgstr "zedext executable: %s (%s)"
+
+msgid "zedext 无法运行：%s"
+msgstr "zedext cannot run: %s"
+
+msgid "zedext-%s（已启用，未 attach）"
+msgstr "zedext-%s (enabled, not attached)"
+
+msgid "zedext: LSP 补全接进插入模式补全窗口"
+msgstr "zedext: wire LSP completion into insert-mode completion"
+
+msgid "zedext: buffer 删除时清缓存与 sign"
+msgstr "zedext: drop cache and signs when a buffer is deleted"
+
+msgid "zedext: diff 算完后补上第一次 ]c / [c"
+msgstr "zedext: fill in the first ]c / [c once the diff is computed"
+
+msgid "zedext: 上一处 git 改动"
+msgstr "zedext: previous git change"
+
+msgid "zedext: 下一处 git 改动"
+msgstr "zedext: next git change"
+
+msgid "zedext: 仓库里的文件补 ]c / [c"
+msgstr "zedext: fill ]c / [c in files inside a repository"
+
+msgid "zedext: 代码动作（中文浮窗）"
+msgstr "zedext: code actions (floating window)"
+
+msgid "zedext: 保存后刷新 git 变更标记"
+msgstr "zedext: refresh git change marks after saving"
+
+msgid "zedext: 健康检查"
+msgstr "zedext: health check"
+
+msgid "zedext: 关闭浮窗"
+msgstr "zedext: close the floating window"
+
+msgid "zedext: 函数签名"
+msgstr "zedext: signature help"
+
+msgid "zedext: 启动后没找到 CLI 时问一次装法"
+msgstr "zedext: ask once at startup when no CLI is found"
+
+msgid "zedext: 外部请求刷新 git 变更标记"
+msgstr "zedext: refresh git change marks on request"
+
+msgid "zedext: 展开 snippet"
+msgstr "zedext: expand snippet"
+
+msgid "zedext: 展开/收起改动块的旧版本行"
+msgstr "zedext: expand/collapse old lines of a hunk"
+
+msgid "zedext: 引用列表（浮窗）"
+msgstr "zedext: references list (float)"
+
+msgid "zedext: 悬浮文档"
+msgstr "zedext: hover documentation"
+
+msgid "zedext: 打开本文件与 HEAD 的 diff"
+msgstr "zedext: diff this file against HEAD"
+
+msgid "zedext: 扩展列表（安装 / 启用 / 停用）"
+msgstr "zedext: extension list (install / enable / disable)"
+
+msgid "zedext: 按 filetype 懒启用扩展"
+msgstr "zedext: lazily enable extensions by filetype"
+
+msgid "zedext: 改动后保持展开的旧版本行"
+msgstr "zedext: keep expanded old lines after a change"
+
+msgid "zedext: 文本变化时刷新 git 变更标记（节流）"
+msgstr "zedext: refresh git change marks on change (throttled)"
+
+msgid "zedext: 有可用 snippet 的 buffer 建 <Tab> 展开映射"
+msgstr "zedext: map <Tab> to expand snippets in buffers that have them"
+
+msgid "zedext: 浮窗关掉后撤掉补的键"
+msgstr "zedext: remove the added keys when the float closes"
+
+msgid "zedext: 清解析缓存"
+msgstr "zedext: clear the resolve cache"
+
+msgid "zedext: 给 zedext 客户端加 LSP 键位"
+msgstr "zedext: add LSP keymaps for zedext clients"
+
+msgid "zedext: 给可聚焦浮窗补 Esc/q 关闭键"
+msgstr "zedext: add Esc/q to focusable floating windows"
+
+msgid "zedext: 缺原生 LSP 时提示一次安装命令"
+msgstr "zedext: warn once when a native LSP is missing"
+
+msgid "zedext: 诊断浮窗"
+msgstr "zedext: diagnostics float"
+
+msgid "zedext: 跳到声明"
+msgstr "zedext: go to declaration"
+
+msgid "zedext: 跳到定义"
+msgstr "zedext: go to definition"
+
+msgid "zedext: 输入中刷新 git 变更标记（节流）"
+msgstr "zedext: refresh git change marks while typing (throttled)"
+
+msgid "zedext: 进入 buffer 时刷新 git 变更标记"
+msgstr "zedext: refresh git change marks when entering a buffer"
+
+msgid "zedext: 退出插入模式时刷新 git 变更标记"
+msgstr "zedext: refresh git change marks when leaving insert mode"
+
+msgid "↑↓ 移动 · <CR> 跳转 · <Esc> 关"
+msgstr "↑↓ move · <CR> jump · <Esc> close"
+
+msgid "下载安装失败（退出码 %d）：%s"
+msgstr "download install failed (exit %d): %s"
+
+msgid "不可用"
+msgstr "unavailable"
+
+msgid "不认识的语言 %q（auto | zh | en）"
+msgstr "unknown language %q (auto | zh | en)"
+
+msgid "主题「%s」没有可用的 style.syntax"
+msgstr "theme \"%s\" has no usable style.syntax"
+
+msgid "主题参数不对（要么名字，要么 discover() 的返回项）"
+msgstr "bad theme argument (either a name or an item returned by discover())"
+
+msgid "从未调用 setup()：只有 :ZedExt 命令可用，键位 / 按 filetype 自动启用 / 补全 / native 预设 / Zed 配色都没接线"
+msgstr "setup() was never called: only :ZedExt works; keymaps / per-filetype auto-enable / completion / native presets / Zed colors are not wired"
+
+msgid "代码动作"
+msgstr "Code action"
+
+msgid "保留用户配置、不覆盖"
+msgstr "keep the user config, not overriding"
+
+msgid "停用"
+msgstr "Disable"
+
+msgid "光标下的符号"
+msgstr "the symbol under the cursor"
+
+msgid "全部"
+msgstr "All"
+
+msgid "关"
+msgstr "off"
+
+msgid "内容为空"
+msgstr "the content is empty"
+
+msgid "刚刚"
+msgstr "just now"
+
+msgid "原生预设: "
+msgstr "native preset: "
+
+msgid "只支持 :ZedExt git status"
+msgstr "only :ZedExt git status is supported"
+
+msgid "只支持 `:ZedExt git diff [path]`（这一版只做只读查看，不改暂存区、不提交）"
+msgstr "only `:ZedExt git diff [path]` is supported (read-only this version: no staging, no commits)"
+
+msgid "只看已装"
+msgstr "Installed"
+
+msgid "只看未装"
+msgstr "Not installed"
+
+msgid "可解析"
+msgstr "parsable"
+
+msgid "启用"
+msgstr "Enable"
+
+msgid "命令"
+msgstr "command"
+
+msgid "声明"
+msgstr "declaration"
+
+msgid "安装 %s 失败（退出码 %d）：%s"
+msgstr "failed to install %s (exit %d): %s"
+
+msgid "安装 %s 完成：%s"
+msgstr "installed %s: %s"
+
+msgid "安装 / 更新"
+msgstr "Install / Update"
+
+msgid "定义"
+msgstr "definition"
+
+msgid "宿主解析失败（%s）：%s"
+msgstr "host resolve failed (%s): %s"
+
+msgid "对应的 LSP"
+msgstr "the LSP"
+
+msgid "工作区干净，没有变更文件"
+msgstr "the working tree is clean, no changed files"
+
+msgid "已停用 %s"
+msgstr "disabled %s"
+
+msgid "已启用 %s（filetypes: %s）"
+msgstr "enabled %s (filetypes: %s)"
+
+msgid "已启用扩展："
+msgstr "enabled extensions: "
+
+msgid "已启用扩展：无"
+msgstr "enabled extensions: none"
+
+msgid "已清空 %d 条已解析结果"
+msgstr "cleared %d resolved entries"
+
+msgid "已经找得到 CLI：%s（要换就 setup({ bin = ... })）"
+msgstr "already found the CLI: %s (use setup({ bin = ... }) to switch)"
+
+msgid "应用失败"
+msgstr "apply failed"
+
+msgid "开发时 cargo build --release 后拷到 <插件目录>/bin/"
+msgstr "after cargo build --release during development, copy it into <plugin dir>/bin/"
+
+msgid "开，但没有可用的预设"
+msgstr "on, but no usable presets"
+
+msgid "引用"
+msgstr "References"
+
+msgid "当前 CLI 没有 `plugin catalog`，已回退 `plugin list`（没有分类，升级后可用）"
+msgstr "this CLI has no `plugin catalog`, fell back to `plugin list` (no categories; available after an upgrade)"
+
+msgid "当前 LSP"
+msgstr "the current LSP"
+
+msgid "当前 buffer（ft=%s）没有可用 snippet：装一个带 snippets 的扩展（:ZedExt 安装窗口的 snippets 栏）再来"
+msgstr "no snippet available for this buffer (ft=%s): install an extension that ships snippets (the snippets column of the :ZedExt window) and come back"
+
+msgid "当前目录不是 git 仓库，没有变更可看"
+msgstr "the current directory is not a git repository, nothing to show"
+
+msgid "当前语言：%s（auto → %s）"
+msgstr "current language: %s (auto → %s)"
+
+msgid "或 setup({ bin = ... }) 显式指定"
+msgstr "or pass setup({ bin = ... })"
+
+msgid "手动装 CLI 两条路："
+msgstr "two ways to install the CLI by hand:"
+
+msgid "打开 .%s 需要 %s（没装）。装它：%s。:ZedExt info 看全部原生预设。"
+msgstr ".%s files need %s (not installed). Install it: %s. :ZedExt info lists all native presets."
+
+msgid "扩展"
+msgstr "the extension"
+
+msgid "扩展 %s 没装（`zedext plugin list` 可见已装清单）"
+msgstr "extension %s is not installed (`zedext plugin list` shows what is)"
+
+msgid "扩展: "
+msgstr "extension: "
+
+msgid "找不到 LSP 可执行文件 %s；%s"
+msgstr "LSP executable %s not found; %s"
+
+msgid "找不到 git"
+msgstr "git not found"
+
+msgid "找不到 zedext CLI（插件 bin/、target/release、PATH 里都没有）"
+msgstr "no zedext CLI found (plugin bin/, target/release, PATH)"
+
+msgid "找不到 zedext CLI：插件目录的 bin/、target/release 和 PATH 里都没有——用 :ZedExt cli 从 Releases 下载或在本地编译，或 setup({ bin = ... }) 显式指定"
+msgstr "zedext CLI not found: not in the plugin's bin/, target/release or PATH — install it with :ZedExt cli, or point setup({ bin = ... }) at it"
+
+msgid "找不到文件 %s"
+msgstr "file not found: %s"
+
+msgid "换一种装法？"
+msgstr "try another install route?"
+
+msgid "插件目录 %s 不可写，装不进去；用 install.sh --bin-dir <可写目录> 手动装，再 setup({ bin = ... }) 指过去"
+msgstr "plugin directory %s is not writable; install with install.sh --bin-dir <writable dir> and point setup({ bin = ... }) at it"
+
+msgid "插件目录里没有 install.sh（%s），没法自举"
+msgstr "install.sh is missing from the plugin directory (%s)"
+
+msgid "改用 cargo 本地编译（B）"
+msgstr "Use the local cargo build instead (B)"
+
+msgid "改用从 Releases 下载（A）"
+msgstr "Use the Releases download instead (A)"
+
+msgid "无法读取扩展清单（CLI 不可用）"
+msgstr "cannot read the extension manifest (CLI unavailable)"
+
+msgid "未提供原因"
+msgstr "no reason given"
+
+msgid "未知的 picker 配置 %s，按自动选择处理"
+msgstr "unknown picker setting %s, using auto"
+
+msgid "未知的原生语言预设 %q（可选：%s）"
+msgstr "unknown native preset %q (available: %s)"
+
+msgid "本机没有 cargo，装好 Rust（https://rustup.rs）再 :ZedExt cli；或者直接选从 Releases 下载"
+msgstr "no cargo on this machine; install Rust (https://rustup.rs) then :ZedExt cli, or pick the Releases download"
+
+msgid "检测到 %s，补全交给它，不再接管"
+msgstr "%s detected, completion hands over to it"
+
+msgid "检测到同 filetype 的 server：%s；默认不自动禁用"
+msgstr "servers sharing this filetype: %s; not disabled automatically"
+
+msgid "正在从 Releases 下载 zedext CLI（装到 %s）…"
+msgstr "downloading the zedext CLI from Releases (into %s)…"
+
+msgid "正在安装 %s（下载 + sha256 校验）…"
+msgstr "installing %s (download + sha256 verify)…"
+
+msgid "正在用 cargo 编译 zedext CLI（%s，首次编译要几分钟）…"
+msgstr "building the zedext CLI with cargo (%s; the first build takes minutes)…"
+
+msgid "没发现 Zed 主题（扫了 ~/.local/share/zed 与 ~/.config/zed）"
+msgstr "no Zed theme found (scanned ~/.local/share/zed and ~/.config/zed)"
+
+msgid "没在 <插件根>/bin 或 target/release 里找到 zedext（%s）"
+msgstr "zedext is not in <plugin>/bin or target/release (%s)"
+
+msgid "没找到 CLI，怎么装？"
+msgstr "no CLI found — how should we install it?"
+
+msgid "没找到 Zed 主题「%s」（扫了 %d 个主题）"
+msgstr "no Zed theme named \"%s\" found (%d themes scanned)"
+
+msgid "没有指定主题名"
+msgstr "no theme name given"
+
+msgid "用 install.sh 装到 PATH 里的目录，如 ~/.local/bin（在 PATH 里就会被找到）"
+msgstr "install with install.sh into a directory on PATH, e.g. ~/.local/bin (found when it is on PATH)"
+
+msgid "空"
+msgstr "none"
+
+msgid "符号"
+msgstr "symbol"
+
+msgid "第一版不支持自动下载 LSP，请手动安装后 :checkhealth 复查"
+msgstr "this version does not download LSPs; install it manually and re-run :checkhealth"
+
+msgid "筛选: %s · <C-e> 切换 · <Tab> 类别 · 1/2/3 直达 · <CR> 安装/动作 · q 关闭"
+msgstr "filter: %s · <C-e> toggle · <Tab> category · 1/2/3 jump · <CR> install/action · q close"
+
+msgid "纯语法"
+msgstr "language-only"
+
+msgid "网络不通就给 install.sh 换镜像：ZEDEXT_BASE_URL=<镜像地址> bash install.sh"
+msgstr "  No network? point install.sh at a mirror: ZEDEXT_BASE_URL=<mirror> bash install.sh"
+
+msgid "自动启用不可用：%s"
+msgstr "auto-enable unavailable: %s"
+
+msgid "装 git（apt install git / brew install git）后 :checkhealth 复查"
+msgstr "install git (apt install git / brew install git) then re-run :checkhealth"
+
+msgid "解析 `zedext plugin list --json` 输出失败"
+msgstr "failed to parse `zedext plugin list --json` output"
+
+msgid "语言已切到 %s，键位已重建"
+msgstr "language switched to %s; keymaps rebuilt"
+
+msgid "请先安装"
+msgstr "install it first"
+
+msgid "读不到 %s"
+msgstr "cannot read %s"
+
+msgid "读不到 git 状态——git 集成已关闭（setup({ git = false })）或本机没有 git"
+msgstr "cannot read git status — the git integration is off (setup({ git = false })) or git is not installed"
+
+msgid "读不到当前主题"
+msgstr "cannot read the current theme"
+
+msgid "读取扩展清单失败"
+msgstr "failed to read the extension manifest"
+
+msgid "读取扩展目录失败：%s"
+msgstr "cannot read the extension directory: %s"
+
+msgid "跟随 Zed 主题失败（%s），配色保持现状；不想跟随就写 colors = false"
+msgstr "following the Zed theme failed (%s), colors left as they are; use colors = false to opt out"
+
+msgid "跳过"
+msgstr "skip"
+
+msgid "这个 buffer 没有 LSP 客户端"
+msgstr "this buffer has no LSP client"
+
+msgid "这个 buffer 没有与 HEAD 的差异（`]c` 跳到改动，`:ZedExt git diff` 看整文件）"
+msgstr "this buffer has no diff against HEAD (`]c` jumps to changes, `:ZedExt git diff` shows the whole file)"
+
+msgid "这个文件没有与 HEAD 的差异（未跟踪的新文件不在 diff 里，`git add` 之后再看）"
+msgstr "this file has no diff against HEAD (untracked files are not in the diff, run `git add` first)"
+
+msgid "这个符号"
+msgstr "this symbol"
+
+msgid "这次先算了"
+msgstr "Skip for now"
+
+msgid "退出码 %s"
+msgstr "exit code %s"
+
+msgid "选择"
+msgstr "Choose"
+
+msgid "选择器打不开：%s"
+msgstr "could not open the picker: %s"
+
+msgid "顶层不是 JSON 对象"
+msgstr "the top level is not a JSON object"
+
+msgid "默认会接上 native 预设（Go / Rust / TS 等，没装的自动跳过）与 Zed 当前配色；不想要就写 setup({ native = false, colors = false })"
+msgstr "setup() wires the native presets (Go / Rust / TS …, missing ones skipped) and the current Zed colors; opt out with setup({ native = false, colors = false })"
+
+msgid "（ABI 不兼容）"
+msgstr " (incompatible ABI)"
+
+msgid "（filetype 还是空的：:set filetype=go 或等 filetype 检测跑完）"
+msgstr "(the filetype is still empty: :set filetype=go, or wait for filetype detection to finish)"
+
+msgid "（macOS：brew install llvm）"
+msgstr " (on macOS: brew install llvm)"
+
+msgid "（不可用）"
+msgstr " (unavailable)"
+
+msgid "（也可以 npm i -g pyright）"
+msgstr " (or npm i -g pyright)"
+
+msgid "（可解析）"
+msgstr " (parsable)"
+
+msgid "（已暂存）"
+msgstr " (staged)"
+
+msgid "（无匹配）"
+msgstr "(no match)"
+
+msgid "（无标题动作）"
+msgstr "(action without a title)"
+
+msgid "（空）"
+msgstr "(empty)"
+
+msgid "（纯语法，无 LSP）"
+msgstr " (language-only, no LSP)"
+
+msgid "（读不到文件）"
+msgstr "(cannot read the file)"
+
+msgid "；gutter 已关（git.gutter=false），不画标记"
+msgstr "; gutter is off (git.gutter=false), no marks are drawn"
+
+msgctxt "float-title"
+msgid "声明"
+msgstr "Declaration"
+
+msgctxt "float-title"
+msgid "定义"
+msgstr "Definition"

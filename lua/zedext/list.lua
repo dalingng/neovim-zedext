@@ -1,4 +1,6 @@
 --- 扩展条目的文案与动作菜单：安装窗口（install_window.lua）与列表共用，别在两处各写一套。
+local gettext = require("zedext.gettext")
+
 local M = {}
 
 local function zedext()
@@ -10,7 +12,7 @@ function M.actions_for(ext)
   local enabled = mod.is_enabled(ext.id)
   local actions = {
     {
-      label = "安装 / 更新",
+      label = gettext.t("安装 / 更新"),
       run = function()
         mod.install_with_progress(ext.id)
       end,
@@ -22,14 +24,14 @@ function M.actions_for(ext)
   end
   if enabled then
     actions[#actions + 1] = {
-      label = "停用",
+      label = gettext.t("停用"),
       run = function()
         mod.disable(ext.id)
       end,
     }
   else
     actions[#actions + 1] = {
-      label = "启用",
+      label = gettext.t("启用"),
       run = function()
         mod.enable(ext.id)
       end,
@@ -58,17 +60,17 @@ function M.describe(ext)
     suffix = "",
   }
   if status == "parsable" then
-    d.label = "可解析"
-    d.suffix = "（可解析）"
+    d.label = gettext.t("可解析")
+    d.suffix = gettext.t("（可解析）")
   elseif status == "language-only" or status == "no-wasm" then
-    d.label = "纯语法"
-    d.suffix = "（纯语法，无 LSP）"
+    d.label = gettext.t("纯语法")
+    d.suffix = gettext.t("（纯语法，无 LSP）")
   elseif status == "incompatible" then
-    d.label = "ABI 不兼容"
-    d.suffix = "（ABI 不兼容）"
+    d.label = gettext.t("ABI 不兼容")
+    d.suffix = gettext.t("（ABI 不兼容）")
   elseif status == "broken" then
-    d.label = "不可用"
-    d.suffix = "（不可用）"
+    d.label = gettext.t("不可用")
+    d.suffix = gettext.t("（不可用）")
   elseif type(reason) == "string" and reason ~= "" then
     d.label = reason
   end
@@ -92,7 +94,7 @@ end
 function M.on_pick(ext)
   local actions = M.actions_for(ext)
   require("zedext.picker").select(actions, {
-    prompt = ext.id .. " 操作",
+    prompt = gettext.t("%s 操作", ext.id),
     format_item = function(action)
       return action.label
     end,

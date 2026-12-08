@@ -10,6 +10,7 @@
 --- buffer 也建一份，用户真用 `nvim_win_set_current_win` / `<C-w>` 走进去时同样能关。
 --- 浮窗一关（`WinClosed`）就把原 buffer 上的映射撤掉，不留残留。已有同名映射不覆盖。
 local config = require("zedext.config")
+local gettext = require("zedext.gettext")
 
 local M = {}
 
@@ -109,7 +110,7 @@ local function map_buffer(bufnr)
         end
       end, {
         buffer = bufnr,
-        desc = spec.desc,
+        desc = gettext.t(spec.desc),
         silent = true,
         nowait = true,
       })
@@ -187,7 +188,7 @@ function M.setup(options)
   -- 推迟一个 tick 再读 buffer（那会儿 buffer 已经换好了）。
   vim.api.nvim_create_autocmd("WinNew", {
     group = group,
-    desc = "zedext: 给可聚焦浮窗补 Esc/q 关闭键",
+    desc = gettext.t("zedext: 给可聚焦浮窗补 Esc/q 关闭键"),
     callback = function()
       local win = vim.api.nvim_get_current_win()
       local origin = vim.api.nvim_win_get_buf(win)
@@ -198,7 +199,7 @@ function M.setup(options)
   })
   vim.api.nvim_create_autocmd("WinClosed", {
     group = group,
-    desc = "zedext: 浮窗关掉后撤掉补的键",
+    desc = gettext.t("zedext: 浮窗关掉后撤掉补的键"),
     callback = function(args)
       local win = tonumber(args.match)
       if win ~= nil then

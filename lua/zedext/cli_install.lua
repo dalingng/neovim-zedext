@@ -5,6 +5,7 @@
 --- 「本地编译」跑 cargo build --release --locked -p zedext-cli，产物落插件根的
 --- target/release/，本来就在 config.find_bin 的第二档。
 local config = require("zedext.config")
+local gettext = require("zedext.gettext")
 
 local M = {}
 
@@ -58,18 +59,18 @@ function M.choices()
   local items = {
     {
       action = "download",
-      label = ("A 从 Releases 下载（装到 %s）"):format(M.bin_path()),
+      label = gettext.t("A 从 Releases 下载（装到 %s）", M.bin_path()),
     },
   }
   if vim.fn.executable("cargo") == 1 then
     items[#items + 1] = {
       action = "build",
-      label = "B 用 cargo 本地编译（几分钟，要 crates.io 可达）",
+      label = gettext.t("B 用 cargo 本地编译（几分钟，要 crates.io 可达）"),
     }
   end
   items[#items + 1] = {
     action = "skip",
-    label = "C 这次先算了（之后 :ZedExt cli 再来）",
+    label = gettext.t("C 这次先算了（之后 :ZedExt cli 再来）"),
   }
   return items
 end
@@ -78,10 +79,14 @@ end
 function M.hints(level)
   vim.notify(
     table.concat({
-      "zedext: 手动装 CLI 两条路：",
-      "  1) curl -fsSL " .. INSTALL_URL .. " | bash",
-      "  2) cargo build --release -p zedext-cli（产物在 target/release/，插件第二档直接认）",
-      "网络不通就给 install.sh 换镜像：ZEDEXT_BASE_URL=<镜像地址> bash install.sh",
+      "zedext: " .. gettext.t("手动装 CLI 两条路："),
+      ("  1) curl -fsSL %s | bash"):format(INSTALL_URL),
+      gettext.t(
+        "  2) cargo build --release -p zedext-cli（产物在 target/release/，插件第二档直接认）"
+      ),
+      gettext.t(
+        "网络不通就给 install.sh 换镜像：ZEDEXT_BASE_URL=<镜像地址> bash install.sh"
+      ),
     }, "\n"),
     level
   )
@@ -107,7 +112,7 @@ local function choose(items, prompt, on_choice)
   end)
   if not ok then
     state.prompting = false
-    notify(("选择器打不开：%s"):format(tostring(err)), vim.log.levels.ERROR)
+    notify(gettext.t("选择器打不开：%s", tostring(err)), vim.log.levels.ERROR)
   end
 end
 
@@ -117,7 +122,10 @@ local function activate()
   local found = config.find_bin()
   if found == nil then
     notify(
-      ("没在 <插件根>/bin 或 target/release 里找到 zedext（%s）"):format(M.plugin_root()),
+      gettext.t(
+        "没在 <插件根>/bin 或 target/release 里找到 zedext（%s）",
+        M.plugin_root()
+      ),
       vim.log.levels.ERROR
     )
     return false
@@ -126,10 +134,11 @@ local function activate()
   local version = vim.system({ found, "--version" }, { text = true, timeout = 10000 }):wait()
   local text = vim.trim(version.stdout or "")
   if text == "" then
-    text = ("--version 退出码 %d"):format(version.code or -1)
+    text = gettext.t("--version 退出码 %d", version.code or -1)
   end
   notify(
-    ("CLI 就位：%s（%s），不用重启 Neovim，直接 :ZedExt 装语言扩展"):format(
+    gettext.t(
+      "CLI 就位：%s（%s），不用重启 Neovim，直接 :ZedExt 装语言扩展",
       found,
       text
     ),
@@ -156,12 +165,12 @@ function M.recover(failed)
     {
       {
         action = other,
-        label = other == "build" and "改用 cargo 本地编译（B）"
-          or "改用从 Releases 下载（A）",
+        label = other == "build" and gettext.t("改用 cargo 本地编译（B）")
+          or gettext.t("改用从 Releases 下载（A）"),
       },
-      { action = "skip", label = "这次先算了" },
+      { action = "skip", label = gettext.t("这次先算了") },
     },
-    "zedext: 换一种装法？",
+    "zedext: " .. gettext.t("换一种装法？"),
     function(choice)
       if choice == nil or choice.action == "skip" then
         return
@@ -184,7 +193,7 @@ function M.download()
   local script = M.script()
   if vim.fn.filereadable(script) ~= 1 then
     notify(
-      ("插件目录里没有 install.sh（%s），没法自举"):format(script),
+      gettext.t("插件目录里没有 install.sh（%s），没法自举", script),
       vim.log.levels.WARN
     )
     M.hints(vim.log.levels.WARN)
@@ -192,10 +201,10 @@ function M.download()
   end
   if vim.fn.filewritable(M.plugin_root()) == 0 then
     notify(
-      (
-        "插件目录 %s 不可写，装不进去；用 install.sh --bin-dir <可写目录> 手动装，"
-        .. "再 setup({ bin = ... }) 指过去"
-      ):format(M.plugin_root()),
+      gettext.t(
+        "插件目录 %s 不可写，装不进去；用 install.sh --bin-dir <可写目录> 手动装，再 setup({ bin = ... }) 指过去",
+        M.plugin_root()
+      ),
       vim.log.levels.WARN
     )
     return
@@ -207,7 +216,7 @@ function M.download()
     -- 只有显式配了才覆盖，否则 install.sh 继承环境里已有的 ZEDEXT_BASE_URL。
     env = { ZEDEXT_BASE_URL = base_url }
   end
-  notify(("正在从 Releases 下载 zedext CLI（装到 %s）…"):format(M.bin_path()))
+  notify(gettext.t("正在从 Releases 下载 zedext CLI（装到 %s）…", M.bin_path()))
   vim.system(
     { "bash", script, "--bin-dir", M.bin_dir() },
     { text = true, env = env, timeout = 180000 },
@@ -217,7 +226,8 @@ function M.download()
         if result.code ~= 0 then
           state.failed.download = true
           notify(
-            ("下载安装失败（退出码 %d）：%s"):format(
+            gettext.t(
+              "下载安装失败（退出码 %d）：%s",
               result.code or -1,
               tail(result.stderr, 6)
             ),
@@ -240,14 +250,17 @@ function M.build()
   end
   if vim.fn.executable("cargo") ~= 1 then
     notify(
-      "本机没有 cargo，装好 Rust（https://rustup.rs）再 :ZedExt cli；或者直接选从 Releases 下载",
+      gettext.t(
+        "本机没有 cargo，装好 Rust（https://rustup.rs）再 :ZedExt cli；或者直接选从 Releases 下载"
+      ),
       vim.log.levels.WARN
     )
     return
   end
   state.busy = true
   notify(
-    ("正在用 cargo 编译 zedext CLI（%s，首次编译要几分钟）…"):format(
+    gettext.t(
+      "正在用 cargo 编译 zedext CLI（%s，首次编译要几分钟）…",
       M.plugin_root()
     )
   )
@@ -260,10 +273,11 @@ function M.build()
         if result.code ~= 0 then
           state.failed.build = true
           notify(
-            (
-              "cargo 编译失败（退出码 %d）：\n%s\n装 Rust（https://rustup.rs）后重来，"
-              .. "或改用从 Releases 下载（A）"
-            ):format(result.code or -1, tail(result.stderr, 8)),
+            gettext.t(
+              "cargo 编译失败（退出码 %d）：\n%s\n装 Rust（https://rustup.rs）后重来，或改用从 Releases 下载（A）",
+              result.code or -1,
+              tail(result.stderr, 8)
+            ),
             vim.log.levels.WARN
           )
           M.recover("build")
@@ -278,7 +292,7 @@ end
 --- 浮窗问一次装法。选「先算了」/Esc 之后本会话不再问。
 function M.ask()
   state.asked = true
-  choose(M.choices(), "zedext: 没找到 CLI，怎么装？", function(choice)
+  choose(M.choices(), "zedext: " .. gettext.t("没找到 CLI，怎么装？"), function(choice)
     if choice == nil or choice.action == "skip" then
       return
     end
@@ -307,7 +321,7 @@ function M.command()
   local opts = config.ensure()
   if opts.bin ~= nil and vim.fn.executable(opts.bin) == 1 then
     notify(
-      ("已经找得到 CLI：%s（要换就 setup({ bin = ... })）"):format(opts.bin),
+      gettext.t("已经找得到 CLI：%s（要换就 setup({ bin = ... })）", opts.bin),
       vim.log.levels.INFO
     )
     return
@@ -323,7 +337,7 @@ function M.setup()
   vim.api.nvim_create_autocmd("VimEnter", {
     group = group,
     once = true,
-    desc = "zedext: 启动后没找到 CLI 时问一次装法",
+    desc = gettext.t("zedext: 启动后没找到 CLI 时问一次装法"),
     callback = function()
       M.check()
     end,

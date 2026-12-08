@@ -1,13 +1,15 @@
 --- zedext 的 LSP 通用键位：任何 LSP 客户端 attach 到 buffer 就建 buffer-local 映射
 --- （zedext-* 与原生语言预设一视同仁），不动全局键位，也不覆盖用户自己设过的同名映射。
 local config = require("zedext.config")
+local gettext = require("zedext.gettext")
 
 local M = {}
 
 local GROUP = "zedext_lsp_keymaps"
 
 --- 默认映射：动作包一层函数，按键时才 require/取 vim.lsp.buf（和内置映射一致）。
---- name 是 keymaps.lsp 里覆盖键位的键；default_desc 表示「这是 Neovim 内置默认
+--- name 是 keymaps.lsp 里覆盖键位的键；desc 是 msgid（装映射时按当前语言翻译，
+--- 所以 :ZedExt lang 切完要重建）；default_desc 表示「这是 Neovim 内置默认
 --- 映射，可以覆盖」，用户自己 set 过的同名映射仍然跳过。
 local MAPS = {
   {
@@ -169,7 +171,7 @@ function M.attach(bufnr, client)
         else
           vim.keymap.set("n", lhs, spec.action, {
             buffer = bufnr,
-            desc = spec.desc,
+            desc = gettext.t(spec.desc),
             silent = true,
           })
           created[lhs] = "created"
@@ -189,7 +191,7 @@ function M.setup(options)
   local group = vim.api.nvim_create_augroup(GROUP, { clear = true })
   vim.api.nvim_create_autocmd("LspAttach", {
     group = group,
-    desc = "zedext: 给 zedext 客户端加 LSP 键位",
+    desc = gettext.t("zedext: 给 zedext 客户端加 LSP 键位"),
     callback = function(args)
       M.attach(args.buf, vim.lsp.get_client_by_id(args.data.client_id))
     end,

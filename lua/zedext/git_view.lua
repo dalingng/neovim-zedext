@@ -4,6 +4,7 @@
 --- `diff_text()` 给 unified diff（旧版本行从 `-` 行取）。这里不自己 spawn git，也不改 buffer
 --- 的真实行与 `modifiable`——展开只是 `virt_lines` 虚拟行（Zed 的 inline 展开同款）。
 local config = require("zedext.config")
+local gettext = require("zedext.gettext")
 
 local M = {}
 
@@ -240,7 +241,10 @@ function M.toggle(bufnr)
   local text = git().diff_text(bufnr)
   if type(text) ~= "string" or text == "" then
     vim.notify(
-      "zedext: 这个 buffer 没有与 HEAD 的差异（`]c` 跳到改动，`:ZedExt git diff` 看整文件）",
+      "zedext: "
+        .. gettext.t(
+          "这个 buffer 没有与 HEAD 的差异（`]c` 跳到改动，`:ZedExt git diff` 看整文件）"
+        ),
       vim.log.levels.INFO
     )
     return false
@@ -346,8 +350,18 @@ function M.attach(bufnr)
   installed[bufnr] = created
   vim.api.nvim_buf_call(bufnr, function()
     for _, spec in ipairs({
-      { name = "next_hunk", lhs = "]c", direction = 1, desc = "zedext: 下一处 git 改动" },
-      { name = "prev_hunk", lhs = "[c", direction = -1, desc = "zedext: 上一处 git 改动" },
+      {
+        name = "next_hunk",
+        lhs = "]c",
+        direction = 1,
+        desc = gettext.t("zedext: 下一处 git 改动"),
+      },
+      {
+        name = "prev_hunk",
+        lhs = "[c",
+        direction = -1,
+        desc = gettext.t("zedext: 上一处 git 改动"),
+      },
     }) do
       local lhs = lhs_for(spec.name, spec.lhs)
       if lhs ~= nil and created[lhs] == nil then
@@ -365,7 +379,7 @@ function M.attach(bufnr)
   vim.api.nvim_create_autocmd("TextChanged", {
     group = GROUP_BUFFER,
     buffer = bufnr,
-    desc = "zedext: 改动后保持展开的旧版本行",
+    desc = gettext.t("zedext: 改动后保持展开的旧版本行"),
     callback = function()
       M.refresh_expanded(bufnr)
     end,
@@ -386,7 +400,7 @@ function M.diff_view(path)
   if path ~= nil and path ~= "" then
     local full = vim.fn.fnamemodify(vim.fn.expand(path), ":p")
     if vim.fn.filereadable(full) == 0 then
-      vim.notify(("zedext: 找不到文件 %s"):format(path), vim.log.levels.WARN)
+      vim.notify("zedext: " .. gettext.t("找不到文件 %s", path), vim.log.levels.WARN)
       return nil
     end
     bufnr = vim.fn.bufadd(full)
@@ -395,7 +409,10 @@ function M.diff_view(path)
   local text = git().diff_text(bufnr)
   if type(text) ~= "string" or text == "" then
     vim.notify(
-      "zedext: 这个文件没有与 HEAD 的差异（未跟踪的新文件不在 diff 里，`git add` 之后再看）",
+      "zedext: "
+        .. gettext.t(
+          "这个文件没有与 HEAD 的差异（未跟踪的新文件不在 diff 里，`git add` 之后再看）"
+        ),
       vim.log.levels.INFO
     )
     return nil
@@ -422,7 +439,10 @@ function M.command(rest)
     return
   end
   vim.notify(
-    "zedext: 只支持 `:ZedExt git diff [path]`（这一版只做只读查看，不改暂存区、不提交）",
+    "zedext: "
+      .. gettext.t(
+        "只支持 `:ZedExt git diff [path]`（这一版只做只读查看，不改暂存区、不提交）"
+      ),
     vim.log.levels.WARN
   )
 end
@@ -456,7 +476,7 @@ function M.setup(options)
   local group = vim.api.nvim_create_augroup(GROUP, { clear = true })
   vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
     group = group,
-    desc = "zedext: 仓库里的文件补 ]c / [c",
+    desc = gettext.t("zedext: 仓库里的文件补 ]c / [c"),
     callback = function(args)
       M.attach(args.buf)
     end,
@@ -464,7 +484,7 @@ function M.setup(options)
   vim.api.nvim_create_autocmd("User", {
     group = group,
     pattern = "ZedextGitUpdate",
-    desc = "zedext: diff 算完后补上第一次 ]c / [c",
+    desc = gettext.t("zedext: diff 算完后补上第一次 ]c / [c"),
     callback = function(args)
       local direction = pending[args.buf]
       if direction == nil or not vim.api.nvim_buf_is_valid(args.buf) then

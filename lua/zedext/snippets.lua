@@ -3,6 +3,8 @@
 --- 数据来自 `plugin list --json` 的 `snippets`（已装扩展里真实存在的文件绝对路径）。
 --- 文件是 VSCode 风格 `{ "<名字>": { prefix, body, description } }`，文件名 stem 是
 --- **Zed 语言名**（`vue.js.json` / `typescript.json`），不是 Neovim filetype。
+local gettext = require("zedext.gettext")
+
 local M = {}
 
 --- stem（Zed 语言名）→ Neovim filetype；表里没有的 stem 只做「与 filetype 完全相等」的匹配。
@@ -137,15 +139,19 @@ end
 --- `:ZedExt snippets`：列出当前 buffer 的片段，选中即展开。
 function M.pick()
   if not options.enabled then
-    notify("snippet 已关闭（setup({ snippets = false }) 后不展开）", vim.log.levels.INFO)
+    notify(
+      gettext.t("snippet 已关闭（setup({ snippets = false }) 后不展开）"),
+      vim.log.levels.INFO
+    )
     return
   end
   local filetype = vim.bo.filetype
   local entries = M.for_filetype(filetype)
   if #entries == 0 then
     notify(
-      ("当前 buffer（ft=%s）没有可用 snippet：装一个带 snippets 的扩展（:ZedExt 安装窗口的 snippets 栏）再来"):format(
-        filetype ~= "" and filetype or "空"
+      gettext.t(
+        "当前 buffer（ft=%s）没有可用 snippet：装一个带 snippets 的扩展（:ZedExt 安装窗口的 snippets 栏）再来",
+        filetype ~= "" and filetype or gettext.t("空")
       ),
       vim.log.levels.INFO
     )
@@ -193,7 +199,7 @@ local function attach(bufnr)
       return
     end
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(lhs, true, false, true), "n", false)
-  end, { buffer = bufnr, desc = "zedext: 展开 snippet" })
+  end, { buffer = bufnr, desc = gettext.t("zedext: 展开 snippet") })
   vim.b[bufnr].zedext_snippets_key = lhs
 end
 
@@ -218,7 +224,7 @@ function M.setup(cfg)
   end
   vim.api.nvim_create_autocmd("FileType", {
     group = AUGROUP,
-    desc = "zedext: 有可用 snippet 的 buffer 建 <Tab> 展开映射",
+    desc = gettext.t("zedext: 有可用 snippet 的 buffer 建 <Tab> 展开映射"),
     callback = function(args)
       attach(args.buf)
     end,

@@ -12,8 +12,9 @@ built-in native presets (currently Go / Rust / TS / Vue / YAML / JSON / CSS, see
 Requirements: Neovim ≥ 0.11; the LSP binaries an extension depends on must be installed by you
 (this plugin does not download them).
 
-Note: the CLI's own messages are currently Chinese; the console blocks below show their meaning in
-English.
+Note: the `zedext` CLI's own messages are currently Chinese; the console blocks below show their
+meaning in English. The plugin UI and `install.sh` follow the system language instead, see
+[Language (Chinese / English)](#language-chinese--english).
 
 Development docs: [development.en.md](development.en.md).
 
@@ -279,7 +280,7 @@ installed and are skipped otherwise. **Opening a `.go` file with no LSP** has on
 
 ## Configuration
 
-Defaults of `require("zedext").setup(opts)` (`lua/zedext/config.lua:4-76`); repeated calls merge
+Defaults of `require("zedext").setup(opts)` (`lua/zedext/config.lua:6-81`); repeated calls merge
 idempotently:
 
 | option | default | description |
@@ -296,6 +297,7 @@ idempotently:
 | `cli` | `{ auto_install = true }` | CLI bootstrap: asks once on startup when no CLI is found; `auto_install = false` disables it; `base_url` overrides the download base, see "CLI: bootstrap" |
 | `colors` | `"syntax"` | colorscheme: `"syntax"` by default (Zed syntax colors only, terminal colors kept); `false` leaves everything alone; `true` / `"theme name"` applies the whole Zed theme, see "Theme" |
 | `keymaps` | three `<leader>z*` + seven `lsp` | keymaps, see "Keymaps"; `false` turns all off |
+| `lang` | `"auto"` | UI language: `auto` follows `$LANGUAGE` / `vim.v.lang` / `LC_ALL` / `LC_MESSAGES` / `LANG` (a `zh` prefix means Chinese; anything else falls back to Chinese too); or `"zh"` / `"en"`; switch at runtime with `:ZedExt lang`, see "Language (Chinese / English)" |
 
 `keymaps.lsp` defaults to `{ references = "grr", code_action = "gra" }`; the other LSP keymaps
 (`gd` / `gD` / `K` / `gl` / `<C-s>`) are fixed. `theme` / `zed_data` / `config_dir` in the `colors`
@@ -326,6 +328,76 @@ require("zedext").setup({ colors = false })          -- leave colors completely 
 require("zedext").setup({ colors = true })           -- the whole Zed theme (background included)
 require("zedext").setup({ colors = "LazyVim Moon" }) -- a specific Zed theme, whole theme too
 ```
+
+## Language (Chinese / English)
+
+The UI text (notifications, keymap descriptions, float titles and prompts, `:checkhealth`,
+the `:ZedExt` command description) comes from a gettext catalog shipped with the plugin,
+defaulting to `lang = "auto"`.
+
+The translations live at the plugin root: `locale/en/LC_MESSAGES/zedext.po` is the source and
+`zedext.mo` next to it is generated; both are committed. **The msgid is the Chinese text used in the
+source and the msgstr is the English one** — Chinese needs no extra file, and a miss falls back to
+the msgid (Chinese). Neovim has no `bindtextdomain()`, and `.mo` files are only honoured under
+`$VIMRUNTIME`, so the plugin locates its own root and reads the `.mo` itself.
+
+auto resolves like libintl does: `$LANGUAGE` (a colon-separated list, the first one it knows) →
+`vim.v.lang` (what `:language messages` changes) → `$LC_ALL` → `$LC_MESSAGES` → `$LANG`. Locale
+names are stripped of `.codeset` and `@modifier`: a `zh` prefix (`zh_CN.UTF-8` / `zh_TW` / `zh-Hans`)
+means Chinese, an `en` prefix means English, and `C` / `POSIX` / empty count as unset so the chain
+keeps going; when nothing usable is left the UI stays Chinese (the msgid).
+
+```lua
+require("zedext").setup({ lang = "auto" }) -- default: follow the system
+require("zedext").setup({ lang = "zh" })   -- always Chinese
+require("zedext").setup({ lang = "en" })   -- always English
+```
+
+An invalid value (say a typo like `"zn"`) falls back to `auto` and warns you about the typo.
+
+Switch at runtime; it takes effect immediately, no restart:
+
+```vim
+:ZedExt lang        " print the current language (including what auto resolved to)
+:ZedExt lang en     " switch to English; keymaps are rebuilt on the spot
+:ZedExt lang zh     " switch to Chinese
+:ZedExt lang auto   " hand it back to the system language
+```
+
+Switching rebuilds the global keymaps, the LSP buffer-local keymaps, `]c`/`[c`, the snippet `<Tab>`
+and the `:ZedExt` description; **autocmd descriptions** change on the next `setup()` (next start), so
+`:verbose autocmd` still shows the old language until then.
+
+What is deliberately not translated:
+
+- command names and subcommands (`:ZedExt install` / `refresh` / `info` / `colors` / `snippets` /
+  `git` / `cli` / `lang`);
+- the keys themselves (`gd` / `K` / `<leader>zx` …);
+- items and status words produced by the language server (the `parsable` / `language-only` / `broken`
+  column of the `:ZedExt` list, code-action titles returned by LSP, …) — that is server output, and
+  translating it is both impossible and wrong;
+- Neovim's builtin mapping descriptions (`grn` / `grr` / `gra` when the plugin did not take them over).
+
+`install.sh` output follows the language too, same rules, plus `ZEDEXT_LANG` (`zh` / `en` / `auto`)
+to pin it:
+
+```sh
+ZEDEXT_LANG=en bash install.sh      # English output and English snippet comments
+ZEDEXT_LANG=zh bash install.sh      # Chinese
+ZEDEXT_LANG=auto bash install.sh    # default: LC_ALL → LC_MESSAGES → LANG
+```
+
+To change a translation: edit the `msgstr` in the `.po`, regenerate the `.mo`, and commit both. The
+generator is plain Lua (`scripts/po2mo.lua`, no `msgfmt` needed):
+
+```sh
+nvim --headless -u NONE -l scripts/po2mo.lua   # reads locale/en/LC_MESSAGES/zedext.{po,mo}
+```
+
+`tests/lua/gettext.lua` regenerates the catalog from the `.po` and compares it byte for byte with the
+committed `.mo`, so a stale `.mo` turns red. One word with several senses is split with `msgctxt`:
+the "Definition" float title uses `msgctxt "float-title"`, while "definition" inside a sentence has no
+context, and the two are translated separately.
 
 ## Language support: `zedext plugin`
 

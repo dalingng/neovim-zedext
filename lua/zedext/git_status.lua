@@ -3,6 +3,8 @@
 --- 数据全来自 `zedext.git`（#83）：`M.status(cwd)` 给出 `{ path, status, staged }`，
 --- 这里只做「排版 + 交给 picker + 打开文件」。前缀照 git 的习惯：`M` 修改、`A` 新增、
 --- `D` 删除、`R` 重命名、`U` 冲突、`?` 未跟踪；已暂存的条目补一句「（已暂存）」。
+local gettext = require("zedext.gettext")
+
 local M = {}
 
 local function git()
@@ -29,7 +31,7 @@ function M.items(entries, root)
     local mark = tostring(entry.status or "?")
     local label = ("%s  %s"):format(mark, entry.path or "")
     if entry.staged == true then
-      label = label .. "（已暂存）"
+      label = label .. gettext.t("（已暂存）")
     end
     items[#items + 1] = {
       path = entry.path,
@@ -70,7 +72,10 @@ function M.open()
   end
   local root = mod.repo_root(0) or mod.repo_root(vim.fn.bufnr())
   if root == nil then
-    vim.notify("zedext: 当前目录不是 git 仓库，没有变更可看", vim.log.levels.WARN)
+    vim.notify(
+      "zedext: " .. gettext.t("当前目录不是 git 仓库，没有变更可看"),
+      vim.log.levels.WARN
+    )
     return nil
   end
   -- #83 的 status 是缓存值（由 BufWritePost 之类的刷新喂）。显式打开列表时丢掉这一项，
@@ -83,18 +88,21 @@ function M.open()
     -- nil 有两种来源：git 集成被关（git.enabled = false / setup({ git = false })）或本机没装 git。
     -- 绝不能把它当成「工作区干净」——那是硬错话术。
     vim.notify(
-      "zedext: 读不到 git 状态——git 集成已关闭（setup({ git = false })）或本机没有 git",
+      "zedext: "
+        .. gettext.t(
+          "读不到 git 状态——git 集成已关闭（setup({ git = false })）或本机没有 git"
+        ),
       vim.log.levels.WARN
     )
     return nil
   end
   local items = M.items(entries, root)
   if #items == 0 then
-    vim.notify("zedext: 工作区干净，没有变更文件", vim.log.levels.INFO)
+    vim.notify("zedext: " .. gettext.t("工作区干净，没有变更文件"), vim.log.levels.INFO)
     return nil
   end
   local backend, handle = require("zedext.picker").select(items, {
-    prompt = "git 变更",
+    prompt = gettext.t("git 变更"),
     format_item = function(item)
       return item.label
     end,
@@ -111,7 +119,7 @@ function M.command(arg)
     M.open()
     return
   end
-  vim.notify("zedext: 只支持 :ZedExt git status", vim.log.levels.WARN)
+  vim.notify("zedext: " .. gettext.t("只支持 :ZedExt git status"), vim.log.levels.WARN)
 end
 
 return M

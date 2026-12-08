@@ -8,6 +8,7 @@
 --- 不动：全局一开，安装窗口这种 nofile 窗口里打字也会弹候选，候选还是 buffer 里的单词（#71）。
 --- 用户装了 nvim-cmp / blink.cmp 就整体让位：选项与客户端都不动，交给它们。
 local config = require("zedext.config")
+local gettext = require("zedext.gettext")
 
 local M = {}
 
@@ -157,7 +158,7 @@ function M.setup(options)
   if plugin then
     -- INFO + notify_once：只该知道一次，重复 setup / 多个 LSP buffer 别再刷（#74）。
     vim.notify_once(
-      ("zedext: 检测到 %s，补全交给它，不再接管"):format(plugin),
+      "zedext: " .. gettext.t("检测到 %s，补全交给它，不再接管", plugin),
       vim.log.levels.INFO
     )
     return
@@ -169,7 +170,7 @@ function M.setup(options)
   local group = vim.api.nvim_create_augroup(GROUP, { clear = true })
   vim.api.nvim_create_autocmd("LspAttach", {
     group = group,
-    desc = "zedext: LSP 补全接进插入模式补全窗口",
+    desc = gettext.t("zedext: LSP 补全接进插入模式补全窗口"),
     callback = function(args)
       M.attach(args.buf, vim.lsp.get_client_by_id(args.data.client_id))
     end,
@@ -191,7 +192,7 @@ function M.setup(options)
         if late then
           M.disable()
           vim.notify_once(
-            ("zedext: %s 在 InsertEnter 才加载，补全让给它"):format(late),
+            "zedext: " .. gettext.t("%s 在 InsertEnter 才加载，补全让给它", late),
             vim.log.levels.INFO
           )
         end

@@ -6,12 +6,13 @@
 --- 编码换算仍走 Neovim 的实现，只是由我们自己决定空结果怎么说话。
 ---
 --- 条目构造、排序、跳转与 `gd` / `gD` 共用 `zedext.locations`（同一套浮窗与预览）。
+local gettext = require("zedext.gettext")
 local locations = require("zedext.locations")
 
 local M = {}
 
 local function render(symbol, items)
-  locations.pick("引用", symbol, items, function(choice, action)
+  locations.pick(gettext.t("引用"), symbol, items, function(choice, action)
     if choice ~= nil then
       locations.jump(choice, action)
     end
@@ -29,7 +30,8 @@ local function request_references(bufnr, symbol, definition_key)
     local items = locations.collect(results, definition_key)
     if #items == 0 then
       vim.notify(
-        ("zedext: %s 没有引用"):format(symbol ~= "" and symbol or "这个符号"),
+        "zedext: "
+          .. gettext.t("%s 没有引用", symbol ~= "" and symbol or gettext.t("这个符号")),
         vim.log.levels.INFO
       )
       return
@@ -43,13 +45,14 @@ function M.show()
   local bufnr = vim.api.nvim_get_current_buf()
   local clients = vim.lsp.get_clients({ bufnr = bufnr })
   if #clients == 0 then
-    vim.notify("zedext: 这个 buffer 没有 LSP 客户端", vim.log.levels.WARN)
+    vim.notify("zedext: " .. gettext.t("这个 buffer 没有 LSP 客户端"), vim.log.levels.WARN)
     return
   end
   local supported = vim.lsp.get_clients({ bufnr = bufnr, method = "textDocument/references" })
   if #supported == 0 then
     vim.notify(
-      ("zedext: %s 不支持引用列表"):format(clients[1].name or "当前 LSP"),
+      "zedext: "
+        .. gettext.t("%s 不支持引用列表", clients[1].name or gettext.t("当前 LSP")),
       vim.log.levels.WARN
     )
     return

@@ -3,6 +3,8 @@
 --- git 调用一律走 `zedext.git`（#83 的地基）：`M.blame(bufnr)` 是同步缓存，这里只负责
 --- 「光标停哪行就渲染哪行」+ 300 ms 防抖 + 开关。与 Zed 的口径差异：Zed 的
 --- `inline_blame.delay_ms` 默认 0，我们固定 300 ms，避免每次移动光标都 fork 一个 git。
+local gettext = require("zedext.gettext")
+
 local M = {}
 
 local NS = vim.api.nvim_create_namespace("zedext_git_blame")
@@ -40,17 +42,17 @@ function M.relative_time(time)
     delta = 0
   end
   if delta < 60 then
-    return "刚刚"
+    return gettext.t("刚刚")
   elseif delta < 3600 then
-    return ("%d 分钟前"):format(math.floor(delta / 60))
+    return gettext.t("%d 分钟前", math.floor(delta / 60))
   elseif delta < 86400 then
-    return ("%d 小时前"):format(math.floor(delta / 3600))
+    return gettext.t("%d 小时前", math.floor(delta / 3600))
   elseif delta < 30 * 86400 then
-    return ("%d 天前"):format(math.floor(delta / 86400))
+    return gettext.t("%d 天前", math.floor(delta / 86400))
   elseif delta < 365 * 86400 then
-    return ("%d 个月前"):format(math.floor(delta / (30 * 86400)))
+    return gettext.t("%d 个月前", math.floor(delta / (30 * 86400)))
   end
-  return ("%d 年前"):format(math.floor(delta / (365 * 86400)))
+  return gettext.t("%d 年前", math.floor(delta / (365 * 86400)))
 end
 
 --- 一条 blame 记录 → virt_text 文案；作者或时间都缺就返回 nil（不画）。

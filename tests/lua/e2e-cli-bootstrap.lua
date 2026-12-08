@@ -55,6 +55,9 @@ local copied = vim.fn.system({
 check("插件根副本拷贝成功", vim.v.shell_error == 0, copied)
 
 vim.opt.runtimepath:append(plugin)
+-- 断言按中文文案写：钉住语言，别让 CI 的 LANG（常常是 C / 没设）把界面变成英文。
+-- 两种语言的覆盖在 tests/lua/gettext.lua，这里只验内容。
+vim.env.LANGUAGE = "zh_CN"
 check(
   "require 从副本插件根加载",
   require("zedext.config").plugin_root() == vim.fs.normalize(plugin),

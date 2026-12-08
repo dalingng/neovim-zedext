@@ -240,7 +240,7 @@ Python 也在预设里（`clangd` / `bash-language-server` / `basedpyright`，�
 
 ## 配置项
 
-`require("zedext").setup(opts)` 的默认值（`lua/zedext/config.lua:4-76`），重复调用幂等合并：
+`require("zedext").setup(opts)` 的默认值（`lua/zedext/config.lua:6-81`），重复调用幂等合并：
 
 | 选项 | 默认 | 说明 |
 |---|---|---|
@@ -256,6 +256,7 @@ Python 也在预设里（`clangd` / `bash-language-server` / `basedpyright`，�
 | `cli` | `{ auto_install = true }` | CLI 自举：启动发现没有 CLI 时问一次；`auto_install = false` 不弹；`base_url` 覆盖下载基址，见「CLI：自举」 |
 | `colors` | `"syntax"` | 配色：默认只铺 Zed 的语法色（保住终端底色）；`false` 完全不动；`true` / `"主题名"` 整片 Zed 主题，见「主题」 |
 | `keymaps` | 三条 `<leader>z*` + `lsp` 七条 | 键位，见「键位」；`false` 关全部 |
+| `lang` | `"auto"` | 界面语言：`auto` 跟 `$LANGUAGE` / `vim.v.lang` / `LC_ALL` / `LC_MESSAGES` / `LANG`（`zh` 前缀中文、其余中文回退）；也可 `"zh"` / `"en"`，运行时 `:ZedExt lang` 切，见「语言（中英）」 |
 
 `keymaps.lsp` 默认 `{ references = "grr", code_action = "gra" }`；其余 LSP 键位（`gd` / `gD` /
 `K` / `gl` / `<C-s>`）固定。`colors` 表里的 `theme` / `zed_data` / `config_dir` 定义在
@@ -286,6 +287,68 @@ require("zedext").setup({ colors = false })          -- 配色完全不动
 require("zedext").setup({ colors = true })           -- 整片 Zed 主题（含背景与 Normal）
 require("zedext").setup({ colors = "LazyVim Moon" }) -- 指定一个 Zed 主题，同样整片
 ```
+
+## 语言（中英）
+
+界面文案（通知、键位说明、浮窗标题与提示、`:checkhealth`、`:ZedExt` 的命令说明）来自插件自带的
+gettext 目录，默认 `lang = "auto"`。
+
+译文放在插件根：`locale/en/LC_MESSAGES/zedext.po` 是源文件，同目录的 `zedext.mo` 是生成物，两个都提交。
+**msgid 就是源码里的中文文案，msgstr 是英文**——中文不需要额外文件，未命中就回退 msgid（中文）。
+Neovim 没有 `bindtextdomain()`，`.mo` 也只认 `$VIMRUNTIME` 那一套，所以插件按自己的文件位置找到插件根、
+自己读 `.mo`。
+
+auto 的判定顺序跟 libintl 一样：`$LANGUAGE`（冒号分隔的列表，取第一个认得的）→ `vim.v.lang`
+（`:language messages` 改的就是它）→ `$LC_ALL` → `$LC_MESSAGES` → `$LANG`。locale 名先去掉
+`.codeset` 与 `@modifier`：`zh` 前缀（`zh_CN.UTF-8` / `zh_TW` / `zh-Hans`）用中文，`en` 前缀用英文，
+`C` / `POSIX` / 空当没设继续往下找，整条链都没有可用值时用中文（即 msgid）。
+
+```lua
+require("zedext").setup({ lang = "auto" }) -- 默认：跟系统
+require("zedext").setup({ lang = "zh" })   -- 固定中文
+require("zedext").setup({ lang = "en" })   -- 固定英文
+```
+
+非法值（比如拼成 `"zn"`）按 `auto` 处理，并 WARN 一句告诉你写错了。
+
+运行时切换，立即生效，不用重启：
+
+```vim
+:ZedExt lang        " 打印当前语言（含 auto 解析成什么）
+:ZedExt lang en     " 切英文，键位当场重建
+:ZedExt lang zh     " 切中文
+:ZedExt lang auto   " 交回系统语言
+```
+
+切换会重建全局键位、LSP buffer-local 键位、`]c`/`[c`、snippet 的 `<Tab>`，以及 `:ZedExt` 的说明；
+**autocmd 的说明**要等下一次 `setup()`（下次启动）才换，运行中 `:verbose autocmd` 看到的还是旧语言。
+
+不翻译的东西（故意留原样）：
+
+- 命令名与子命令（`:ZedExt install` / `refresh` / `info` / `colors` / `snippets` / `git` / `cli` / `lang`）；
+- 键位的按键本身（`gd` / `K` / `<leader>zx` …）；
+- 语言服务器自己给的条目与状态词（`:ZedExt` 列表里的 `parsable` / `language-only` / `broken`、
+  LSP 返回的代码动作标题等）——那是服务端的输出，翻不了也不该翻；
+- Neovim 内置映射的说明（`grn` / `grr` / `gra` 在你没让本插件接管时的原生 `desc`）。
+
+`install.sh` 的输出也跟语言走，规则同上，另有 `ZEDEXT_LANG`（`zh` / `en` / `auto`）可以直接钉死：
+
+```sh
+ZEDEXT_LANG=en bash install.sh      # 英文输出与英文片段注释
+ZEDEXT_LANG=zh bash install.sh      # 中文
+ZEDEXT_LANG=auto bash install.sh    # 默认：LC_ALL → LC_MESSAGES → LANG
+```
+
+改译文：编辑 `.po` 里的 `msgstr`，重新生成 `.mo`，两个文件一起提交。生成器是纯 Lua
+（`scripts/po2mo.lua`，不需要装 `msgfmt`）：
+
+```sh
+nvim --headless -u NONE -l scripts/po2mo.lua   # 读 locale/en/LC_MESSAGES/zedext.{po,mo}
+```
+
+`tests/lua/gettext.lua` 会照着 `.po` 重新生成一遍再和提交的 `.mo` 逐字节比对，忘了更新 `.mo` 就会红。
+同一个词的不同义项用 `msgctxt` 分开：浮窗标题里的「定义」是 `msgctxt "float-title"`，句子里的「定义」
+没有上下文，两条各自翻译。
 
 ## 语言支持：`zedext plugin`
 

@@ -4,6 +4,8 @@
 --- `setqflist` + `botright copen`（runtime/lua/vim/lsp/buf.lua），在屏幕底部开一个
 --- quickfix 窗口；本插件统一用浮窗列表（与 `grr`、`:ZedExt` 一套组件）。单条结果仍
 --- 直接跳，不弹任何窗，和 Neovim 的习惯一致（`<C-o>` 能回来）。
+local gettext = require("zedext.gettext")
+
 local M = {}
 
 --- 跳转：切 buffer + 定位 + 居中。`action` 为 `vsplit` / `hsplit` 时先切分屏。
@@ -49,17 +51,20 @@ function M.display_path(path)
   return vim.fn.fnamemodify(path, ":~")
 end
 
-local HINT = "↑↓ 移动 · <CR> 跳转 · <Esc> 关"
-
 --- 标题：`<head> <符号名>（条数） · 一行操作提示`。
 --- 条数超过内置浮窗一屏时标题不再重复（picker 自己会在标题里带「第几条/共几条」）。
 function M.title(head, symbol, total)
-  local name = (symbol ~= nil and symbol ~= "") and symbol or "符号"
+  local name = (symbol ~= nil and symbol ~= "") and symbol or gettext.t("符号")
   local text = ("%s %s"):format(head, name)
   if total > 11 then
     return text
   end
-  return ("%s（%d/%d） · %s"):format(text, total, total, HINT)
+  return ("%s（%d/%d） · %s"):format(
+    text,
+    total,
+    total,
+    gettext.t("↑↓ 移动 · <CR> 跳转 · <Esc> 关")
+  )
 end
 
 local function make_item(location, client, definition_key)
@@ -143,13 +148,18 @@ function M.show(kind)
   local bufnr = vim.api.nvim_get_current_buf()
   local clients = vim.lsp.get_clients({ bufnr = bufnr })
   if #clients == 0 then
-    vim.notify("zedext: 这个 buffer 没有 LSP 客户端", vim.log.levels.WARN)
+    vim.notify("zedext: " .. gettext.t("这个 buffer 没有 LSP 客户端"), vim.log.levels.WARN)
     return
   end
   local supported = vim.lsp.get_clients({ bufnr = bufnr, method = spec.method })
   if #supported == 0 then
     vim.notify(
-      ("zedext: %s 不支持跳%s"):format(clients[1].name or "当前 LSP", spec.what),
+      "zedext: "
+        .. gettext.t(
+          "%s 不支持跳%s",
+          clients[1].name or gettext.t("当前 LSP"),
+          gettext.t(spec.what)
+        ),
       vim.log.levels.WARN
     )
     return
@@ -163,10 +173,12 @@ function M.show(kind)
     local items = M.collect(results)
     if #items == 0 then
       vim.notify(
-        ("zedext: %s 找不到%s（多半是索引还没建完：等一下再试，或 :LspInfo 看语言服务器状态）"):format(
-          symbol ~= "" and symbol or "光标下的符号",
-          spec.what
-        ),
+        "zedext: "
+          .. gettext.t(
+            "%s 找不到%s（多半是索引还没建完：等一下再试，或 :LspInfo 看语言服务器状态）",
+            symbol ~= "" and symbol or gettext.t("光标下的符号"),
+            gettext.t(spec.what)
+          ),
         vim.log.levels.INFO
       )
       return
@@ -175,7 +187,7 @@ function M.show(kind)
       M.jump(items[1])
       return
     end
-    M.pick(spec.head, symbol, items, function(choice, action)
+    M.pick(gettext.tc("float-title", spec.head), symbol, items, function(choice, action)
       if choice ~= nil then
         M.jump(choice, action)
       end

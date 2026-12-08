@@ -3,6 +3,8 @@
 --- 为什么要这一层：`vim.ui.select` 的默认实现是命令行提示 + 数字输入，没有窗口、不能筛选，
 --- 条目一多就没法用。这里给出统一入口 `M.select(items, opts, on_choice)`，后端按可用性挑，
 --- 且任何后端出错都回退到内置浮窗（所以「没装插件」永远不会炸）。
+local gettext = require("zedext.gettext")
+
 local M = {}
 
 --- 自动模式下的优先级。
@@ -58,7 +60,8 @@ function M.resolve(forced)
       return forced
     end
     vim.notify(
-      ("zedext: 未知的 picker 配置 %s，按自动选择处理"):format(vim.inspect(forced)),
+      "zedext: "
+        .. gettext.t("未知的 picker 配置 %s，按自动选择处理", vim.inspect(forced)),
       vim.log.levels.WARN
     )
   end
@@ -94,7 +97,7 @@ local function telescope_select(items, opts, on_choice)
 
   pickers
     .new({}, {
-      prompt_title = opts.prompt or "选择",
+      prompt_title = opts.prompt or gettext.t("选择"),
       -- 空查询时也要保持传入时的顺序（telescope 默认 descending 会倒过来）
       sorting_strategy = "ascending",
       finder = finders.new_table({
@@ -127,7 +130,7 @@ local function fzf_lua_select(items, opts, on_choice)
     by_label[label] = item
   end
   fzf.fzf_exec(labels, {
-    prompt = (opts.prompt or "选择") .. "> ",
+    prompt = (opts.prompt or gettext.t("选择")) .. "> ",
     actions = {
       ["default"] = function(selected)
         local pick = selected and selected[1]
@@ -196,7 +199,7 @@ function M.builtin(items, opts, on_choice)
 
   local height = math.max(3, math.min(#items + 2, 12))
   local width = math.max(30, math.min(76, vim.o.columns - 4))
-  local prompt = opts.prompt or "选择"
+  local prompt = opts.prompt or gettext.t("选择")
   -- 窗口里第 1 行是输入框，下面最多 height-1 条
   local list_rows = height - 1
   local view_top = 1 -- filtered 里的第一条可见索引
@@ -257,7 +260,13 @@ function M.builtin(items, opts, on_choice)
       return
     end
     local lines, first = preview_lines(item)
-    vim.api.nvim_buf_set_lines(preview.buf, 0, -1, false, lines or { "（读不到文件）" })
+    vim.api.nvim_buf_set_lines(
+      preview.buf,
+      0,
+      -1,
+      false,
+      lines or { gettext.t("（读不到文件）") }
+    )
     vim.api.nvim_buf_clear_namespace(preview.buf, preview_ns, 0, -1)
     local row = item.lnum - 1 - first
     if lines ~= nil and row >= 0 and row < #lines then
@@ -291,7 +300,7 @@ function M.builtin(items, opts, on_choice)
         col = layout.col,
         style = "minimal",
         border = "rounded",
-        title = " 预览 ",
+        title = gettext.t(" 预览 "),
         title_pos = "left",
       }),
       buf = pbuf,
@@ -316,7 +325,7 @@ function M.builtin(items, opts, on_choice)
     local total = #filtered
     local lines = {}
     if total == 0 then
-      lines[1] = "  （无匹配）"
+      lines[1] = "  " .. gettext.t("（无匹配）")
     else
       -- 跟随当前项滚动，条目多于可见行时标题里标出进度
       if state.cursor < view_top then
@@ -498,7 +507,8 @@ function M.select(items, opts, on_choice)
     return backend, result
   end
   vim.notify(
-    ("zedext: picker %s 不可用（%s），回退内置浮窗"):format(backend, tostring(result)),
+    "zedext: "
+      .. gettext.t("picker %s 不可用（%s），回退内置浮窗", backend, tostring(result)),
     vim.log.levels.WARN
   )
   local handle = M.builtin(items, opts, on_choice)

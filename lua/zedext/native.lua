@@ -11,6 +11,8 @@
 ---   native = { go = true, rust = false } 按语言 / 客户端名挑
 ---   native = { gopls = { cmd = { "/opt/gopls" } } } 覆盖命令等字段
 ---   native = { notify_missing = false }         打开文件缺依赖时不提示（默认提示一次）
+local gettext = require("zedext.gettext")
+
 local M = {}
 
 --- 客户端名 → 预设。cmd 或 cmds 必须给一个；filetypes 是 Neovim filetype。
@@ -78,7 +80,7 @@ M.PRESETS = {
       ".clangd",
       ".git",
     },
-    hint = "apt install clangd（macOS：brew install llvm）",
+    hint = "apt install clangd",
   },
   bashls = {
     cmd = { "bash-language-server", "start" },
@@ -111,7 +113,7 @@ M.PRESETS = {
         },
       },
     },
-    hint = "npm i -g basedpyright（也可以 npm i -g pyright）",
+    hint = "npm i -g basedpyright",
   },
   -- Zed 内置的 Tailwind 支持（不是扩展）：它替你拉起 npm 包
   -- `@tailwindcss/language-server` 的 `tailwindcss-language-server --stdio`，挂在这些语言上。
@@ -377,16 +379,35 @@ local function project_uses_tailwind(bufnr)
   return false
 end
 
+--- 安装命令 + 一句按语言给的备注（macOS 的替代命令这类）。命令本身是 ASCII 数据，
+--- 注释走 gettext（`NOTES`），别把中文混进能直接复制的命令里。
+-- 安装命令后面的备注（按 preset 名）：命令本身是 ASCII，说明才需要翻译。
+local NOTES = {
+  clangd = "（macOS：brew install llvm）",
+  basedpyright = "（也可以 npm i -g pyright）",
+}
+
+local function hint_text(name, command)
+  local preset = M.PRESETS[name]
+  local text = (preset and preset.hint) or command
+  local note = NOTES[name]
+  if note ~= nil then
+    text = text .. gettext.t(note)
+  end
+  return text
+end
+
 --- 提示一句：打开的文件 + 缺哪个预设 + 能直接复制的安装命令 + 去哪看全部。
 local function report_missing(ft, name, command)
   M.hinted[name] = true
-  local hint = M.PRESETS[name] and M.PRESETS[name].hint or command
   vim.notify(
-    ("zedext: 打开 .%s 需要 %s（没装）。装它：%s。:ZedExt info 看全部原生预设。"):format(
-      ft,
-      name,
-      hint
-    ),
+    "zedext: "
+      .. gettext.t(
+        "打开 .%s 需要 %s（没装）。装它：%s。:ZedExt info 看全部原生预设。",
+        ft,
+        name,
+        hint_text(name, command)
+      ),
     vim.log.levels.WARN
   )
 end
@@ -435,7 +456,7 @@ local function install_missing_notify(enabled)
   vim.api.nvim_create_autocmd("FileType", {
     group = group,
     callback = notify_missing_on_filetype,
-    desc = "zedext: 缺原生 LSP 时提示一次安装命令",
+    desc = gettext.t("zedext: 缺原生 LSP 时提示一次安装命令"),
   })
 end
 
@@ -466,10 +487,12 @@ function M.setup(cfg)
         local name = index[key]
         if name == nil then
           vim.notify(
-            ("zedext: 未知的原生语言预设 %q（可选：%s）"):format(
-              tostring(key),
-              table.concat(vim.tbl_keys(M.PRESETS), ", ")
-            ),
+            "zedext: "
+              .. gettext.t(
+                "未知的原生语言预设 %q（可选：%s）",
+                tostring(key),
+                table.concat(vim.tbl_keys(M.PRESETS), ", ")
+              ),
             vim.log.levels.WARN
           )
         elseif value == true then
@@ -487,7 +510,10 @@ function M.setup(cfg)
       end
     end
   else
-    vim.notify("zedext: native 只接受 true / false / 表，已忽略", vim.log.levels.WARN)
+    vim.notify(
+      "zedext: " .. gettext.t("native 只接受 true / false / 表，已忽略"),
+      vim.log.levels.WARN
+    )
     return {}
   end
 
@@ -551,19 +577,20 @@ function M.hint(filetype)
   end
   local state = M.state[name]
   if state == "enabled" then
-    return name .. " 已启用"
+    return gettext.t("%s 已启用", name)
   elseif state == "user-config" then
-    return name .. " 走你自己的配置"
+    return gettext.t("%s 走你自己的配置", name)
   elseif state == "missing:typescript(tsdk)" then
-    return name
-      .. " 缺 typescript（`.vue` 找不到 tsdk：装进项目或服务器旁边后重启 Neovim）"
+    return gettext.t(
+      "%s 缺 typescript（`.vue` 找不到 tsdk：装进项目或服务器旁边后重启 Neovim）",
+      name
+    )
   elseif state ~= nil and state:match("^missing:") then
-    local command = state:sub(#"missing:" + 1)
-    return ("%s 没装（缺 %s）"):format(name, command)
+    return gettext.t("%s 没装（缺 %s）", name, state:sub(#"missing:" + 1))
   elseif M.active then
-    return name .. " 未启用"
+    return gettext.t("%s 未启用", name)
   end
-  return ("%s 未开（配置里 native = false）"):format(name)
+  return gettext.t("%s 未开（配置里 native = false）", name)
 end
 
 return M

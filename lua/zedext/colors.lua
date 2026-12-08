@@ -1,5 +1,7 @@
 --- Zed 主题 → Neovim 配色：发现主题、读 JSONC 设置、把 style.syntax 映射成 highlight。
 --- 纯 Lua、不联网；`colors` 默认 "syntax"（只铺 Zed 语法色，保住终端底色），读不到就安静保持现状。
+local gettext = require("zedext.gettext")
+
 local M = {}
 
 local function notify(msg, level)
@@ -105,7 +107,7 @@ end
 --- 解析 JSONC 文本；失败返回 nil, 原因（不抛错）。
 function M.decode_jsonc(text)
   if type(text) ~= "string" or text == "" then
-    return nil, "内容为空"
+    return nil, gettext.t("内容为空")
   end
   -- 主题与 settings 大多是纯 JSON：先直接解，失败才逐字符剥注释（那一步是启动开销的大头）。
   local ok, decoded = pcall(vim.json.decode, text)
@@ -116,18 +118,18 @@ function M.decode_jsonc(text)
     return nil, tostring(decoded)
   end
   if type(decoded) ~= "table" then
-    return nil, "顶层不是 JSON 对象"
+    return nil, gettext.t("顶层不是 JSON 对象")
   end
   return decoded
 end
 
 local function read_jsonc(path)
   if vim.fn.filereadable(path) ~= 1 then
-    return nil, ("读不到 %s"):format(path)
+    return nil, gettext.t("读不到 %s", path)
   end
   local ok, lines = pcall(vim.fn.readfile, path)
   if not ok then
-    return nil, ("读不到 %s"):format(path)
+    return nil, gettext.t("读不到 %s", path)
   end
   return M.decode_jsonc(table.concat(lines, "\n"))
 end
@@ -294,7 +296,7 @@ end
 --- 按名字找主题（先精确、再忽略大小写），返回发现项。
 function M.find(name, opts)
   if type(name) ~= "string" or name == "" then
-    return nil, "没有指定主题名"
+    return nil, gettext.t("没有指定主题名")
   end
   local themes = M.discover(opts)
   for _, theme in ipairs(themes) do
@@ -307,7 +309,7 @@ function M.find(name, opts)
       return theme
     end
   end
-  return nil, ("没找到 Zed 主题「%s」（扫了 %d 个主题）"):format(name, #themes)
+  return nil, gettext.t("没找到 Zed 主题「%s」（扫了 %d 个主题）", name, #themes)
 end
 
 --- 读发现项所在的文件，取出该 theme 的完整定义（含 style）。
@@ -318,7 +320,7 @@ function M.load(entry)
   end
   local theme = type(doc.themes) == "table" and doc.themes[entry.index] or nil
   if type(theme) ~= "table" then
-    return nil, ("%s 里没有第 %d 个主题"):format(entry.path, entry.index)
+    return nil, gettext.t("%s 里没有第 %d 个主题", entry.path, entry.index)
   end
   return theme
 end
@@ -371,7 +373,7 @@ function M.current_theme_name(opts)
   end
   local name = M.theme_name_from_settings(settings)
   if not name then
-    return nil, ("%s 里没有 theme"):format(path)
+    return nil, gettext.t("%s 里没有 theme", path)
   end
   return name
 end
@@ -660,7 +662,7 @@ function M.apply(theme, opts, syntax_only)
     end
   end
   if type(entry) ~= "table" or type(entry.path) ~= "string" then
-    return nil, "主题参数不对（要么名字，要么 discover() 的返回项）"
+    return nil, gettext.t("主题参数不对（要么名字，要么 discover() 的返回项）")
   end
   -- 名字：load 后以文件里的真实定义为准。
   local full, err
@@ -674,7 +676,7 @@ function M.apply(theme, opts, syntax_only)
   end
   local groups = M.highlights(full, syntax_only)
   if next(groups) == nil then
-    return nil, ("主题「%s」没有可用的 style.syntax"):format(entry.name or "?")
+    return nil, gettext.t("主题「%s」没有可用的 style.syntax", entry.name or "?")
   end
   return M.apply_groups({
     name = entry.name or full.name or "zed",
@@ -697,7 +699,7 @@ local function watch_background(opts, syntax_only)
       local ok, err = M.apply(name, opts, syntax_only)
       reapplying = false
       if not ok and err then
-        notify(("%s；配色保持现状"):format(err), vim.log.levels.INFO)
+        notify(gettext.t("%s；配色保持现状", err), vim.log.levels.INFO)
       end
     end,
   })
@@ -719,8 +721,9 @@ function M.setup(value)
     name, err = M.current_theme_name(opts)
     if not name then
       notify(
-        ("跟随 Zed 主题失败（%s），配色保持现状；不想跟随就写 colors = false"):format(
-          err or "读不到当前主题"
+        gettext.t(
+          "跟随 Zed 主题失败（%s），配色保持现状；不想跟随就写 colors = false",
+          err or gettext.t("读不到当前主题")
         ),
         vim.log.levels.INFO
       )
@@ -729,7 +732,10 @@ function M.setup(value)
   end
   local ok, err = M.apply(name, opts, syntax_only)
   if not ok then
-    notify(("%s；配色保持现状"):format(err or "应用失败"), vim.log.levels.INFO)
+    notify(
+      gettext.t("%s；配色保持现状", err or gettext.t("应用失败")),
+      vim.log.levels.INFO
+    )
     return
   end
   if wanted == true or syntax_only then
@@ -750,13 +756,13 @@ function M.command(name)
   local themes = M.discover()
   if #themes == 0 then
     notify(
-      "没发现 Zed 主题（扫了 ~/.local/share/zed 与 ~/.config/zed）",
+      gettext.t("没发现 Zed 主题（扫了 ~/.local/share/zed 与 ~/.config/zed）"),
       vim.log.levels.WARN
     )
     return
   end
   require("zedext.picker").select(themes, {
-    prompt = "Zed 主题",
+    prompt = gettext.t("Zed 主题"),
     format_item = function(theme)
       return ("%s（%s）"):format(theme.name, theme.appearance)
     end,

@@ -13,11 +13,14 @@
 ---
 --- 第 2 行是用户的输入行：重绘一律不写它（写它会打断 insert），行首 <BS> 直接吞掉——
 --- 否则会把输入行 join 到页签行上，行结构一崩，后续就读到脏的查询词。
+local gettext = require("zedext.gettext")
+
 local M = {}
 
 local TABS = { "language", "dap", "snippets" }
+-- 筛选按钮的文案：msgid 是中文，en 由 .po 给
+local FILTER_MSGID = { all = "全部", installed = "只看已装", uninstalled = "只看未装" }
 local FILTERS = { "all", "installed", "uninstalled" }
-local FILTER_LABEL = { all = "全部", installed = "只看已装", uninstalled = "只看未装" }
 local NS = vim.api.nvim_create_namespace("zedext.install_window")
 local HEADER = 3 -- 页签行 / 输入行 / 状态行
 local INPUT_ROW = 2 -- 输入行（1 基）；只有光标落在这一行时 buffer 才算查询源
@@ -75,12 +78,18 @@ end
 function M.open()
   local items, fallback, err = M.load()
   if not items then
-    vim.notify("zedext: 读取扩展目录失败：" .. tostring(err), vim.log.levels.ERROR)
+    vim.notify(
+      "zedext: " .. gettext.t("读取扩展目录失败：%s", tostring(err)),
+      vim.log.levels.ERROR
+    )
     return nil
   end
   if fallback then
     vim.notify(
-      "zedext: 当前 CLI 没有 `plugin catalog`，已回退 `plugin list`（没有分类，升级后可用）",
+      "zedext: "
+        .. gettext.t(
+          "当前 CLI 没有 `plugin catalog`，已回退 `plugin list`（没有分类，升级后可用）"
+        ),
       vim.log.levels.WARN
     )
   end
@@ -181,8 +190,9 @@ function M.open()
   end
 
   local function status_line()
-    return ("筛选: %s · <C-e> 切换 · <Tab> 类别 · 1/2/3 直达 · <CR> 安装/动作 · q 关闭"):format(
-      FILTER_LABEL[state.filter]
+    return gettext.t(
+      "筛选: %s · <C-e> 切换 · <Tab> 类别 · 1/2/3 直达 · <CR> 安装/动作 · q 关闭",
+      gettext.t(FILTER_MSGID[state.filter])
     )
   end
 
@@ -378,7 +388,7 @@ function M.open()
     col = math.max(0, math.floor((vim.o.columns - width) / 2)),
     style = "minimal",
     border = "rounded",
-    title = " ZedExt 安装 ",
+    title = gettext.t(" ZedExt 安装 "),
     title_pos = "center",
   })
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "", "", "" })

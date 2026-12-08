@@ -6,6 +6,9 @@
 -- 跑法：nvim --headless -u NONE -l tests/lua/native-vue.lua
 local root = vim.fn.getcwd()
 vim.opt.runtimepath:append(root)
+-- 断言按中文文案写：钉住语言，别让 CI 的 LANG（常常是 C / 没设）把界面变成英文。
+-- 两种语言的覆盖在 tests/lua/gettext.lua，这里只验内容。
+vim.env.LANGUAGE = "zh_CN"
 
 local failures = {}
 local function check(name, cond, detail)

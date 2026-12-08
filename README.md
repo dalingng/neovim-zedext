@@ -365,6 +365,9 @@ mini.deps / dein.vim、本地 clone 目录（`rtp` / `pack/` / lazy `dir` 三选
 - **手动下 release 包**放 `<插件目录>/bin/`，平台表与校验见 [用户指南 · 安装](doc/user-guide.md#安装)。
 
 网络不通：`ZEDEXT_BASE_URL=<镜像>` 覆盖下载基址（`install.sh` 与自举浮窗都认），或直接走源码编译。
+界面中英双语跟系统语言走（通知 / 键位说明 / 浮窗文案 / `:checkhealth`），`:ZedExt lang en` 随时切；
+译文是标准 gettext 目录（`locale/en/LC_MESSAGES/zedext.po`，纯 Lua 生成 `.mo`），细节见
+[用户指南 · 语言（中英）](doc/user-guide.md#语言中英)。
 Linux x86_64 / arm64、macOS Intel / Apple Silicon；**Windows 原生不支持**（WSL 按 Linux 装）。
 
 调完 `setup({})` 默认就有两件事：本机装了的 `gopls` / `rust-analyzer` / `ts_ls` 等原生预设自动接上，配色只铺 Zed 的语法色、**保留你终端的底色与字色**。想改：

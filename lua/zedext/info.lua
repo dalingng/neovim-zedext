@@ -1,4 +1,6 @@
 --- `:ZedExt info`：一行说清当前 buffer 的语言状态（谁在管这个文件）。
+local gettext = require("zedext.gettext")
+
 local M = {}
 
 --- 当前 buffer 命中的已装扩展 id。
@@ -49,21 +51,21 @@ function M.line(bufnr)
   elseif how == "attached" then
     extension = "zedext-" .. id
   else
-    extension = ("zedext-%s（已启用，未 attach）"):format(id)
+    extension = gettext.t("zedext-%s（已启用，未 attach）", id)
   end
 
   local parts = {
-    ("ft=%s"):format(filetype == "" and "（空）" or filetype),
-    "扩展: " .. extension,
+    ("ft=%s"):format(filetype == "" and gettext.t("（空）") or filetype),
+    gettext.t("扩展: ") .. extension,
     "LSP: " .. (#names > 0 and table.concat(names, ", ") or "-"),
   }
   local hint = require("zedext.native").hint(filetype)
   if hint ~= nil then
-    parts[#parts + 1] = "原生预设: " .. hint
+    parts[#parts + 1] = gettext.t("原生预设: ") .. hint
   end
   if filetype == "" then
     parts[#parts + 1] =
-      "（filetype 还是空的：:set filetype=go 或等 filetype 检测跑完）"
+      gettext.t("（filetype 还是空的：:set filetype=go 或等 filetype 检测跑完）")
   end
   return table.concat(parts, " · ")
 end

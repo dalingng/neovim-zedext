@@ -15,6 +15,7 @@
 local M = {}
 
 local config = require("zedext.config")
+local gettext = require("zedext.gettext")
 
 --- 拿到非空诊断前最多补拉几次（冷启动时服务端可能还没载入完工程）。
 local MAX_PROBES = 6
@@ -113,11 +114,13 @@ local function pull(client, bufnr, why)
   local function handler(err, result)
     if err ~= nil or type(result) ~= "table" then
       vim.lsp.log.warn(
-        ("zedext: pull 诊断失败（%s, bufnr=%d）: %s"):format(
-          tostring(why),
-          bufnr,
-          vim.inspect(err or result)
-        )
+        "zedext: "
+          .. gettext.t(
+            "pull 诊断失败（%s, bufnr=%d）: %s",
+            tostring(why),
+            bufnr,
+            vim.inspect(err or result)
+          )
       )
       return
     end
@@ -160,7 +163,8 @@ local function pull(client, bufnr, why)
   local ok, err = pcall(client.request, client, "textDocument/diagnostic", params, handler, bufnr)
   if not ok then
     vim.lsp.log.warn(
-      ("zedext: pull 诊断请求发不出去（%s）: %s"):format(tostring(why), tostring(err))
+      "zedext: "
+        .. gettext.t("pull 诊断请求发不出去（%s）: %s", tostring(why), tostring(err))
     )
   end
 end

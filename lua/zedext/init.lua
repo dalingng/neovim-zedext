@@ -1,16 +1,22 @@
 --- zedext 主模块：CLI 调用、安装/启用/停用、状态持久化。
 local config = require("zedext.config")
+local gettext = require("zedext.gettext")
 
 local M = {}
 
-local MISSING_BIN = "找不到 zedext CLI：插件目录的 bin/、target/release 和 PATH 里都没有——"
-  .. "用 :ZedExt cli 从 Releases 下载或在本地编译，或 setup({ bin = ... }) 显式指定"
+--- 缺 CLI 的报错文案；按当前语言现取（:ZedExt lang 之后也要跟着变）。
+local function missing_bin()
+  return gettext.t(
+    "找不到 zedext CLI：插件目录的 bin/、target/release 和 PATH 里都没有——"
+      .. "用 :ZedExt cli 从 Releases 下载或在本地编译，或 setup({ bin = ... }) 显式指定"
+  )
+end
 
 --- 同步调 CLI。返回 { code, stdout, stderr }；二进制缺失时 code=127。
 function M.run_cli(args, timeout_ms)
   local opts = config.ensure()
   if not opts.bin then
-    return { code = 127, stdout = "", stderr = MISSING_BIN }
+    return { code = 127, stdout = "", stderr = missing_bin() }
   end
   local cmd = { opts.bin }
   for _, arg in ipairs(args) do
@@ -40,7 +46,7 @@ function M.run_cli_async(args, timeout_ms, on_done)
   end
   if not opts.bin then
     vim.schedule(function()
-      finish({ code = 127, stdout = "", stderr = MISSING_BIN })
+      finish({ code = 127, stdout = "", stderr = missing_bin() })
     end)
     return
   end
@@ -76,7 +82,7 @@ function M.list_extensions()
   end
   local ok, data = pcall(vim.json.decode, r.stdout)
   if not ok or type(data) ~= "table" then
-    return nil, "解析 `zedext plugin list --json` 输出失败"
+    return nil, gettext.t("解析 `zedext plugin list --json` 输出失败")
   end
   return data
 end
@@ -128,7 +134,7 @@ function M.refresh()
   -- 顺带重置自动启用状态：装好 LSP / 更新扩展后 refresh 能重试之前失败的扩展。
   auto_index = nil
   auto_state = {}
-  notify(("已清空 %d 条已解析结果"):format(count), vim.log.levels.INFO)
+  notify(gettext.t("已清空 %d 条已解析结果", count), vim.log.levels.INFO)
   return count
 end
 
@@ -196,48 +202,52 @@ end
 
 --- 把 host 错误翻成人话，给列表和 notify 共用。
 function M.explain_error(err, ext)
-  local id = ext and ext.id or "扩展"
-  local binary = (ext and ext.needs_lsp_binary) or "对应的 LSP"
+  local id = ext and ext.id or gettext.t("扩展")
+  local binary = (ext and ext.needs_lsp_binary) or gettext.t("对应的 LSP")
   if type(err) == "table" then
     if err.error == "unsupported_abi" then
-      return ("%s 的 ABI 未适配（扩展声明 %s），第一版只支持 %s"):format(
+      return gettext.t(
+        "%s 的 ABI 未适配（扩展声明 %s），第一版只支持 %s",
         id,
         tostring(err.got),
         table.concat(err.supported or {}, ", ")
       )
     elseif err.error == "requires_download" then
-      return ("%s 需要自动下载 LSP，第一版不支持；请先手动安装 %s 并确保在 PATH 中"):format(
+      return gettext.t(
+        "%s 需要自动下载 LSP，第一版不支持；请先手动安装 %s 并确保在 PATH 中",
         id,
         binary
       )
     elseif err.error == "lsp_missing" then
-      return ("找不到 LSP 可执行文件 %s；%s"):format(
+      return gettext.t(
+        "找不到 LSP 可执行文件 %s；%s",
         tostring(err.binary),
-        tostring(err.hint or "请先安装")
+        tostring(err.hint or gettext.t("请先安装"))
       )
     elseif err.error == "host_failed" then
       -- 最常见的一种：LSP 没装，扩展自己去 GitHub 下载然后失败。
       -- 真正有用的信息在 message 里，不能只回一个错误码。
-      return ("宿主解析失败（%s）：%s"):format(
+      return gettext.t(
+        "宿主解析失败（%s）：%s",
         id,
-        tostring(err.message or "未提供原因")
+        tostring(err.message or gettext.t("未提供原因"))
       )
     end
-    return ("%s 解析失败：%s"):format(id, tostring(err.error or vim.inspect(err)))
+    return gettext.t("%s 解析失败：%s", id, tostring(err.error or vim.inspect(err)))
   end
-  return ("%s 解析失败：%s"):format(id, tostring(err))
+  return gettext.t("%s 解析失败：%s", id, tostring(err))
 end
 
 --- 安装收尾：notify 结果，成功则让这个扩展的 resolve 缓存失效。
 local function finish_install(id, r)
   if r.code ~= 0 then
     notify(
-      ("安装 %s 失败（退出码 %d）：%s"):format(id, r.code, tail(r.stderr)),
+      gettext.t("安装 %s 失败（退出码 %d）：%s", id, r.code, tail(r.stderr)),
       vim.log.levels.ERROR
     )
     return false
   end
-  notify(("安装 %s 完成：%s"):format(id, tail(r.stdout)), vim.log.levels.INFO)
+  notify(gettext.t("安装 %s 完成：%s", id, tail(r.stdout)), vim.log.levels.INFO)
   invalidate_resolve(id)
   -- 新装的扩展可能带 snippets：清掉按 filetype 的缓存，下次 FileType 重读。
   pcall(function()
@@ -265,7 +275,7 @@ end
 --- 带进度的异步安装：开始时 notify 一条，结束时按结果 notify 并回调。
 --- 返回只代表「进程已起」，编辑器状态栏、按键、其它 autocmd 照常跑。
 function M.install_with_progress(id, callback)
-  notify(("正在安装 %s（下载 + sha256 校验）…"):format(id), vim.log.levels.INFO)
+  notify(gettext.t("正在安装 %s（下载 + sha256 校验）…", id), vim.log.levels.INFO)
   M.install(id, function(ok)
     if callback then
       callback(ok)
@@ -391,7 +401,7 @@ function M.enable(id, enable_opts)
   local ext = M.find_extension(id)
   if not ext then
     notify(
-      ("扩展 %s 没装（`zedext plugin list` 可见已装清单）"):format(id),
+      gettext.t("扩展 %s 没装（`zedext plugin list` 可见已装清单）", id),
       vim.log.levels.ERROR
     )
     return false
@@ -407,9 +417,10 @@ function M.enable(id, enable_opts)
   local filetypes = filetypes_of(ext)
   local user_config = vim.lsp.config[name]
   if user_config ~= nil and opts.conflict ~= "force" then
-    local action = opts.conflict == "skip" and "跳过" or "保留用户配置、不覆盖"
+    local action = opts.conflict == "skip" and gettext.t("跳过")
+      or gettext.t("保留用户配置、不覆盖")
     notify(
-      ("%s 已存在配置，%s（conflict=%s）"):format(name, action, opts.conflict),
+      gettext.t("%s 已存在配置，%s（conflict=%s）", name, action, opts.conflict),
       vim.log.levels.WARN
     )
     return false
@@ -418,7 +429,8 @@ function M.enable(id, enable_opts)
   local clashes = conflicting_servers(name, filetypes)
   if #clashes > 0 then
     notify(
-      ("检测到同 filetype 的 server：%s；默认不自动禁用"):format(
+      gettext.t(
+        "检测到同 filetype 的 server：%s；默认不自动禁用",
         table.concat(clashes, ", ")
       ),
       vim.log.levels.WARN
@@ -463,7 +475,7 @@ function M.enable(id, enable_opts)
   end
   M.set_enabled(id, true)
   notify(
-    ("已启用 %s（filetypes: %s）"):format(name, table.concat(filetypes, ", ")),
+    gettext.t("已启用 %s（filetypes: %s）", name, table.concat(filetypes, ", ")),
     vim.log.levels.INFO
   )
   pcall(require("zedext.diagnostics").attach, name)
@@ -474,7 +486,7 @@ function M.disable(id)
   local name = "zedext-" .. id
   vim.lsp.enable(name, false)
   M.set_enabled(id, false)
-  notify(("已停用 %s"):format(name), vim.log.levels.INFO)
+  notify(gettext.t("已停用 %s", name), vim.log.levels.INFO)
   return true
 end
 
@@ -514,7 +526,7 @@ local function auto_enable_buffer(bufnr)
     if not index then
       auto_index = false
       notify(
-        ("自动启用不可用：%s"):format(err or "读取扩展清单失败"),
+        gettext.t("自动启用不可用：%s", err or gettext.t("读取扩展清单失败")),
         vim.log.levels.WARN
       )
       return
@@ -555,7 +567,7 @@ local function setup_auto_enable(enabled)
   local group = vim.api.nvim_create_augroup(AUTO_GROUP, { clear = true })
   vim.api.nvim_create_autocmd("FileType", {
     group = group,
-    desc = "zedext: 按 filetype 懒启用扩展",
+    desc = gettext.t("zedext: 按 filetype 懒启用扩展"),
     callback = function(args)
       auto_enable_buffer(args.buf)
     end,
@@ -580,10 +592,24 @@ local function apply_keymaps(keymaps)
   end
   for lhs, spec in pairs(wanted) do
     if type(spec) == "table" and spec.rhs ~= nil then
-      vim.keymap.set("n", lhs, spec.rhs, { desc = spec.desc, remap = false })
+      -- desc 存的是 msgid（默认键位就是中文文案）：命中有译文就现取，用户写的原文原样返回。
+      local desc = gettext.t(spec.desc)
+      vim.keymap.set("n", lhs, spec.rhs, { desc = desc, remap = false })
       installed_keymaps[lhs] = true
     end
   end
+end
+
+--- `:ZedExt lang` 用：按当前语言重建所有键位（全局 / LSP buffer-local / git 查看 / snippet Tab）。
+--- autocmd 的 desc 在各自 setup 时定下，语言切换后要等下次 setup 才换；键位是 immediate 的。
+function M.rebuild_keymaps()
+  local options = config.ensure()
+  apply_keymaps(options.keymaps)
+  require("zedext.keymaps").setup(options)
+  require("zedext.git_view").setup(options)
+  require("zedext.snippets").setup(options.snippets)
+  -- 命令的 desc 也是用户可见文案，跟着语言一起换
+  require("zedext.command").create()
 end
 
 --- 当前分支名（detached HEAD 时是短 sha，非仓库返回 nil）。给状态栏之类的调用方用：
@@ -602,6 +628,7 @@ end
 
 function M.setup(opts)
   local options = config.setup(opts)
+  gettext.setup(options.lang)
   apply_keymaps(options.keymaps)
   -- native 先于 auto_enable：补扫已经打开的 buffer 时，native 已接管的 filetype 才能
   -- 让扩展让路，否则 setup 前开着的 .vue 还会冒一条「需要自动下载 LSP」。

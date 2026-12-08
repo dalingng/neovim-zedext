@@ -1,4 +1,6 @@
 --- zedext 配置：默认值、路径探测与合并。
+local gettext = require("zedext.gettext")
+
 local M = {}
 
 M.defaults = {
@@ -28,6 +30,9 @@ M.defaults = {
   --- git 显示层（见 git.lua）：gutter 变更标记 + 给 diff / blame 的只读缓存。
   --- git=false 全关（不装 autocmd、零 sign）；gutter 只管 sign；debounce 单位毫秒，0 = 下一个事件就算。
   git = { enabled = true, gutter = true, inline_blame = true, debounce = 0 },
+  --- 界面语言：auto（跟 $LANGUAGE / vim.v.lang / LC_ALL / LC_MESSAGES / LANG；zh 前缀→中文，
+  --- 其余→回退 msgid 也是中文）| "zh" | "en"；运行时 :ZedExt lang 可切。见 gettext.lua。
+  lang = "auto",
   --- CLI 自举（见 cli_install.lua）：启动后发现没有 zedext CLI 会问一次装法。
   --- auto_install=false 不弹窗；base_url 覆盖 install.sh 的下载基址（镜像），
   --- 等价的 ZEDEXT_BASE_URL 环境变量也认（install.sh 继承环境）。
@@ -120,9 +125,11 @@ function M.setup(opts)
   local merged = vim.tbl_deep_extend("force", M.defaults, opts)
   if not valid_colors(merged.colors) then
     vim.notify(
-      ("zedext: colors 配置不认识（%s），按 false 处理"):format(
-        vim.inspect(merged.colors)
-      ),
+      "zedext: "
+        .. gettext.t(
+          "colors 配置不认识（%s），按 false 处理",
+          vim.inspect(merged.colors)
+        ),
       vim.log.levels.WARN
     )
     merged.colors = false

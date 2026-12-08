@@ -6,6 +6,10 @@
 # 校验不符（含旧版本不被替换）、缺资产、shasum 兜底、两个校验工具都没有、未知参数。
 set -uo pipefail
 
+# 这个脚本里的断言按中文文案写的：CI 的 LANG 常常是 C 或没设，不钉死语言就会全变英文。
+# 语言相关的用例自己显式传 ZEDEXT_LANG=en 或 env -u ZEDEXT_LANG ... 验 auto。
+export ZEDEXT_LANG=${ZEDEXT_LANG:-zh}
+
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 SCRIPT="$ROOT/install.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/zedext-install-test.XXXXXX")
@@ -106,6 +110,28 @@ assert_contains "--help 列出 --bin-dir" "$out" "--bin-dir"
 assert_contains "--help 写卸载方法" "$out" "rm <bin-dir>/zedext"
 assert_contains "--help 交代测试钩子" "$out" "ZEDEXT_BASE_URL"
 assert_contains "--help 交代装完打印 init.lua 片段" "$out" "init.lua 片段"
+assert_contains "--help 交代输出语言开关" "$out" "ZEDEXT_LANG"
+
+# ---- 输出语言（#87）：ZEDEXT_LANG 显式指定，或按 LC_ALL → LC_MESSAGES → LANG 自动判 ------
+
+run env ZEDEXT_LANG=en "$SCRIPT" --help
+assert_eq "ZEDEXT_LANG=en 的 --help 退出码" "$code" "0"
+assert_contains "ZEDEXT_LANG=en 的 --help 是英文" "$out" "zedext CLI installer (Linux / macOS)"
+assert_not_contains "ZEDEXT_LANG=en 的 --help 里没有中文标题" "$out" "安装脚本（Linux"
+assert_contains "英文 --help 也写 ZEDEXT_LANG" "$out" "Output language"
+
+run env ZEDEXT_LANG=zh "$SCRIPT" --help
+assert_contains "ZEDEXT_LANG=zh 的 --help 是中文" "$out" "zedext CLI 安装脚本（Linux / macOS）"
+
+# auto：LC_ALL 优先于 LANG；C / POSIX 当没设，继续往下找
+run env -u ZEDEXT_LANG -u LC_ALL -u LC_MESSAGES LANG=zh_TW.UTF-8 "$SCRIPT" --help
+assert_contains "LANG=zh_TW.UTF-8 自动走中文" "$out" "zedext CLI 安装脚本"
+run env -u ZEDEXT_LANG -u LC_ALL -u LC_MESSAGES LANG=en_US.UTF-8 "$SCRIPT" --help
+assert_contains "LANG=en_US.UTF-8 自动走英文" "$out" "zedext CLI installer"
+run env -u ZEDEXT_LANG -u LC_ALL -u LC_MESSAGES LANG=C "$SCRIPT" --help
+assert_contains "LANG=C 走英文" "$out" "zedext CLI installer"
+run env -u ZEDEXT_LANG -u LC_MESSAGES LC_ALL=zh_CN.UTF-8 LANG=en_US.UTF-8 "$SCRIPT" --help
+assert_contains "LC_ALL 压过 LANG" "$out" "zedext CLI 安装脚本"
 
 # ---- --dry-run：四种平台 --------------------------------------------------
 
@@ -165,6 +191,32 @@ assert_contains "片段里的仓库地址是真 GitHub" "$out" "https://github.c
 assert_eq "五段片段各带一行 require(\"zedext\").setup()" \
   "$(printf '%s\n' "$out" | grep -c 'require("zedext")\.setup()')" "5"
 assert_contains "bin 不在 PATH 的三选一提示保留" "$out" "三选一"
+
+# 装完的五段 init.lua 片段：注释跟语言走，代码两种语言一样
+run env ZEDEXT_LANG=en ZEDEXT_OS=Linux ZEDEXT_ARCH=x86_64 ZEDEXT_BASE_URL="$FIX_URL" \
+  "$SCRIPT" --version 9.9.9 --bin-dir "$WORK/bin-en"
+assert_eq "ZEDEXT_LANG=en 的安装退出码" "$code" "0"
+assert_contains "英文装完提示是英文" "$out" "Next: add the Neovim plugin to init.lua"
+assert_contains "英文 vim-plug 片段注释" "$out" \
+  "vim-plug (init.vim; if you already have plug#begin/end, copy only the Plug line"
+assert_contains "英文 dein 片段注释" "$out" "dein.vim (init.vim; the last line is lua code)"
+assert_contains "英文 lazy.nvim 片段注释" "$out" "lazy.nvim (~/.config/nvim/lua/plugins/zedext.lua)"
+assert_contains "英文 vim.pack 片段注释" "$out" "vim.pack (Neovim 0.12+, init.lua)"
+assert_contains "英文 mini.deps 片段注释" "$out" "mini.deps (init.lua)"
+assert_eq "英文输出里五段还是五行 setup()" \
+  "$(printf '%s\n' "$out" | grep -c 'require("zedext")\.setup()')" "5"
+for word in 已安装 下一步 插件依次 文档: 三选一; do
+  assert_not_contains "英文输出里没有中文「$word」" "$out" "$word"
+done
+
+run env ZEDEXT_LANG=zh ZEDEXT_OS=Linux ZEDEXT_ARCH=x86_64 ZEDEXT_BASE_URL="$FIX_URL" \
+  "$SCRIPT" --version 9.9.9 --bin-dir "$WORK/bin-zh"
+assert_eq "ZEDEXT_LANG=zh 的安装退出码" "$code" "0"
+assert_contains "中文装完提示是中文" "$out" "下一步：把 Neovim 插件加进 init.lua"
+assert_contains "中文 vim-plug 片段注释" "$out" \
+  "vim-plug（init.vim；已有 plug#begin/end 就只抄 Plug 行和最后的 lua 行）"
+assert_eq "中文输出里五段还是五行 setup()" \
+  "$(printf '%s\n' "$out" | grep -c 'require("zedext")\.setup()')" "5"
 
 # 版本号带 v 也认
 BINV="$WORK/bin-v"

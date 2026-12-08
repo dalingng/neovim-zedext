@@ -1,6 +1,8 @@
 --- 把 `gra`（vim.lsp.buf.code_action）的选择界面换成插件浮窗：标题中文，动作名
 --- 「中文注解（服务端英文原名）」。执行（apply / resolve / disabled）仍完全走
 --- Neovim 原实现——这里只拦 `vim.ui.select` 的 `kind = "codeaction"` 调用。
+local gettext = require("zedext.gettext")
+
 local M = {}
 
 --- 中文词典：pattern 是 Lua pattern，%1 被捕获组替换；按顺序取第一个命中。
@@ -35,7 +37,7 @@ local function action_title(item)
       return command.title
     end
   end
-  return "（无标题动作）"
+  return gettext.t("（无标题动作）")
 end
 
 --- 英文标题 → 中文注解；没命中返回 nil。
@@ -55,14 +57,15 @@ function M.translate(title)
   return nil
 end
 
---- picker 的条目文案：`中文注解（English title）`；CodeAction.disabled 再标「不可用」。
+--- picker 的条目文案：`中文注解（English title）`；中文模式才注解，英文模式只留原名；
+--- CodeAction.disabled 再标一句不可用。
 function M.format_item(item)
   local title = action_title(item)
-  local zh = M.translate(title)
+  local zh = gettext.lang() == "zh" and M.translate(title) or nil
   local text = zh and (zh .. "（" .. title .. "）") or title
   local action = type(item) == "table" and item.action or nil
   if type(action) == "table" and action.disabled then
-    text = text .. "（不可用）"
+    text = text .. gettext.t("（不可用）")
   end
   return text
 end
@@ -83,7 +86,7 @@ function M.install()
     -- 不把 kind 传给 picker：ui_select 后端会把 opts.kind 转回 vim.ui.select，
     -- 传下去会递归进我们自己的包装。
     require("zedext.picker").select(items, {
-      prompt = "代码动作",
+      prompt = gettext.t("代码动作"),
       format_item = M.format_item,
     }, function(choice)
       if choice == nil then

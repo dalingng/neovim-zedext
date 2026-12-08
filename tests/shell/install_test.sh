@@ -105,6 +105,7 @@ assert_contains "--help 列出四种 target" "$out" "aarch64-apple-darwin"
 assert_contains "--help 列出 --bin-dir" "$out" "--bin-dir"
 assert_contains "--help 写卸载方法" "$out" "rm <bin-dir>/zedext"
 assert_contains "--help 交代测试钩子" "$out" "ZEDEXT_BASE_URL"
+assert_contains "--help 交代装完打印 init.lua 片段" "$out" "init.lua 片段"
 
 # ---- --dry-run：四种平台 --------------------------------------------------
 
@@ -136,6 +137,7 @@ assert_eq "dry-run 不带 --version 退出码" "$code" "0"
 assert_contains "dry-run latest 从 sha256sums.txt 解出版本" "$out" "version:  9.9.9"
 
 run env ZEDEXT_OS=FreeBSD ZEDEXT_ARCH=x86_64 ZEDEXT_BASE_URL="$FIX_URL" "$SCRIPT" --dry-run
+assert_not_contains "dry-run 不打印插件安装片段" "$out" "MiniDeps.add"
 if [ "$code" -ne 0 ]; then ok "不支持的平台退出码非 0"; else no "不支持的平台退出码非 0" "退出码 $code"; fi
 assert_contains "不支持的平台点名支持列表" "$out" "x86_64-unknown-linux-gnu"
 
@@ -148,6 +150,19 @@ assert_eq "固定版本安装退出码" "$code" "0"
 if [ -x "$BIN/zedext" ]; then ok "装出可执行的 $BIN/zedext"; else no "装出可执行的 $BIN/zedext" "$out"; fi
 run "$BIN/zedext"
 assert_eq "装出来的二进制能跑" "$out" "zedext 9.9.9"
+
+run env ZEDEXT_OS=Linux ZEDEXT_ARCH=x86_64 ZEDEXT_BASE_URL="$FIX_URL" "$SCRIPT" \
+  --version 9.9.9 --bin-dir "$WORK/bin-snippets"
+assert_eq "装完打印片段的安装退出码" "$code" "0"
+assert_contains "片段覆盖 lazy.nvim" "$out" "lazy.nvim"
+assert_contains "片段覆盖 vim.pack" "$out" "vim.pack.add"
+assert_contains "片段覆盖 vim-plug" "$out" "Plug 'dalingng/neovim-zedext'"
+assert_contains "片段覆盖 dein.vim" "$out" "dein#add"
+assert_contains "片段覆盖 mini.deps" "$out" "MiniDeps.add"
+assert_contains "片段里的仓库地址是真 GitHub" "$out" "https://github.com/dalingng/neovim-zedext"
+assert_eq "五段片段各带一行 require(\"zedext\").setup()" \
+  "$(printf '%s\n' "$out" | grep -c 'require("zedext")\.setup()')" "5"
+assert_contains "bin 不在 PATH 的三选一提示保留" "$out" "三选一"
 
 # 版本号带 v 也认
 BINV="$WORK/bin-v"

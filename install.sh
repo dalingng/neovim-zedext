@@ -61,6 +61,8 @@ zedext CLI 安装脚本（Linux / macOS）
 
 装完 CLI 之后:
   Neovim 插件不在本脚本范围，用 lazy.nvim / vim.pack 装
+  装完会打印五段可直接粘贴的 init.lua 片段（lazy.nvim / vim.pack /
+  vim-plug / dein.vim / mini.deps），都带 setup()，复制即可
   https://github.com/dalingng/neovim-zedext
 
 测试用（不是用户功能，别写进自己的脚本）:
@@ -312,11 +314,42 @@ case ":$PATH:" in
     ;;
 esac
 
-printf '\n下一步：装 Neovim 插件（本脚本只装 CLI）\n'
+printf '\n下一步：把 Neovim 插件加进 init.lua（五选一，片段里的 setup() 不能省）\n'
+
+# 片段里的仓库地址用真 GitHub；ZEDEXT_BASE_URL 只影响二进制下载，不写进插件配置。
+cat <<EOF
+
+-- lazy.nvim（~/.config/nvim/lua/plugins/zedext.lua）
+return {
+  "$DEFAULT_BASE_URL",
+  config = function()
+    require("zedext").setup()
+  end,
+}
+
+-- vim.pack（Neovim 0.12+，init.lua）
+vim.pack.add({ "$DEFAULT_BASE_URL" })
+require("zedext").setup()
+
+" vim-plug（init.vim，最后一行是 lua 代码）
+call plug#begin()
+Plug 'dalingng/neovim-zedext'
+call plug#end()
+lua require("zedext").setup()
+
+" dein.vim（init.vim，最后一行是 lua 代码）
+call dein#add('dalingng/neovim-zedext')
+lua require("zedext").setup()
+
+-- mini.deps（init.lua）
+MiniDeps.add({ source = "$DEFAULT_BASE_URL" })
+require("zedext").setup()
+
+EOF
+
 printf '插件依次找 <插件目录>/bin/zedext、<插件目录>/target/release/zedext，最后才是 PATH 里的 zedext：\n'
 if [ "$in_path" = 1 ]; then
-  printf '  %s 已在 PATH 里，插件自己就能找到，setup() 就够：\n' "$bin_dir"
-  printf '    { "dalingng/neovim-zedext", config = function() require("zedext").setup() end }\n'
+  printf '  %s 已在 PATH 里，插件自己就能找到，setup() 就够。\n' "$bin_dir"
 else
   printf '  %s 不在 PATH 里，插件找不到它——三选一：\n' "$bin_dir"
   printf '    1) 把上面那行 export 写进 shell 配置，重开 shell\n'

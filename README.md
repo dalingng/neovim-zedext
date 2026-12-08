@@ -31,12 +31,16 @@ return {
 }
 ```
 
-要顺带把二进制下到插件目录，就在 spec 里加 `build = "bash install.sh --bin-dir ./bin"`（见「安装 ③」）。
-重启 nvim，`:Lazy` 里能看到 `neovim-zedext` 就装好了（`:Lazy sync` 手动同步）。
+CLI 不用手装：第一次启动发现没有会弹浮窗问（见下一步）。重启 nvim，`:Lazy` 里能看到
+`neovim-zedext` 就装好了（`:Lazy sync` 手动同步）。
 
 **2. 装 `zedext` CLI**（插件本身不带二进制，得单独放一个）：
 
-Linux / macOS 一条命令（不需要 Rust，装到 `${ZEDEXT_BIN_DIR:-$HOME/.local/bin}`）：
+最省事的是让插件自己问：装好插件后第一次启动 Neovim，发现没有 CLI 会弹浮窗——选「A 从 Releases
+下载」就装到 `<插件目录>/bin/zedext`；本机有 cargo 还可以选「B 用 cargo 本地编译」。之后随时用
+`:ZedExt cli` 重来；不想被问就 `setup({ cli = { auto_install = false } })`。
+
+也可以手动一条命令装进 `PATH`（不需要 Rust，装到 `${ZEDEXT_BIN_DIR:-$HOME/.local/bin}`）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
@@ -308,41 +312,59 @@ Zed 扩展 manifest 能声明的类别（`zed/crates/extension/src/extension_man
 
 ## 安装
 
-### ① 预编译二进制（推荐）
+两件事：Lua 插件（**整仓安装**：管理器 clone 全仓，仓库跟踪文件 1.1 MB，没有 lua-only 分支/子仓库）
++ `zedext` CLI（不在包里，单独装）。第一次启动时插件发现没有 CLI 会弹浮窗问装法。
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
-```
-
-默认落 `~/.local/bin`（不在 `PATH` 时脚本打印 export 提示）；Linux x86_64 / arm64、macOS Intel / Apple Silicon，**Windows 原生不支持**（WSL 按 Linux 装）。
-手动下包、`--version` / `--bin-dir` / `--dry-run`、平台表与校验见 [用户指南 · 安装](doc/user-guide.md#安装)。
-
-### ② 源码编译（Rust 1.85+；产物 `target/release/zedext` 第二档直接认，不用配 `PATH`）
-
-```sh
-cargo build --release -p zedext-cli
-```
-
-已经 clone 了本仓库？用户指南「④ 用本地 clone 目录」给了 `rtp` / `pack/` / lazy `dir` 三种加载方式，编完直接生效。
-
-### ③ 插件管理器（三选一）
+### ① 插件（管理器整仓安装）
 
 ```lua
--- lazy.nvim：build 钩子顺带把二进制下到插件目录
-{ "dalingng/neovim-zedext", build = "bash install.sh --bin-dir ./bin" }
+-- lazy.nvim
+{ "dalingng/neovim-zedext", config = function() require("zedext").setup() end }
 ```
 
 ```lua
--- vim.pack（0.12+）：没有钩子，先做完 ① 或 ②
-vim.pack.add({ { src = "https://github.com/dalingng/neovim-zedext" } })
+-- vim.pack（0.12+）
+vim.pack.add({ "https://github.com/dalingng/neovim-zedext" })
+require("zedext").setup()
 ```
 
 ```vim
-" vim-plug：do 钩子同上
-Plug 'dalingng/neovim-zedext', { 'do': 'bash install.sh --bin-dir ./bin' }
+" vim-plug
+Plug 'dalingng/neovim-zedext'
+lua require("zedext").setup()
 ```
 
-插件只依赖 Neovim ≥ 0.11 的 `vim.lsp.config`；`plugin/zedext.lua` 只注册 `:ZedExt`，**键位 / 自动按 filetype 启用 / 补全 / `native` 预设 / Zed 配色都要调了 `setup()` 才生效**，正常用法是调一次 `setup({})`，且要赶在第一次 `FileType` 前，别 lazy-load 到 `VeryLazy` 之后；不调 `setup()` 时 `:checkhealth zedext` 会警告。
+`install.sh` 装完 CLI 会打印五段可直接粘贴的片段（lazy.nvim / vim.pack / vim-plug / dein.vim /
+mini.deps），复制即可。插件只依赖 Neovim ≥ 0.11 的 `vim.lsp.config`；`plugin/zedext.lua` 只注册
+`:ZedExt`，**键位 / 自动按 filetype 启用 / 补全 / `native` 预设 / Zed 配色都要调了 `setup()` 才生效**，
+正常用法是调一次 `setup({})`，且要赶在第一次 `FileType` 前，别 lazy-load 到 `VeryLazy` 之后；不调
+`setup()` 时 `:checkhealth zedext` 会警告。
+
+mini.deps / dein.vim、本地 clone 目录（`rtp` / `pack/` / lazy `dir` 三选一）见
+[用户指南 · 安装](doc/user-guide.md#安装)。
+
+### ② CLI（四选一）
+
+- **自举**（默认开）：第一次启动 Neovim 发现没有 CLI 会弹浮窗——A 从 Releases 下载（调 `install.sh`
+  装到 `<插件目录>/bin/zedext`）、B 用 cargo 本地编译（本机有 cargo 才出现，产物在
+  `target/release/zedext`）、C 先算了；一条路失败会先提示另一条。`:ZedExt cli` 随时重来，
+  `setup({ cli = { auto_install = false } })` 关掉。
+- **install.sh**（最短一条路径，装进 `PATH`）：
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
+  ```
+
+- **源码编译**（Rust 1.85+；产物 `target/release/zedext` 第二档直接认，不用配 `PATH`）：
+
+  ```sh
+  cargo build --release -p zedext-cli
+  ```
+
+- **手动下 release 包**放 `<插件目录>/bin/`，平台表与校验见 [用户指南 · 安装](doc/user-guide.md#安装)。
+
+网络不通：`ZEDEXT_BASE_URL=<镜像>` 覆盖下载基址（`install.sh` 与自举浮窗都认），或直接走源码编译。
+Linux x86_64 / arm64、macOS Intel / Apple Silicon；**Windows 原生不支持**（WSL 按 Linux 装）。
 
 调完 `setup({})` 默认就有两件事：本机装了的 `gopls` / `rust-analyzer` / `ts_ls` 等原生预设自动接上，配色只铺 Zed 的语法色、**保留你终端的底色与字色**。想改：
 
@@ -353,14 +375,16 @@ require("zedext").setup({ colors = false })          -- 配色完全不动
 require("zedext").setup({ colors = true })           -- 整片 Zed 主题（含背景）
 require("zedext").setup({ colors = "LazyVim Moon" }) -- 指定一个 Zed 主题
 ```
-其他管理器（mini.deps / dein.vim）、本地 clone 目录（`rtp` / `pack/*/start/` / lazy `dir` 三选一，见 ④）与离线手动装法见 [用户指南 · 安装](doc/user-guide.md#安装)。
+
+插件按下面的顺序找 CLI（细节见 [用户指南 · 安装](doc/user-guide.md#安装)）：
 
 | 顺序 | 位置 |
 |---|---|
 | 0 | `setup({ bin = "/path/to/zedext" })`（显式指定，优先一切） |
-| 1 | `<插件目录>/bin/zedext`（`install.sh --bin-dir ./bin` 落这里） |
+| 1 | `<插件目录>/bin/zedext`（自举 / `install.sh --bin-dir ./bin` 落这里） |
 | 2 | `<插件目录>/target/release/zedext`（源码编译产物） |
 | 3 | `PATH` 里的 `zedext`（脚本默认落 `~/.local/bin`） |
+
 
 ## 使用
 

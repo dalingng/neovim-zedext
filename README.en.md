@@ -34,13 +34,19 @@ return {
 }
 ```
 
-To also fetch the binary into the plugin directory, add `build = "bash install.sh --bin-dir ./bin"` to the
-spec (see Install ③). Restart nvim; if `neovim-zedext` shows up in `:Lazy` it is installed (run `:Lazy sync`
-to sync manually).
+The CLI needs no manual step: on the first start the plugin notices it is missing and asks (next
+step). Restart nvim; if `neovim-zedext` shows up in `:Lazy` it is installed (run `:Lazy sync` to sync
+manually).
 
 **2. Install the `zedext` CLI** (the plugin does not bundle the binary; it lives on its own):
 
-One command on Linux / macOS (no Rust needed; installs into `${ZEDEXT_BIN_DIR:-$HOME/.local/bin}`):
+The easiest route is to let the plugin ask: on the first start it opens a floating window — pick
+"A download from Releases" to install into `<plugin dir>/bin/zedext`, or "B build locally with cargo"
+when cargo is installed. Run `:ZedExt cli` any time; `setup({ cli = { auto_install = false } })` turns
+the window off.
+
+Or install it into `PATH` with one command on Linux / macOS (no Rust needed; installs into
+`${ZEDEXT_BIN_DIR:-$HOME/.local/bin}`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
@@ -345,47 +351,65 @@ do.
 
 ## Install
 
-### ① Prebuilt binary (recommended)
+Two things: the Lua plugin (**whole-repo install**: managers clone the full repository, whose tracked
+files weigh 1.1 MB, with no lua-only branch or sub-repository) + the `zedext` CLI (not in the package,
+installed separately). On the first start, when the plugin finds no CLI it opens a floating window
+asking how to install it.
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
-```
-
-Installs into `~/.local/bin` by default (the script prints an export hint when that directory is not on
-`PATH`); Linux x86_64 / arm64 and macOS Intel / Apple Silicon are supported, **Windows is not supported
-natively** (install inside WSL as Linux). For manual downloads, `--version` / `--bin-dir` / `--dry-run`,
-the platform table and checksum verification see [user guide · install](doc/user-guide.en.md#install).
-
-### ② Build from source (Rust 1.85+; the `target/release/zedext` artifact is picked up by the second lookup slot, no `PATH` needed)
-
-```sh
-cargo build --release -p zedext-cli
-```
-
-Already cloned the repository? The user guide's ④ "Use a local clone directory" covers three ways to
-load it (`rtp` / `pack/` / lazy `dir`); the build takes effect right away.
-
-### ③ Plugin manager (pick one)
+### ① Plugin (whole-repo install via a manager)
 
 ```lua
--- lazy.nvim: the build hook also fetches the binary into the plugin directory
-{ "dalingng/neovim-zedext", build = "bash install.sh --bin-dir ./bin" }
+-- lazy.nvim
+{ "dalingng/neovim-zedext", config = function() require("zedext").setup() end }
 ```
 
 ```lua
--- vim.pack (0.12+): no hooks, finish ① or ② first
-vim.pack.add({ { src = "https://github.com/dalingng/neovim-zedext" } })
+-- vim.pack (0.12+)
+vim.pack.add({ "https://github.com/dalingng/neovim-zedext" })
+require("zedext").setup()
 ```
 
 ```vim
-" vim-plug: the do hook does the same
-Plug 'dalingng/neovim-zedext', { 'do': 'bash install.sh --bin-dir ./bin' }
+" vim-plug
+Plug 'dalingng/neovim-zedext'
+lua require("zedext").setup()
 ```
 
-The plugin only depends on Neovim ≥ 0.11's `vim.lsp.config`; `plugin/zedext.lua` only registers
-`:ZedExt` — keymaps, automatic per-filetype enabling, completion, the `native` presets and Zed colors
-all need `setup()` — so call `setup({})` once before the first `FileType`, i.e. do not lazy-load past
-`VeryLazy`; without `setup()`, `:checkhealth zedext` warns.
+After installing the CLI, `install.sh` prints five paste-ready snippets (lazy.nvim / vim.pack /
+vim-plug / dein.vim / mini.deps). The plugin only depends on Neovim ≥ 0.11's `vim.lsp.config`;
+`plugin/zedext.lua` only registers `:ZedExt` — keymaps, automatic per-filetype enabling, completion,
+the `native` presets and Zed colors all need `setup()` — so call `setup({})` once before the first
+`FileType`, i.e. do not lazy-load past `VeryLazy`; without `setup()`, `:checkhealth zedext` warns.
+
+mini.deps / dein.vim and a local clone directory (`rtp` / `pack/` / lazy `dir`, pick one) are covered
+in the [user guide · install](doc/user-guide.en.md#install).
+
+### ② CLI (four options)
+
+- **Bootstrap** (on by default): the first Neovim start with no CLI opens a floating window — A
+  download from Releases (runs `install.sh` into `<plugin dir>/bin/zedext`), B build locally with
+  cargo (only when cargo is installed; artifact in `target/release/zedext`), C skip for now; a failed
+  route first offers the other. Run `:ZedExt cli` any time;
+  `setup({ cli = { auto_install = false } })` turns it off.
+- **install.sh** (shortest path, installs into `PATH`):
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
+  ```
+
+- **Build from source** (Rust 1.85+; the `target/release/zedext` artifact is picked up by the second
+  lookup slot, no `PATH` needed):
+
+  ```sh
+  cargo build --release -p zedext-cli
+  ```
+
+- **Manual release archive** into `<plugin dir>/bin/`; platform table and checksums in the
+  [user guide · install](doc/user-guide.en.md#install).
+
+No network: set `ZEDEXT_BASE_URL=<mirror>` to override the download base (read by `install.sh` and by
+the bootstrap window), or build from source. Linux x86_64 / arm64 and macOS Intel / Apple Silicon are
+supported; **Windows is not supported natively** (install inside WSL as Linux).
 
 After that `setup({})` two things are on out of the box: the native presets installed here (`gopls` /
 `rust-analyzer` / `ts_ls` …) are wired up, and colors use only Zed's syntax colors, **keeping your
@@ -398,16 +422,17 @@ require("zedext").setup({ colors = false })          -- leave colors completely 
 require("zedext").setup({ colors = true })           -- the whole Zed theme (background included)
 require("zedext").setup({ colors = "LazyVim Moon" }) -- one specific Zed theme
 ```
-Other managers (mini.deps / dein.vim), a local clone directory (`rtp` / `pack/*/start/` / lazy `dir`,
-pick one — see ④) and offline manual installs are covered in the
-[user guide · install](doc/user-guide.en.md#install).
+
+The plugin probes for the CLI in this order (details in the
+[user guide · install](doc/user-guide.en.md#install)):
 
 | Order | Location |
 |---|---|
 | 0 | `setup({ bin = "/path/to/zedext" })` (explicit, wins over everything) |
-| 1 | `<plugin-dir>/bin/zedext` (where `install.sh --bin-dir ./bin` puts it) |
+| 1 | `<plugin-dir>/bin/zedext` (where bootstrap / `install.sh --bin-dir ./bin` puts it) |
 | 2 | `<plugin-dir>/target/release/zedext` (build-from-source artifact) |
 | 3 | `zedext` on `PATH` (where the script installs by default, `~/.local/bin`) |
+
 
 ## Usage
 

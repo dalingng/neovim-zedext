@@ -16,98 +16,52 @@ JSON / CSS，见「原生语言预设」）。
 
 两样东西：Lua 插件 + `zedext` CLI。
 
-CLI 由插件**按自己所在的目录**去找（`lua/zedext/config.lua:62`）：`<插件目录>/bin/zedext` →
-`<插件目录>/target/release/zedext` → `PATH` 里的 `zedext`（`vim.fn.exepath`，兜底）。前两档在插件
-目录内，优先于 `PATH`，本地开发时 `target/release` 不会被系统里装过的旧版本抢走。所以装在哪、谁装的
-都行，不用手设 `bin`，除非二进制既不在插件目录、也不在 `PATH`——那就
+插件是**整仓安装**的：管理器都整仓 clone，仓库跟踪文件只有 1.1 MB，没有 lua-only 分支或子仓库。
+CLI 不在包里，单独装。插件按自己所在的目录找 CLI（`lua/zedext/config.lua:89`）：
+`<插件目录>/bin/zedext` → `<插件目录>/target/release/zedext` → `PATH` 里的 `zedext`（兜底）。
+前两档在插件目录内，优先于 `PATH`，本地开发时 `target/release` 不会被系统里装过的旧版本抢走。
+所以装在哪、谁装的都行，不用手设 `bin`，除非二进制既不在插件目录、也不在 `PATH`——那就
 `require("zedext").setup({ bin = "/path/to/zedext" })`。
 
 扩展依赖的 LSP（如 `csharp-ls`、`taplo`）**不由本插件安装**：`zedext plugin check <id>` 会列出缺哪个，
 缺时启用报 `lsp_missing`（退出码 6），用户按提示自己装一条命令（如 `cargo install taplo-cli --locked`），
 见「扩展要用的 LSP：得自己装」。
 
-### ① 预编译二进制（推荐，Linux / macOS）
+第一次启动 Neovim 时插件发现找不到 CLI，会弹一个浮窗问装法（见「CLI：自举」）。
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
-```
+### 插件：管理器整仓安装
 
-脚本探测 OS / 架构，从本仓库 Releases 下 `zedext-<version>-<target>.tar.gz`，按同目录的
-`sha256sums.txt` 校验（macOS 没有 `sha256sum` 时用 `shasum -a 256`），再把 `zedext` 放进
-`${ZEDEXT_BIN_DIR:-$HOME/.local/bin}`。不 sudo、不写系统目录、不改 shell 配置文件。
-
-- 只支持 `release.yml` 真产出的四个 target：Linux x86_64 / arm64、macOS Intel / Apple Silicon。
-  **Windows 原生不支持**，Windows 用户请在 WSL 里按 Linux 装。
-- `--version <X>`（`1.2.3` / `v1.2.3` 都认）、`--bin-dir <目录>`、`--dry-run`（只打印解析结果）、
-  `--help`；管道传参写成 `... | bash -s -- --version 0.1.0`。
-- 默认装到 `~/.local/bin`：只要这个目录在 `PATH` 里，插件就能找到它（`PATH` 是最后一道兜底）；
-  想换位置就 `setup({ bin = ... })`，或者把 CLI 装进插件目录：
-  `... | bash -s -- --bin-dir ~/.local/share/nvim/lazy/neovim-zedext/bin`。
-- 卸载：`rm <bin-dir>/zedext`。
-
-### ② 源码编译
-
-需要 Rust 1.85+（`edition 2024`）：
-
-```sh
-cargo build --release -p zedext-cli
-```
-
-产物在 `<仓库>/target/release/zedext`：插件目录内的第二档直接认，不用配 `PATH`。或者让 Cargo 装进
-`~/.cargo/bin`（该目录在 `PATH` 里的话插件也能找到）：
-
-```sh
-cargo install --path crates/cli
-```
-
-（已经 clone 了本仓库、只差让 Neovim 加载它？见下面的 ④ 用本地 clone 目录。）
-
-### ③ 插件管理器（三选一）
-
-**lazy.nvim**（`build` 钩子顺带下二进制）：
+lazy.nvim / vim.pack / vim-plug / dein.vim / mini.deps 任选其一。`install.sh` 装完 CLI 会打印五段
+可以直接粘贴的 init.lua 片段（每段都带 `require("zedext").setup()`），复制即可。以 lazy.nvim 为例
+（新建 `~/.config/nvim/lua/plugins/zedext.lua`）：
 
 ```lua
-{
+return {
   "dalingng/neovim-zedext",
-  build = "bash install.sh --bin-dir ./bin",
   config = function()
-    require("zedext").setup({})
+    require("zedext").setup()
   end,
 }
 ```
 
-`build` 在插件目录里执行，`./bin` 就是 `<插件目录>/bin/`，插件第一档直接命中；插件目录
-`~/.local/share/nvim/lazy/neovim-zedext`。钩子从 Releases 下包，本仓库还没打 `v*` tag 时没有产物——
-那就先按 ② 编译，或手动下包（见附录）。
-
-**vim.pack**（Neovim 0.12+，没有钩子：先做完 ① 或 ②）：
-
-```lua
-vim.pack.add({ { src = "https://github.com/dalingng/neovim-zedext" } })
-```
-
-插件目录 `stdpath("data")/site/pack/core/opt/neovim-zedext`。
-
-**vim-plug**（`do` 钩子同上）：
-
-```vim
-call plug#begin()
-Plug 'dalingng/neovim-zedext', { 'do': 'bash install.sh --bin-dir ./bin' }
-call plug#end()
-
-lua require("zedext").setup({})
-```
-
-插件目录 `~/.local/share/nvim/plugged/neovim-zedext`（`plug#begin('~/.vim/plugged')` 可改）。
+插件管理器各自的插件目录：lazy.nvim `~/.local/share/nvim/lazy/neovim-zedext`；vim.pack
+`stdpath("data")/site/pack/core/opt/neovim-zedext`；vim-plug
+`~/.local/share/nvim/plugged/neovim-zedext`（`plug#begin('~/.vim/plugged')` 可改）；mini.deps
+`stdpath("data")/site/pack/deps/opt/neovim-zedext`；dein.vim
+`~/.cache/dein/repos/github.com/dalingng/neovim-zedext`。
 
 `plugin/zedext.lua` 只注册 `:ZedExt` 命令，**不做别的**：键位、按 filetype 自动启用扩展、补全、
-`native` 原生语言预设、Zed 配色都只在你调用 `setup()` 之后生效——所以正常用法是调一次 `setup({})`。
+`native` 原生语言预设、Zed 配色都只在你调用 `setup()` 之后生效——所以正常用法是调一次 `setup()`。
 默认就会接上本机装了的原生预设（Go / Rust / TS 等）与 Zed 的语法配色；不想要就写
 `setup({ native = false, colors = false })`。调了就要让它赶在第一次 `FileType` 之前跑（别
 lazy-load 到 `event = "VeryLazy"` 之后），否则打开的第一个文件不会被自动启用；不调 `setup()`
 时 `:checkhealth zedext` 会直接警告这一点。
 
-### ④ 用本地 clone 目录
+验证范围：纯 clone 进 `start/` 与 `vim.pack` 在 `tests/lua/e2e-install-methods.lua` 里真装过；
+lazy.nvim / mini.deps 的 Lua 片段解析过；vim-plug / dein 的 vimscript 人工核对（插件与包管理器无关，
+`:ZedExt` 不依赖它们）。
+
+### 插件：用本地 clone 目录
 
 已经 `git clone` 过本仓库（或你手上就是它的工作副本）时，不用再让插件管理器从远端装一份。三条路任选：
 
@@ -146,29 +100,68 @@ ln -s <clone 路径> ~/.config/nvim/pack/local/start/neovim-zedext
 `~/.config/nvim/{bin,target/release}/zedext`（都不存在），只能退到 `PATH`；`doc/zedext.txt` 不在
 `doc/` 下，`:help zedext` 没有。上面三条路都不存在这个问题。
 
-### 其他安装方式（附录）
+### CLI：自举（默认开，推荐）
 
-**mini.deps**：
+第一次启动 Neovim 时插件发现找不到 CLI，会弹一个浮窗问怎么装（每会话只问一次，启动完成后再问，
+不挡首屏）：
+
+- **A 从 Releases 下载**（默认，快）：调仓库自带的 `install.sh` 装到 `<插件目录>/bin/zedext`，
+  装完插件立刻就能找到；
+- **B 用 cargo 本地编译**（本机有 cargo 才出现）：在插件根跑
+  `cargo build --release --locked -p zedext-cli`，产物落在 `<插件目录>/target/release/zedext`，
+  本来就在第二档探测里，不用再拷；
+- **C 这次先算了**：本会话不再问。
+
+一条路失败会先提示另一条（例如下载失败且本机有 cargo，会再问要不要本地编译）；两条都走不通才给
+可复制的命令。之后随时可以 `:ZedExt cli` 手动重来。不想要这个浮窗：
 
 ```lua
-local MiniDeps = require("mini.deps")
-MiniDeps.add({ source = "dalingng/neovim-zedext" })
-require("zedext").setup({})
+require("zedext").setup({ cli = { auto_install = false } })
 ```
 
-插件目录 `stdpath("data")/site/pack/deps/opt/neovim-zedext`。
+自举走的 `install.sh` 从 GitHub Release 下包；网络不通见「网络不通怎么办」。
 
-**dein.vim**：
+### CLI：install.sh
 
-```vim
-call dein#add('dalingng/neovim-zedext')
+```sh
+curl -fsSL https://raw.githubusercontent.com/dalingng/neovim-zedext/main/install.sh | bash
 ```
 
-插件目录 `~/.cache/dein/repos/github.com/dalingng/neovim-zedext`；要配置就加
-`lua require("zedext").setup({})`。
+脚本探测 OS / 架构，从本仓库 Releases 下 `zedext-<version>-<target>.tar.gz`，按同目录的
+`sha256sums.txt` 校验（macOS 没有 `sha256sum` 时用 `shasum -a 256`），再把 `zedext` 放进
+`${ZEDEXT_BIN_DIR:-$HOME/.local/bin}`。不 sudo、不写系统目录、不改 shell 配置文件。装完会打印
+五段可直接粘贴的 init.lua 片段（lazy.nvim / vim.pack / vim-plug / dein.vim / mini.deps）。
 
-**离线 / 手动下预编译包**：从本仓库 Releases 下载对应平台的包（`zedext-<version>-<target>.tar.gz`），
-解出 `zedext` 放到插件的 `bin/` 目录：
+- 只支持 `release.yml` 真产出的四个 target：Linux x86_64 / arm64、macOS Intel / Apple Silicon。
+  **Windows 原生不支持**，Windows 用户请在 WSL 里按 Linux 装。
+- `--version <X>`（`1.2.3` / `v1.2.3` 都认）、`--bin-dir <目录>`、`--dry-run`（只打印解析结果）、
+  `--help`；管道传参写成 `... | bash -s -- --version 0.1.0`。
+- 默认装到 `~/.local/bin`：只要这个目录在 `PATH` 里，插件就能找到它（`PATH` 是最后一道兜底）；
+  想换位置就 `setup({ bin = ... })`，或者把 CLI 装进插件目录：
+  `... | bash -s -- --bin-dir ~/.local/share/nvim/lazy/neovim-zedext/bin`。
+- 卸载：`rm <bin-dir>/zedext`。
+
+### CLI：源码编译
+
+需要 Rust 1.85+（`edition 2024`）：
+
+```sh
+cargo build --release -p zedext-cli
+```
+
+产物在 `<仓库>/target/release/zedext`：插件目录内的第二档直接认，不用配 `PATH`。或者让 Cargo 装进
+`~/.cargo/bin`（该目录在 `PATH` 里的话插件也能找到）：
+
+```sh
+cargo install --path crates/cli
+```
+
+（已经 clone 了本仓库、只差让 Neovim 加载它？见上面的「插件：用本地 clone 目录」。）
+
+### CLI：手动放预编译包
+
+从本仓库 Releases 下载对应平台的包（`zedext-<version>-<target>.tar.gz`），解出 `zedext` 放到插件的
+`bin/` 目录：
 
 ```sh
 tar -xzf zedext-<version>-x86_64-unknown-linux-gnu.tar.gz -C <插件目录>/bin/
@@ -182,13 +175,22 @@ tar -xzf zedext-<version>-x86_64-unknown-linux-gnu.tar.gz -C <插件目录>/bin/
 sha256sum -c sha256sums.txt          # macOS：shasum -a 256 -c sha256sums.txt
 ```
 
-验证范围：纯 clone 进 `start/`（④ 第二条）与 `vim.pack` 在 `tests/lua/e2e-install-methods.lua` 里真装过；lazy.nvim /
-mini.deps 的 Lua 片段解析过；vim-plug / dein 的 vimscript 人工核对（插件与包管理器无关，`:ZedExt`
-不依赖它们）。
+### 网络不通怎么办
+
+- 下载走 GitHub；换镜像用 `ZEDEXT_BASE_URL`（`install.sh` 直接认，插件自举会原样传给子进程）：
+
+  ```sh
+  ZEDEXT_BASE_URL=https://<镜像>/dalingng/neovim-zedext bash install.sh
+  ```
+
+  浮窗里也可以配 `setup({ cli = { base_url = "https://<镜像>/dalingng/neovim-zedext" } })`。
+- 本机有 Rust 就不必下二进制：浮窗选 B，或手跑 `cargo build --release -p zedext-cli`（同名目标目录，
+  插件第二档直接认）。
+- 也可以手动下 release 包放进 `<插件目录>/bin/`（见上一节）。
 
 ### 插件如何找到 CLI
 
-不传 `bin` 时按顺序探测（`lua/zedext/config.lua:62`），与 README 安装段末尾的表一致：
+不传 `bin` 时按顺序探测（`lua/zedext/config.lua:89`），与 README 安装段末尾的表一致：
 
 | 顺序 | 位置 |
 |---|---|
@@ -237,7 +239,7 @@ Python 也在预设里（`clangd` / `bash-language-server` / `basedpyright`，�
 
 ## 配置项
 
-`require("zedext").setup(opts)` 的默认值（`lua/zedext/config.lua:4-49`），重复调用幂等合并：
+`require("zedext").setup(opts)` 的默认值（`lua/zedext/config.lua:4-76`），重复调用幂等合并：
 
 | 选项 | 默认 | 说明 |
 |---|---|---|
@@ -250,6 +252,7 @@ Python 也在预设里（`clangd` / `bash-language-server` / `basedpyright`，�
 | `picker` | `nil` | `nil` 自动（telescope → fzf-lua → snacks → 内置浮窗）；或 `"telescope"` / `"fzf-lua"` / `"snacks"` / `"builtin"` / `"ui_select"` |
 | `native` | `true` | 原生语言 LSP 预设：默认开（只接本机装了的）；`false` 关，表按语言 / 客户端名挑，见「原生语言预设」 |
 | `diagnostics` | `{ pull = {} }` | 需要客户端主动 pull 诊断的扩展 id 列表，见「pull 诊断」 |
+| `cli` | `{ auto_install = true }` | CLI 自举：启动发现没有 CLI 时问一次；`auto_install = false` 不弹；`base_url` 覆盖下载基址，见「CLI：自举」 |
 | `colors` | `"syntax"` | 配色：默认只铺 Zed 的语法色（保住终端底色）；`false` 完全不动；`true` / `"主题名"` 整片 Zed 主题，见「主题」 |
 | `keymaps` | 三条 `<leader>z*` + `lsp` 七条 | 键位，见「键位」；`false` 关全部 |
 

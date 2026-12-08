@@ -1949,10 +1949,10 @@ do
 
   local r = hint_zedext.run_cli({ "--version" })
   check(
-    "run_cli：无 bin 时 stderr 提 PATH 与 install.sh",
+    "run_cli：无 bin 时 stderr 提 PATH 与 :ZedExt cli",
     r.code == 127
       and r.stderr:find("PATH", 1, true) ~= nil
-      and r.stderr:find("install.sh", 1, true) ~= nil,
+      and r.stderr:find(":ZedExt cli", 1, true) ~= nil,
     r.stderr
   )
 

@@ -89,6 +89,9 @@ jobs:
       - run: nvim --headless -u NONE -l tests/lua/e2e-csharp-pull.lua
       - run: nvim --headless -u NONE -l tests/lua/e2e-install-window.lua
       - run: nvim --headless -u NONE -l tests/lua/e2e-install-window-keys.lua
+      # CLI 自举（#86）：选项按有无 cargo / auto_install=false 不弹 / 先算了只问一次 /
+      # file:// 假 release 走 install.sh 装进 bin/ / 假 cargo 编译 / 失败后换取法。
+      - run: nvim --headless -u NONE -l tests/lua/e2e-cli-bootstrap.lua
 
   # install.sh 的端到端测试：纯离线（file:// 夹具），不需要 Neovim 或 Lua 工具链。
   shell:

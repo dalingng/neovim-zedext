@@ -4,7 +4,7 @@ local config = require("zedext.config")
 local M = {}
 
 local MISSING_BIN = "找不到 zedext CLI：插件目录的 bin/、target/release 和 PATH 里都没有——"
-  .. "用 install.sh 装进 PATH 里的目录（如 ~/.local/bin），或 setup({ bin = ... }) 显式指定"
+  .. "用 :ZedExt cli 从 Releases 下载或在本地编译，或 setup({ bin = ... }) 显式指定"
 
 --- 同步调 CLI。返回 { code, stdout, stderr }；二进制缺失时 code=127。
 function M.run_cli(args, timeout_ms)
@@ -612,6 +612,7 @@ function M.setup(opts)
   require("zedext.completion").setup(options)
   require("zedext.snippets").setup(options.snippets)
   require("zedext.git").setup(options.git)
+  require("zedext.cli_install").setup()
   -- git 数据层先就位，再装「仓库里的 buffer 补 ]c/[c」的补扫，最后接 blame
   require("zedext.git_view").setup(options)
   require("zedext.git_blame").setup(options.git)

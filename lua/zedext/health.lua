@@ -65,6 +65,7 @@ function M.check()
     end
   else
     health.error("找不到 zedext CLI（插件 bin/、target/release、PATH 里都没有）", {
+      ":ZedExt cli 从 Releases 下载，或在本地用 cargo 编译",
       "用 install.sh 装到 PATH 里的目录，如 ~/.local/bin（在 PATH 里就会被找到）",
       "开发时 cargo build --release 后拷到 <插件目录>/bin/",
       "或 setup({ bin = ... }) 显式指定",

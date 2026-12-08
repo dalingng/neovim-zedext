@@ -28,6 +28,10 @@ M.defaults = {
   --- git 显示层（见 git.lua）：gutter 变更标记 + 给 diff / blame 的只读缓存。
   --- git=false 全关（不装 autocmd、零 sign）；gutter 只管 sign；debounce 单位毫秒，0 = 下一个事件就算。
   git = { enabled = true, gutter = true, inline_blame = true, debounce = 0 },
+  --- CLI 自举（见 cli_install.lua）：启动后发现没有 zedext CLI 会问一次装法。
+  --- auto_install=false 不弹窗；base_url 覆盖 install.sh 的下载基址（镜像），
+  --- 等价的 ZEDEXT_BASE_URL 环境变量也认（install.sh 继承环境）。
+  cli = { auto_install = true, base_url = nil },
   --- 配色：默认 "syntax"（只铺 Zed 的语法色，保住终端底色 / 字色）；false 完全不动；
   --- true 整片 Zed 主题（含背景）；也可以写主题名指定主题。
   --- 表 = { theme = <上面几种之一>, zed_data, config_dir }，见 colors.lua。

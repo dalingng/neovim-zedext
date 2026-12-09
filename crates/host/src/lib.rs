@@ -7,15 +7,17 @@ pub mod abi;
 pub mod bindings;
 pub mod state;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use wasmtime::component::{HasSelf, Linker};
-use wasmtime::{Config, Engine, Store};
+use sha2::{Digest, Sha256};
+use wasmtime::component::{Component, HasSelf, Linker};
+use wasmtime::{Config, Engine, OptLevel, Store};
 use wasmtime_wasi::WasiCtxBuilder;
 use wasmtime_wasi::p2::add_to_linker_sync;
 
@@ -405,6 +407,115 @@ fn preopen_dirs(install_dir: &Path) -> Vec<(PathBuf, String)> {
     preopens
 }
 
+/// 进程内唯一的 wasmtime [`Engine`]：AOT 缓存里的 cwasm 只能在与预编译时同一份
+/// 配置的 engine 上反序列化，新建 engine 还要重算一遍编译配置。配置只在这里改。
+static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
+
+fn engine() -> Result<&'static Engine, HostError> {
+    let cached = ENGINE.get_or_init(|| {
+        let mut config = Config::new();
+        config.epoch_interruption(true);
+        // 扩展只在 resolve / check 时编译一次，要编译质量不要编译速度；写明是为了
+        // 别在默认值变化时悄悄换掉缓存指纹（`AOT_CACHE_FINGERPRINT`）。
+        config.cranelift_opt_level(OptLevel::Speed);
+        Engine::new(&config).map_err(|err| format!("engine: {err:#}"))
+    });
+    cached.as_ref().map_err(|message| HostError::Wasm {
+        message: message.clone(),
+    })
+}
+
+/// AOT 缓存键的编译侧指纹：改了 engine 配置、wasmtime 主版本或缓存格式就得换一个。
+/// 缓存里的成品字节还带着 wasmtime 自己写的版本/配置校验，不符时
+/// [`Component::deserialize`] 直接报错，这里只是让换配置后不再复用旧文件名。
+const AOT_CACHE_FINGERPRINT: &str = "zedext-aot-v1|wasmtime-51|epoch|speed";
+
+/// 缓存目录：`<data_dir>/cache/components`。由已装扩展的路径反推
+/// （`<data_dir>/extensions/<id>/<version>/extension.wasm`），这样 `--data-dir`
+/// 换到哪缓存就跟到哪；不是这个布局（测试夹具、外来的 wasm）就不缓存。
+fn aot_cache_dir(wasm_path: &Path) -> Option<PathBuf> {
+    let mut ancestors = wasm_path.ancestors();
+    let _wasm = ancestors.next()?;
+    let _version = ancestors.next()?;
+    let _id = ancestors.next()?;
+    let extensions = ancestors.next()?;
+    if extensions.file_name()? != OsStr::new("extensions") {
+        return None;
+    }
+    Some(extensions.parent()?.join("cache").join("components"))
+}
+
+/// 缓存文件名：wasm 内容 + 编译侧指纹的 sha256。内容变（换版本、重装）就换文件。
+fn aot_cache_key(wasm: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(AOT_CACHE_FINGERPRINT.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(wasm);
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+/// 读组件：命中 cwasm 缓存就反序列化（不编译），否则 `precompile_component` 编译一次
+/// 并把成品写进缓存。坏缓存（截断、跨版本、配置不符）回退重编并覆盖；缓存读写的任何
+/// 失败都不致命——缓存只是省时间，不能让它把解析弄挂。
+fn load_component(engine: &Engine, wasm_path: &Path, wasm: &[u8]) -> Result<Component, HostError> {
+    let cache_dir = aot_cache_dir(wasm_path);
+    let cached_path = cache_dir.map(|dir| dir.join(format!("{}.cwasm", aot_cache_key(wasm))));
+    if let Some(path) = &cached_path
+        && let Ok(bytes) = std::fs::read(path)
+    {
+        // SAFETY: 这些字节是本进程（或同版本同配置的 `zedext`）用
+        // `Engine::precompile_component` 写出来的；反序列化前 wasmtime 会校验版本、
+        // 配置与长度，坏字节返回 Err 而不是执行。
+        match unsafe { Component::deserialize(engine, &bytes) } {
+            Ok(component) => return Ok(component),
+            Err(_) => {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    let bytes = engine
+        .precompile_component(wasm)
+        .map_err(|err| HostError::Wasm {
+            message: format!("component: {err:#}"),
+        })?;
+    // SAFETY: 同上，字节就是刚刚由本 engine 预编译出来的。
+    let component =
+        unsafe { Component::deserialize(engine, &bytes) }.map_err(|err| HostError::Wasm {
+            message: format!("component: {err:#}"),
+        })?;
+    if let Some(path) = &cached_path {
+        write_aot_cache(path, &bytes);
+    }
+    Ok(component)
+}
+
+/// 原子落盘：先写同目录临时文件再 rename，别的进程读到的要么没有、要么是完整文件。
+fn write_aot_cache(path: &Path, bytes: &[u8]) {
+    let Some(dir) = path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let Some(name) = path.file_name() else {
+        return;
+    };
+    let tmp = dir.join(format!(
+        ".{}.{}.tmp",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
 /// LSP 与 DAP 两条路径共用的 wasm 实例化：读 wasm、验 ABI、建 engine/linker/组件、
 /// 装 WASI 上下文、`init-extension`。
 fn instantiate_extension(
@@ -426,13 +537,9 @@ fn instantiate_extension(
         });
     }
 
-    let mut config = Config::new();
-    config.epoch_interruption(true);
-    let engine = Engine::new(&config).map_err(|err| HostError::Wasm {
-        message: format!("engine: {err:#}"),
-    })?;
+    let engine = engine()?;
 
-    let mut linker = Linker::new(&engine);
+    let mut linker = Linker::new(engine);
     add_to_linker_sync(&mut linker).map_err(|err| HostError::Wasm {
         message: format!("wasi linker: {err:#}"),
     })?;
@@ -442,12 +549,7 @@ fn instantiate_extension(
         },
     )?;
 
-    let component =
-        wasmtime::component::Component::from_file(&engine, wasm_path).map_err(|err| {
-            HostError::Wasm {
-                message: format!("component: {err:#}"),
-            }
-        })?;
+    let component = load_component(engine, wasm_path, &wasm)?;
 
     let mut wasi = WasiCtxBuilder::new();
     // 扩展要读 shell 环境（`worktree.shell-env` 之外，有些扩展直接看 WASI 环境）。
@@ -466,9 +568,9 @@ fn instantiate_extension(
     let wasi = wasi.build();
 
     let state = HostState::new(worktree_root.to_path_buf(), wasi, None, settings);
-    let mut store = Store::new(&engine, state);
-    store.set_epoch_deadline(1);
-    arm_timeout(&engine, timeout);
+    let mut store = Store::new(engine, state);
+    ensure_epoch_ticker(engine);
+    store.set_epoch_deadline(epoch_ticks(timeout));
 
     let instance =
         Extension::instantiate(&mut store, &component, &linker).map_err(|err| HostError::Wasm {
@@ -496,12 +598,30 @@ fn push_worktree(
 }
 
 /// 超时用 epoch 中断：wasm 侧进入死循环或长时间阻塞时也能收场。
-fn arm_timeout(engine: &Engine, timeout: Duration) {
-    let engine = engine.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(timeout);
-        engine.increment_epoch();
+///
+/// engine 现在全进程一份，epoch 计数器也跟着全局唯一：不能再用「每次实例化起一个
+/// `sleep(timeout)` 线程、到点自增一次」——那样各个 store 的自增会互相把对方推向
+/// deadline。改成一个后台心跳按固定步长自增，每个 store 按自己的 `timeout` 设
+/// `timeout / EPOCH_TICK` 个 tick 的 deadline（deadline 是相对当前 epoch 的）。
+const EPOCH_TICK: Duration = Duration::from_millis(10);
+static EPOCH_TICKER: OnceLock<()> = OnceLock::new();
+
+fn ensure_epoch_ticker(engine: &'static Engine) {
+    EPOCH_TICKER.get_or_init(|| {
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(EPOCH_TICK);
+                engine.increment_epoch();
+            }
+        });
     });
+}
+
+/// `timeout` 折成 tick 数，至少一个（0 会让 wasmtime 立刻 trap）。
+fn epoch_ticks(timeout: Duration) -> u64 {
+    let millis = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
+    let tick = EPOCH_TICK.as_millis() as u64;
+    millis.div_ceil(tick).max(1)
 }
 
 /// 扩展返回的错误字符串里可能带着我们的 `unsupported host import: <name>`。
@@ -734,18 +854,14 @@ pub fn import_report(imports: &[String]) -> ImportReport {
 /// 组件的导入接口名（只编译、不实例化）：`zed:extension/*` 与 `wasi:*` 之外的
 /// 导入说明宿主没实现对应接口。
 pub fn component_import_names(wasm_path: &Path) -> Result<Vec<String>, HostError> {
-    let engine = Engine::new(&Config::new()).map_err(|err| HostError::Wasm {
-        message: format!("engine: {err:#}"),
+    let wasm = std::fs::read(wasm_path).map_err(|err| HostError::Wasm {
+        message: format!("读取 {} 失败: {err}", wasm_path.display()),
     })?;
-    let component =
-        wasmtime::component::Component::from_file(&engine, wasm_path).map_err(|err| {
-            HostError::Wasm {
-                message: format!("component: {err:#}"),
-            }
-        })?;
+    let engine = engine()?;
+    let component = load_component(engine, wasm_path, &wasm)?;
     let ty = component.component_type();
     Ok(ty
-        .imports(&engine)
+        .imports(engine)
         .map(|(name, _)| name.to_string())
         .collect())
 }
@@ -768,6 +884,44 @@ pub fn ensure_lsp_available(binary: &str, install_dir: &Path) -> Result<String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aot_cache_dir_follows_data_dir_layout() {
+        assert_eq!(
+            aot_cache_dir(Path::new("/data/extensions/toml/1.0.0/extension.wasm")),
+            Some(PathBuf::from("/data/cache/components"))
+        );
+        // 不在 `<data_dir>/extensions/<id>/<version>/` 下的 wasm（测试夹具、外来文件）不缓存。
+        assert_eq!(aot_cache_dir(Path::new("/tmp/foo/extension.wasm")), None);
+        assert_eq!(
+            aot_cache_dir(Path::new("/data/extensions/toml/extension.wasm")),
+            None
+        );
+    }
+
+    #[test]
+    fn aot_cache_key_is_content_addressed() {
+        let first = aot_cache_key(b"\0asm-one");
+        assert_eq!(first.len(), 64);
+        assert!(first.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_eq!(
+            first,
+            aot_cache_key(b"\0asm-one"),
+            "同样的内容要命中同一个文件"
+        );
+        assert_ne!(
+            first,
+            aot_cache_key(b"\0asm-two"),
+            "内容变了就不能复用旧 cwasm"
+        );
+    }
+
+    #[test]
+    fn epoch_ticks_at_least_one() {
+        assert_eq!(epoch_ticks(Duration::from_secs(5)), 500);
+        assert_eq!(epoch_ticks(Duration::from_millis(10)), 1);
+        assert_eq!(epoch_ticks(Duration::ZERO), 1);
+    }
 
     #[test]
     fn error_json_schema_is_stable() {

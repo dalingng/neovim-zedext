@@ -151,7 +151,8 @@ fn initialize_result(params: &Value) -> Value {
         "capabilities": { "tools": {} },
         "serverInfo": { "name": "zedext", "version": env!("CARGO_PKG_VERSION") },
         "instructions": "语义能力来自本机语言服务器（由 Zed 扩展解析出命令）。\
-    file 传绝对路径，line/column 从 1 开始；diagnostics 只传 file。\
+    file 传绝对路径，line/column 从 1 开始；diagnostics / symbols 只传 file，rename 多传 new_name。\
+    改文件不在这里做：rename / code_action 只返回 edits，由调用方决定是否应用。\
     调试不在本服务内：用 shell 跑 `zedext dap run`，一条命令跑完一次调试。",
     })
 }
@@ -165,6 +166,11 @@ fn tools() -> Value {
             "column": { "type": "integer", "minimum": 1, "description": "列号（1-based，按字节）" },
         },
         "required": ["file", "line", "column"],
+    });
+    let file_only = json!({
+        "type": "object",
+        "properties": { "file": { "type": "string", "description": "文件的绝对路径" } },
+        "required": ["file"],
     });
     json!([
         {
@@ -185,10 +191,50 @@ fn tools() -> Value {
         {
             "name": "diagnostics",
             "description": "取一个文件的诊断。只做 pull 的语言服务器（如 csharp-ls）会显式发 textDocument/diagnostic。",
+            "inputSchema": file_only,
+        },
+        {
+            "name": "symbols",
+            "description": "列出一个文件的符号树（textDocument/documentSymbol），返回符号名、种类、嵌套层级与 1-based 行列。",
+            "inputSchema": file_only,
+        },
+        {
+            "name": "type_definition",
+            "description": "查某个位置符号的类型定义（textDocument/typeDefinition）。",
+            "inputSchema": position,
+        },
+        {
+            "name": "implementation",
+            "description": "查某个位置符号的实现（textDocument/implementation），接口/抽象方法跳到实现。",
+            "inputSchema": position,
+        },
+        {
+            "name": "rename",
+            "description": "重命名某个位置的符号（textDocument/rename）。只返回跨文件的编辑列表与被改文件，不落盘——由调用方应用 edits。",
             "inputSchema": {
                 "type": "object",
-                "properties": { "file": { "type": "string", "description": "文件的绝对路径" } },
-                "required": ["file"],
+                "properties": {
+                    "file": { "type": "string", "description": "文件的绝对路径" },
+                    "line": { "type": "integer", "minimum": 1, "description": "行号（1-based）" },
+                    "column": { "type": "integer", "minimum": 1, "description": "列号（1-based，按字节）" },
+                    "new_name": { "type": "string", "description": "新名字（合法标识符）" },
+                },
+                "required": ["file", "line", "column", "new_name"],
+            },
+        },
+        {
+            "name": "code_action",
+            "description": "列出某个位置/行的代码动作（textDocument/codeAction），如 quickfix、整理 import。带 edits 的动作可直接应用；needsCommand 的动作需要客户端执行 command（本服务不执行）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "file": { "type": "string", "description": "文件的绝对路径" },
+                    "line": { "type": "integer", "minimum": 1, "description": "行号（1-based）" },
+                    "column": { "type": "integer", "minimum": 1, "description": "列号（1-based，按字节）" },
+                    "end_line": { "type": "integer", "minimum": 1, "description": "范围结束行（1-based，缺省 = line）" },
+                    "end_column": { "type": "integer", "minimum": 1, "description": "范围结束列（1-based 字节，缺省 = 该行行尾）" },
+                },
+                "required": ["file", "line", "column"],
             },
         }
     ])
@@ -201,10 +247,15 @@ fn tools_call(params: &Value, sessions: &mut Sessions) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
     let outcome: ToolResult = match name {
-        "definition" => tool_definition(&arguments, sessions),
-        "references" => tool_references(&arguments, sessions),
+        "definition" => location_query(&arguments, sessions, "textDocument/definition"),
+        "references" => location_query(&arguments, sessions, "textDocument/references"),
         "hover" => tool_hover(&arguments, sessions),
         "diagnostics" => tool_diagnostics(&arguments, sessions),
+        "symbols" => tool_symbols(&arguments, sessions),
+        "type_definition" => location_query(&arguments, sessions, "textDocument/typeDefinition"),
+        "implementation" => location_query(&arguments, sessions, "textDocument/implementation"),
+        "rename" => tool_rename(&arguments, sessions),
+        "code_action" => tool_code_action(&arguments, sessions),
         other => Err(format!("未知工具：{other}")),
     };
     match outcome {
@@ -245,7 +296,9 @@ fn first_query_retry<T>(
     Ok(value)
 }
 
-fn tool_definition(args: &Value, sessions: &mut Sessions) -> ToolResult {
+/// 四个位置查询工具共用：definition / references / type_definition / implementation。
+/// 结果都走 `to_locations`，冷启动首查为空时按有界策略重试。
+fn location_query(args: &Value, sessions: &mut Sessions, method: &str) -> ToolResult {
     let (file, line, column) = position_args(args)?;
     let (server, uri) = sessions.server_for(&file)?;
     let position = to_position(&file, line, column)?;
@@ -255,38 +308,12 @@ fn tool_definition(args: &Value, sessions: &mut Sessions) -> ToolResult {
         cold,
         COLD_RETRY_INTERVAL,
         || {
-            let params = json!({ "textDocument": { "uri": uri }, "position": position });
+            let mut params = json!({ "textDocument": { "uri": uri }, "position": position });
+            if method == "textDocument/references" {
+                params["context"] = json!({ "includeDeclaration": true });
+            }
             server
-                .request("textDocument/definition", params, Duration::from_secs(30))
-                .map(|result| to_locations(&result))
-        },
-        |items: &Vec<Value>| items.is_empty(),
-    )?;
-    Ok(json!({
-        "found": !items.is_empty(),
-        "count": items.len(),
-        "items": items,
-        "client": client,
-    }))
-}
-
-fn tool_references(args: &Value, sessions: &mut Sessions) -> ToolResult {
-    let (file, line, column) = position_args(args)?;
-    let (server, uri) = sessions.server_for(&file)?;
-    let position = to_position(&file, line, column)?;
-    let cold = server.take_cold_query();
-    let client = server.name.clone();
-    let items = first_query_retry(
-        cold,
-        COLD_RETRY_INTERVAL,
-        || {
-            let params = json!({
-                "textDocument": { "uri": uri },
-                "position": position,
-                "context": { "includeDeclaration": true },
-            });
-            server
-                .request("textDocument/references", params, Duration::from_secs(30))
+                .request(method, params, Duration::from_secs(30))
                 .map(|result| to_locations(&result))
         },
         |items: &Vec<Value>| items.is_empty(),
@@ -321,6 +348,397 @@ fn tool_hover(args: &Value, sessions: &mut Sessions) -> ToolResult {
         "text": text,
         "client": client,
     }))
+}
+
+/// 一个文件的符号树（textDocument/documentSymbol）。
+///
+/// DocumentSymbol 有层级、SymbolInformation 是扁平列表，两种都收：拍平后靠 depth
+/// 保留嵌套关系，位置统一成 1-based 字节列。
+fn tool_symbols(args: &Value, sessions: &mut Sessions) -> ToolResult {
+    let file = file_arg(args)?;
+    let (server, uri) = sessions.server_for(&file)?;
+    let cold = server.take_cold_query();
+    let client = server.name.clone();
+    let mut cache = LineCache::new();
+    let items = first_query_retry(
+        cold,
+        COLD_RETRY_INTERVAL,
+        || {
+            server
+                .request(
+                    "textDocument/documentSymbol",
+                    json!({ "textDocument": { "uri": uri } }),
+                    Duration::from_secs(30),
+                )
+                .map(|result| flatten_symbols(&file, &result, &mut cache))
+        },
+        |items: &Vec<Value>| items.is_empty(),
+    )?;
+    Ok(json!({
+        "found": !items.is_empty(),
+        "count": items.len(),
+        "items": items,
+        "client": client,
+    }))
+}
+
+/// 重命名（textDocument/rename）：只把 WorkspaceEdit 翻成可读的 edits，**不写盘**。
+/// 这与读线程对 workspace/applyEdit 一律回 applied=false 是同一个策略：改文件由调用方决定。
+fn tool_rename(args: &Value, sessions: &mut Sessions) -> ToolResult {
+    let (file, line, column) = position_args(args)?;
+    let new_name = args
+        .get("new_name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "缺少 new_name（新名字）".to_string())?;
+    if new_name.is_empty() {
+        return Err("new_name 不能为空".to_string());
+    }
+    let (server, uri) = sessions.server_for(&file)?;
+    let position = to_position(&file, line, column)?;
+    let client = server.name.clone();
+    let result = server
+        .request(
+            "textDocument/rename",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": position,
+                "newName": new_name,
+            }),
+            Duration::from_secs(30),
+        )
+        .map_err(|err| format!("{err}（服务端可能不支持重命名，或该位置不是可重命名的符号）"))?;
+    if result.is_null() {
+        return Ok(json!({
+            "found": false,
+            "editCount": 0,
+            "files": [],
+            "edits": [],
+            "resourceOperations": [],
+            "client": client,
+            "reason": "服务端拒绝了这次重命名（位置不是可重命名符号，或语言不支持）",
+        }));
+    }
+    let mut cache = LineCache::new();
+    let (edits, files, resources) = workspace_edit_parts(&result, &mut cache);
+    Ok(json!({
+        "found": !edits.is_empty() || !resources.is_empty(),
+        "editCount": edits.len(),
+        "files": files,
+        "edits": edits,
+        "resourceOperations": resources,
+        "client": client,
+        "hint": "这些编辑还没有写入磁盘：按 edits 逐条替换（line/column 1-based，column 按字节）",
+    }))
+}
+
+/// 代码动作（textDocument/codeAction）：range 缺省为当前整行；context 带上该文件已送达的诊断，
+/// quickfix 类动作用得着它。只返回动作，不执行 command、不应用 edits。
+fn tool_code_action(args: &Value, sessions: &mut Sessions) -> ToolResult {
+    let (file, line, column) = position_args(args)?;
+    let (server, uri) = sessions.server_for(&file)?;
+    let range = code_action_range(args, &file, line, column)?;
+    let diagnostics = server.pushed_diagnostics(&uri);
+    let client = server.name.clone();
+    let result = server
+        .request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": uri },
+                "range": range,
+                "context": { "diagnostics": diagnostics },
+            }),
+            Duration::from_secs(30),
+        )
+        .map_err(|err| format!("{err}（服务端可能不支持 code action）"))?;
+    let mut cache = LineCache::new();
+    let items = code_action_items(&result, &mut cache);
+    Ok(json!({
+        "found": !items.is_empty(),
+        "count": items.len(),
+        "items": items,
+        "client": client,
+        "hint": "带 needsCommand 的动作需要客户端执行 command；本服务只返回编辑与命令，不执行、不落盘",
+    }))
+}
+
+// -----------------------------------------------------------------------------
+// 符号、工作区编辑与代码动作
+// -----------------------------------------------------------------------------
+
+/// 一次工具调用内按文件缓存行文本。重命名的编辑可能几十上百条、集中在少数文件里，
+/// 逐条重读会让复杂度变成「编辑数 × 文件大小」。
+struct LineCache {
+    lines: HashMap<PathBuf, Vec<String>>,
+}
+
+impl LineCache {
+    fn new() -> Self {
+        Self {
+            lines: HashMap::new(),
+        }
+    }
+
+    /// 0-based 行号 → 行文本；读不到就是空串，列换算会退化成 1。
+    fn line(&mut self, path: &Path, line0: usize) -> String {
+        let lines = self.lines.entry(path.to_path_buf()).or_insert_with(|| {
+            std::fs::read_to_string(path)
+                .map(|text| text.lines().map(str::to_string).collect())
+                .unwrap_or_default()
+        });
+        lines.get(line0).cloned().unwrap_or_default()
+    }
+}
+
+/// LSP range（0-based line、UTF-16 character）→ 1-based 行与字节列。
+fn range_positions(
+    path: &Path,
+    range: Option<&Value>,
+    cache: &mut LineCache,
+) -> (usize, usize, usize, usize) {
+    let start_line = range
+        .and_then(|range| range["start"]["line"].as_u64())
+        .unwrap_or(0) as usize;
+    let start_character = range
+        .and_then(|range| range["start"]["character"].as_u64())
+        .unwrap_or(0) as usize;
+    let end_line = range
+        .and_then(|range| range["end"]["line"].as_u64())
+        .unwrap_or(0) as usize;
+    let end_character = range
+        .and_then(|range| range["end"]["character"].as_u64())
+        .unwrap_or(0) as usize;
+    let start_text = cache.line(path, start_line);
+    let end_text = cache.line(path, end_line);
+    (
+        start_line + 1,
+        column_from_character(&start_text, start_character),
+        end_line + 1,
+        column_from_character(&end_text, end_character),
+    )
+}
+
+/// DocumentSymbol 与 SymbolInformation 都拍平；顶层 depth 为 0。
+fn flatten_symbols(file: &Path, result: &Value, cache: &mut LineCache) -> Vec<Value> {
+    let Some(entries) = result.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        flatten_symbol(entry, file, 0, cache, &mut out);
+    }
+    out
+}
+
+fn flatten_symbol(
+    symbol: &Value,
+    file: &Path,
+    depth: usize,
+    cache: &mut LineCache,
+    out: &mut Vec<Value>,
+) {
+    let name = symbol["name"].as_str().unwrap_or("");
+    let kind = symbol_kind(symbol["kind"].as_u64());
+    // DocumentSymbol 属于当前文件；SymbolInformation 自带 location，可能指向别的文件。
+    let (path, range) = match symbol.get("location") {
+        Some(location) => match location["uri"].as_str().and_then(uri_to_path) {
+            Some(path) => (path, location.get("range").cloned()),
+            None => (file.to_path_buf(), location.get("range").cloned()),
+        },
+        None => (file.to_path_buf(), symbol.get("range").cloned()),
+    };
+    let (line, column, end_line, end_column) = range_positions(&path, range.as_ref(), cache);
+    let text = cache.line(&path, line.saturating_sub(1));
+    out.push(json!({
+        "name": name,
+        "kind": kind,
+        "depth": depth,
+        "line": line,
+        "column": column,
+        "endLine": end_line,
+        "endColumn": end_column,
+        "text": text.trim(),
+    }));
+    if let Some(children) = symbol.get("children").and_then(Value::as_array) {
+        for child in children {
+            flatten_symbol(child, file, depth + 1, cache, out);
+        }
+    }
+}
+
+/// LSP SymbolKind（1..26）→ 稳定的小写英文名，与诊断 severity 的风格一致。
+fn symbol_kind(kind: Option<u64>) -> &'static str {
+    match kind {
+        Some(1) => "file",
+        Some(2) => "module",
+        Some(3) => "namespace",
+        Some(4) => "package",
+        Some(5) => "class",
+        Some(6) => "method",
+        Some(7) => "property",
+        Some(8) => "field",
+        Some(9) => "constructor",
+        Some(10) => "enum",
+        Some(11) => "interface",
+        Some(12) => "function",
+        Some(13) => "variable",
+        Some(14) => "constant",
+        Some(15) => "string",
+        Some(16) => "number",
+        Some(17) => "boolean",
+        Some(18) => "array",
+        Some(19) => "object",
+        Some(20) => "key",
+        Some(21) => "null",
+        Some(22) => "enum_member",
+        Some(23) => "struct",
+        Some(24) => "event",
+        Some(25) => "operator",
+        Some(26) => "type_parameter",
+        _ => "unknown",
+    }
+}
+
+/// WorkspaceEdit → （扁平 edits, 每文件计数, 资源操作）。changes 与 documentChanges 都认。
+fn workspace_edit_parts(
+    edit: &Value,
+    cache: &mut LineCache,
+) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
+    let mut edits = Vec::new();
+    let mut resources = Vec::new();
+    if let Some(changes) = edit.get("changes").and_then(Value::as_object) {
+        for (uri, text_edits) in changes {
+            collect_text_edits(uri, text_edits, cache, &mut edits);
+        }
+    }
+    if let Some(document_changes) = edit.get("documentChanges").and_then(Value::as_array) {
+        for change in document_changes {
+            let text_document = change
+                .get("textDocument")
+                .and_then(|document| document.get("uri"))
+                .and_then(Value::as_str);
+            if let (Some(uri), Some(text_edits)) = (text_document, change.get("edits")) {
+                collect_text_edits(uri, text_edits, cache, &mut edits);
+                continue;
+            }
+            // 其余是建/改名/删文件的资源操作，原样报给调用方，不自行执行。
+            let kind = change.get("kind").and_then(Value::as_str).unwrap_or("");
+            if !kind.is_empty() {
+                resources.push(json!({
+                    "kind": kind,
+                    "uri": change.get("uri").and_then(Value::as_str),
+                    "oldUri": change.get("oldUri").and_then(Value::as_str),
+                    "newUri": change.get("newUri").and_then(Value::as_str),
+                }));
+            }
+        }
+    }
+    edits.sort_by_key(edit_key);
+    let files = edit_files(&edits);
+    (edits, files, resources)
+}
+
+fn edit_key(edit: &Value) -> (String, u64, u64, u64, u64) {
+    (
+        edit["file"].as_str().unwrap_or("").to_string(),
+        edit["line"].as_u64().unwrap_or(0),
+        edit["column"].as_u64().unwrap_or(0),
+        edit["endLine"].as_u64().unwrap_or(0),
+        edit["endColumn"].as_u64().unwrap_or(0),
+    )
+}
+
+fn collect_text_edits(uri: &str, text_edits: &Value, cache: &mut LineCache, out: &mut Vec<Value>) {
+    let Some(path) = uri_to_path(uri) else {
+        return;
+    };
+    let Some(items) = text_edits.as_array() else {
+        return;
+    };
+    for item in items {
+        let (line, column, end_line, end_column) = range_positions(&path, item.get("range"), cache);
+        out.push(json!({
+            "file": path.display().to_string(),
+            "line": line,
+            "column": column,
+            "endLine": end_line,
+            "endColumn": end_column,
+            "newText": item.get("newText").and_then(Value::as_str).unwrap_or(""),
+        }));
+    }
+}
+
+fn edit_files(edits: &[Value]) -> Vec<Value> {
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for edit in edits {
+        if let Some(file) = edit["file"].as_str() {
+            *counts.entry(file.to_string()).or_default() += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .map(|(file, count)| json!({ "file": file, "count": count }))
+        .collect()
+}
+
+/// CodeAction[] / Command[] → 统一 items，三种形态：带编辑、需客户端执行 command、被禁用。
+fn code_action_items(result: &Value, cache: &mut LineCache) -> Vec<Value> {
+    let Some(actions) = result.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for action in actions {
+        let (edits, _files, resources) = match action.get("edit") {
+            Some(edit) => workspace_edit_parts(edit, cache),
+            None => (Vec::new(), Vec::new(), Vec::new()),
+        };
+        let command = action.get("command").map(|command| {
+            json!({
+                "title": command["title"].as_str(),
+                "command": command["command"].as_str(),
+            })
+        });
+        out.push(json!({
+            "title": action["title"].as_str().unwrap_or(""),
+            "kind": action.get("kind").and_then(Value::as_str),
+            "isPreferred": action["isPreferred"].as_bool().unwrap_or(false),
+            "disabled": action
+                .get("disabled")
+                .and_then(|disabled| disabled.get("reason"))
+                .and_then(Value::as_str),
+            "needsCommand": command.is_some(),
+            "command": command,
+            "editCount": edits.len(),
+            "edits": edits,
+            "resourceOperations": resources,
+        }));
+    }
+    out
+}
+
+/// codeAction 的 range：end 缺省到同一行行尾（1-based 字节列 = 行字节数 + 1）。
+fn code_action_range(
+    args: &Value,
+    file: &Path,
+    line: usize,
+    column: usize,
+) -> Result<Value, String> {
+    let end_line = args
+        .get("end_line")
+        .and_then(Value::as_u64)
+        .map(|value| value as usize)
+        .unwrap_or(line);
+    let end_column = match args.get("end_column").and_then(Value::as_u64) {
+        Some(value) => value as usize,
+        None => line_text(file, end_line)
+            .map(|text| text.len() + 1)
+            .unwrap_or(1),
+    };
+    if end_line < 1 || end_column < 1 {
+        return Err("end_line / end_column 必须 >= 1（1-based）".to_string());
+    }
+    let start = to_position(file, line, column)?;
+    let end = to_position(file, end_line, end_column)?;
+    Ok(json!({ "start": start, "end": end }))
 }
 
 /// 诊断：先看 push 缓存，空的再主动 pull（csharp-ls 这类只做 pull）。
@@ -1018,7 +1436,162 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["definition", "references", "hover", "diagnostics"]);
+        assert_eq!(
+            names,
+            [
+                "definition",
+                "references",
+                "hover",
+                "diagnostics",
+                "symbols",
+                "type_definition",
+                "implementation",
+                "rename",
+                "code_action",
+            ]
+        );
+    }
+
+    #[test]
+    fn maps_symbol_kinds() {
+        assert_eq!(symbol_kind(Some(5)), "class");
+        assert_eq!(symbol_kind(Some(12)), "function");
+        assert_eq!(symbol_kind(Some(26)), "type_parameter");
+        assert_eq!(symbol_kind(Some(99)), "unknown");
+        assert_eq!(symbol_kind(None), "unknown");
+    }
+
+    #[test]
+    fn flattens_document_symbols_and_symbol_information() {
+        let file = std::env::temp_dir().join(format!("zedext-symbols-{}.cs", std::process::id()));
+        std::fs::write(&file, "class A { void M() {} }\n").unwrap();
+        let uri = file_uri(&file);
+        let result = json!([
+            {
+                "name": "A",
+                "kind": 5,
+                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 7 } },
+                "selectionRange": { "start": { "line": 0, "character": 6 }, "end": { "line": 0, "character": 7 } },
+                "children": [{
+                    "name": "M",
+                    "kind": 6,
+                    "range": { "start": { "line": 0, "character": 10 }, "end": { "line": 0, "character": 19 } },
+                    "selectionRange": { "start": { "line": 0, "character": 10 }, "end": { "line": 0, "character": 11 } }
+                }]
+            },
+            {
+                "name": "other",
+                "kind": 12,
+                "location": {
+                    "uri": uri,
+                    "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } }
+                }
+            }
+        ]);
+        let mut cache = LineCache::new();
+        let items = flatten_symbols(&file, &result, &mut cache);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0]["name"], "A");
+        assert_eq!(items[0]["kind"], "class");
+        assert_eq!(items[0]["depth"], 0);
+        assert_eq!(items[0]["line"], 1);
+        assert_eq!(items[0]["column"], 1);
+        assert_eq!(items[1]["name"], "M");
+        assert_eq!(items[1]["depth"], 1);
+        assert_eq!(items[1]["column"], 11);
+        assert_eq!(items[2]["name"], "other");
+        assert_eq!(items[2]["kind"], "function");
+        assert_eq!(items[2]["text"], "class A { void M() {} }");
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn collects_workspace_edit_edits_and_resources() {
+        let dir = std::env::temp_dir().join(format!("zedext-edit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.cs");
+        let b = dir.join("b.cs");
+        std::fs::write(&a, "class A {}\n").unwrap();
+        std::fs::write(&b, "class B {}\n").unwrap();
+        let mut changes = serde_json::Map::new();
+        changes.insert(
+            file_uri(&a),
+            json!([{ "range": { "start": { "line": 0, "character": 6 }, "end": { "line": 0, "character": 7 } }, "newText": "X" }]),
+        );
+        let edit = json!({
+            "changes": Value::Object(changes),
+            "documentChanges": [
+                {
+                    "textDocument": { "uri": file_uri(&b), "version": 2 },
+                    "edits": [{ "range": { "start": { "line": 0, "character": 6 }, "end": { "line": 0, "character": 7 } }, "newText": "Y" }]
+                },
+                { "kind": "create", "uri": file_uri(&dir.join("c.cs")) }
+            ]
+        });
+        let mut cache = LineCache::new();
+        let (edits, files, resources) = workspace_edit_parts(&edit, &mut cache);
+        assert_eq!(edits.len(), 2);
+        assert_eq!(edits[0]["file"], a.display().to_string());
+        assert_eq!(edits[0]["line"], 1);
+        assert_eq!(edits[0]["column"], 7);
+        assert_eq!(edits[0]["endColumn"], 8);
+        assert_eq!(edits[0]["newText"], "X");
+        assert_eq!(edits[1]["file"], b.display().to_string());
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0]["count"], 1);
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0]["kind"], "create");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_code_action_edit_command_and_disabled() {
+        let dir = std::env::temp_dir().join(format!("zedext-code-action-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.cs");
+        std::fs::write(&file, "class A {}\n").unwrap();
+        let mut changes = serde_json::Map::new();
+        changes.insert(
+            file_uri(&file),
+            json!([{ "range": { "start": { "line": 0, "character": 6 }, "end": { "line": 0, "character": 7 } }, "newText": "B" }]),
+        );
+        let result = json!([
+            {
+                "title": "Rename to B",
+                "kind": "quickfix",
+                "isPreferred": true,
+                "edit": { "changes": Value::Object(changes) }
+            },
+            { "title": "Run", "command": { "title": "Run", "command": "fake.run" } },
+            { "title": "Off", "disabled": { "reason": "unsupported" } }
+        ]);
+        let mut cache = LineCache::new();
+        let items = code_action_items(&result, &mut cache);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0]["editCount"], 1);
+        assert_eq!(items[0]["edits"][0]["newText"], "B");
+        assert_eq!(items[0]["isPreferred"], true);
+        assert_eq!(items[1]["needsCommand"], true);
+        assert_eq!(items[1]["command"]["command"], "fake.run");
+        assert_eq!(items[2]["disabled"], "unsupported");
+        assert_eq!(items[2]["needsCommand"], false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn code_action_range_defaults_to_line_end() {
+        let file = std::env::temp_dir().join(format!("zedext-range-{}.cs", std::process::id()));
+        std::fs::write(&file, "class A {}\n").unwrap();
+        let range = code_action_range(&json!({}), &file, 1, 1).unwrap();
+        assert_eq!(range["start"]["line"], 0);
+        assert_eq!(range["start"]["character"], 0);
+        assert_eq!(range["end"]["line"], 0);
+        assert_eq!(range["end"]["character"], 10);
+        let range =
+            code_action_range(&json!({ "end_line": 1, "end_column": 7 }), &file, 1, 1).unwrap();
+        assert_eq!(range["end"]["character"], 6);
+        assert!(code_action_range(&json!({ "end_line": 0 }), &file, 1, 1).is_err());
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

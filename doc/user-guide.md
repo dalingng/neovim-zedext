@@ -527,8 +527,9 @@ $ zedext mcp --data-dir ~/.local/share/nvim/zedext
 }
 ```
 
-四个工具，参数统一 `{ file, line, column }`（1-based，`column` 按字节；`diagnostics` 只要
-`file`）：
+九个工具。位置类参数统一 `{ file, line, column }`（1-based，`column` 按字节）；
+`symbols` / `diagnostics` 只要 `file`，`rename` 多一个 `new_name`，`code_action` 可用
+`end_line` / `end_column` 把范围扩到多行（缺省只到当前行行尾）：
 
 | 工具 | 调用的 LSP 请求 |
 |---|---|
@@ -536,12 +537,20 @@ $ zedext mcp --data-dir ~/.local/share/nvim/zedext
 | `references` | `textDocument/references`（含声明本身） |
 | `hover` | `textDocument/hover` |
 | `diagnostics` | `textDocument/diagnostic`（主动 pull；push 型服务端读已送达缓存） |
+| `symbols` | `textDocument/documentSymbol`（DocumentSymbol 层级与 SymbolInformation 扁平都收） |
+| `type_definition` | `textDocument/typeDefinition` |
+| `implementation` | `textDocument/implementation` |
+| `rename` | `textDocument/rename`（只返回跨文件 edits，**不落盘**） |
+| `code_action` | `textDocument/codeAction`（返回 edits / `needsCommand` / `disabled`，不执行） |
 
 - **帧格式**：MCP stdio transport 是**每行一个 JSON**（JSON-lines），不是 LSP 的
   `Content-Length` 头；写入只按 JSON-lines，读取两种都接受。
 - 语言服务器按「客户端 + 项目根」懒启动并复用；stdin EOF 时关掉所有子进程再退出。
-- `definition` / `references` / `hover` 冷启动首查为空时最多等 3 s 重试（2 次，间隔 1.5 s）；
-  `diagnostics` 有 30 s 预算（先读 `publishDiagnostics` 缓存，空才主动 pull）。
+- `definition` / `references` / `hover` / `symbols` / `type_definition` /
+  `implementation` 冷启动首查为空时最多等 3 s 重试（2 次，间隔 1.5 s）；`diagnostics` 有
+  30 s 预算（先读 `publishDiagnostics` 缓存，空才主动 pull）；`rename` / `code_action` 不重试。
+- **写操作不落盘**：`rename` / `code_action` 只返回 edits（行列 1-based、列按字节）与命令标记，
+  改不改文件由调用方决定；服务端的 `workspace/applyEdit` 一律回 `applied: false`。
 - 扩展没装时会给出两条出路：装到当前 `--data-dir`，或把 `--data-dir` 指向 Neovim 侧的
   `stdpath("data")/zedext`。
 

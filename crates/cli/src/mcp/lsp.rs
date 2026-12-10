@@ -144,7 +144,26 @@ impl Server {
                     "synchronization": { "dynamicRegistration": false, "didSave": false },
                     "definition": { "dynamicRegistration": false },
                     "references": { "dynamicRegistration": false },
+                    "typeDefinition": { "dynamicRegistration": false },
+                    "implementation": { "dynamicRegistration": false },
                     "hover": { "dynamicRegistration": false, "contentFormat": ["markdown", "plaintext"] },
+                    "documentSymbol": { "dynamicRegistration": false, "hierarchicalDocumentSymbolSupport": true },
+                    "rename": { "dynamicRegistration": false, "prepareSupport": false },
+                    "codeAction": {
+                        "dynamicRegistration": false,
+                        "codeActionLiteralSupport": {
+                            "codeActionKind": {
+                                "valueSet": [
+                                    "quickfix", "refactor", "source",
+                                    "refactor.extract", "refactor.inline", "refactor.rewrite",
+                                    "source.organizeImports"
+                                ]
+                            }
+                        },
+                        "isPreferredSupport": true,
+                        "disabledSupport": true,
+                        "dataSupport": true
+                    },
                     "diagnostic": { "dynamicRegistration": true, "relatedDocumentSupport": false }
                 },
                 "workspace": { "configuration": true, "workspaceFolders": true }

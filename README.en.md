@@ -252,8 +252,9 @@ migration hint on stderr; `zedext --help` only shows `plugin`.
 ## For agents: MCP (`zedext mcp`)
 
 `zedext mcp` starts a stdio MCP server that hands the language server's semantic capabilities
-(definition / references / hover / diagnostics) to an agent. **The agent does not need Neovim**: it shares
-the same `zedext` and the same extension directory as the plugin.
+(definition / references / hover / diagnostics / symbols / go-to-implementation / rename /
+code actions) to an agent. **The agent does not need Neovim**: it shares the same `zedext` and the
+same extension directory as the plugin.
 
 There is only one precondition: install the extension as described above and make
 `zedext plugin check <id>` pass (the LSP binary is on `PATH`, the extension resolves to a command); point
@@ -279,8 +280,9 @@ zedext mcp --help                   # self-check after installing
 }
 ```
 
-Four tools, all taking `{ file, line, column }` (1-based; `column` is in bytes; `diagnostics` only needs
-`file`):
+Nine tools. Position-based tools take `{ file, line, column }` (1-based; `column` is in bytes);
+`symbols` / `diagnostics` only need `file`, `rename` adds `new_name`, and `code_action` accepts
+`end_line` / `end_column` to widen the range (by default it stops at the end of the current line):
 
 | Tool | LSP request it makes |
 |---|---|
@@ -288,6 +290,15 @@ Four tools, all taking `{ file, line, column }` (1-based; `column` is in bytes; 
 | `references` | `textDocument/references` (including the declaration itself) |
 | `hover` | `textDocument/hover` |
 | `diagnostics` | `textDocument/diagnostic` (active pull; for push-style servers it reads the delivered cache) |
+| `symbols` | `textDocument/documentSymbol` |
+| `type_definition` | `textDocument/typeDefinition` |
+| `implementation` | `textDocument/implementation` |
+| `rename` | `textDocument/rename` (returns cross-file edits only, never writes to disk) |
+| `code_action` | `textDocument/codeAction` (edits / needsCommand / disabled; never executes) |
+
+**Write operations never touch disk**: `rename` / `code_action` return edits and command markers
+only; applying them is the caller's job, and the server always answers `workspace/applyEdit` with
+`applied: false`.
 
 **Framing**: MCP's stdio transport is **one JSON per line** (JSON-lines), not LSP's `Content-Length`
 headers. Writes are JSON-lines only; reads accept both (see "MCP measured locally").

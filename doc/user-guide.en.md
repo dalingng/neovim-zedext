@@ -579,9 +579,10 @@ falls back to the stale cache with a hint instead of failing hard). The `--json`
 
 ## MCP: for agents
 
-`zedext mcp` starts a stdio MCP server that exposes LSP definition / references / hover /
-diagnostics to agents, **no Neovim needed**. Prerequisites: the extension is installed,
-`zedext plugin check <id>` passes, `--data-dir` points at the right place.
+`zedext mcp` starts a stdio MCP server that exposes the language server's definition / references /
+hover / diagnostics / symbol / go-to-implementation / rename / code-action capabilities to agents,
+**no Neovim needed**. Prerequisites: the extension is installed, `zedext plugin check <id>` passes,
+`--data-dir` points at the right place.
 
 ```console
 $ zedext mcp --help
@@ -601,8 +602,9 @@ Client configuration (standard `mcpServers` shape):
 }
 ```
 
-Four tools, all taking `{ file, line, column }` (1-based, `column` in bytes; `diagnostics` only
-needs `file`):
+Nine tools. Position-based tools take `{ file, line, column }` (1-based, `column` in bytes);
+`symbols` / `diagnostics` only need `file`, `rename` adds `new_name`, and `code_action` accepts
+`end_line` / `end_column` to widen the range (by default it stops at the end of the current line):
 
 | tool | LSP request it calls |
 |---|---|
@@ -610,14 +612,23 @@ needs `file`):
 | `references` | `textDocument/references` (including the declaration itself) |
 | `hover` | `textDocument/hover` |
 | `diagnostics` | `textDocument/diagnostic` (pull; push-style servers read the delivered cache) |
+| `symbols` | `textDocument/documentSymbol` (both hierarchical DocumentSymbol and flat SymbolInformation) |
+| `type_definition` | `textDocument/typeDefinition` |
+| `implementation` | `textDocument/implementation` |
+| `rename` | `textDocument/rename` (returns cross-file edits only, **never writes to disk**) |
+| `code_action` | `textDocument/codeAction` (returns edits / `needsCommand` / `disabled`, never executes) |
 
 - **Frame format**: the MCP stdio transport is **one JSON per line** (JSON-lines), not LSP's
   `Content-Length` header; we write JSON-lines only and accept both when reading.
 - Language servers are started lazily per "client + project root" and reused; on stdin EOF all
   child processes are closed before exiting.
-- `definition` / `references` / `hover` wait up to 3 s and retry when the first query on a cold
-  server is empty (2 attempts, 1.5 s apart); `diagnostics` has a 30 s budget (read the
-  `publishDiagnostics` cache first, pull only if empty).
+- `definition` / `references` / `hover` / `symbols` / `type_definition` / `implementation`
+  wait up to 3 s and retry when the first query on a cold server is empty (2 attempts, 1.5 s
+  apart); `diagnostics` has a 30 s budget (read the `publishDiagnostics` cache first, pull only if
+  empty); `rename` / `code_action` do not retry.
+- **Write operations never touch disk**: `rename` / `code_action` return edits (1-based line, byte
+  column) and command markers only; applying them is the caller's job, and the server always
+  answers `workspace/applyEdit` with `applied: false`.
 - When the extension is missing it offers two ways out: install into the current `--data-dir`, or
   point `--data-dir` at the Neovim side `stdpath("data")/zedext`.
 

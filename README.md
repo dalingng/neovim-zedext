@@ -219,8 +219,9 @@ snippets (44)
 
 ## 给 agent 用：MCP（`zedext mcp`）
 
-`zedext mcp` 起一个 stdio MCP server，把语言服务器的语义能力（定义 / 引用 / 悬浮 / 诊断）
-交给 agent。**agent 不需要 Neovim**：它和插件共用同一个 `zedext` 与同一份扩展安装目录。
+`zedext mcp` 起一个 stdio MCP server，把语言服务器的语义能力（定义 / 引用 / 悬浮 / 诊断 /
+符号 / 跳实现 / 重命名 / 代码动作）交给 agent。**agent 不需要 Neovim**：它和插件共用同一个
+`zedext` 与同一份扩展安装目录。
 
 前置条件只有一条：先按上一节把扩展装好、`zedext plugin check <id>` 通过（LSP 二进制在 `PATH`
 里、扩展能解析出命令）；`--data-dir` 指向装着扩展的那份目录。
@@ -245,7 +246,9 @@ zedext mcp --help                   # 装好的自检
 }
 ```
 
-四个工具，参数统一 `{ file, line, column }`（1-based，`column` 按字节；`diagnostics` 只要 `file`）：
+九个工具。位置类参数统一 `{ file, line, column }`（1-based，`column` 按字节）；`symbols` /
+`diagnostics` 只要 `file`，`rename` 多一个 `new_name`，`code_action` 可用 `end_line` /
+`end_column` 扩到多行（缺省到当前行行尾）：
 
 | 工具 | 调用的 LSP 请求 |
 |---|---|
@@ -253,6 +256,14 @@ zedext mcp --help                   # 装好的自检
 | `references` | `textDocument/references`（含声明本身） |
 | `hover` | `textDocument/hover` |
 | `diagnostics` | `textDocument/diagnostic`（主动 pull；push 型服务端读已送达的缓存） |
+| `symbols` | `textDocument/documentSymbol` |
+| `type_definition` | `textDocument/typeDefinition` |
+| `implementation` | `textDocument/implementation` |
+| `rename` | `textDocument/rename`（只返回跨文件 edits，不落盘） |
+| `code_action` | `textDocument/codeAction`（edits / needsCommand / disabled，不执行） |
+
+**写操作不落盘**：`rename` / `code_action` 只返回 edits 与命令标记，改文件由调用方决定；
+服务端的 `workspace/applyEdit` 一律回 `applied: false`。
 
 **帧格式**：MCP 的 stdio transport 是**每行一个 JSON**（JSON-lines），不是 LSP 的
 `Content-Length` 头——写入只按 JSON-lines，读取两种都接受（见「MCP 实测记录」）。

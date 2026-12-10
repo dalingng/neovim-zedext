@@ -4,8 +4,9 @@
 // 只做两件事：
 //   1. 把收到的每一条文档同步通知按行追加到日志文件（`method version=<n> length=<字节数>`），
 //      测试断言帧序列与文本长度，而不是「工具没报错」；
-//   2. 对 initialize / definition / references / hover / diagnostic 回一个非空结果，
-//      让四个工具都能走完整链路（冷启动重试只在结果为空时触发，非空就不拖时间）。
+//   2. 对 initialize 与九个语义请求（definition / references / hover / diagnostic /
+//      documentSymbol / typeDefinition / implementation / rename / codeAction）回非空结果，
+//      让每个工具都能走完整链路（冷启动重试只在结果为空时触发，非空就不拖时间）。
 //
 // 用法：node fake_lsp.js <日志文件>
 // 只用 Node 内置模块，不引依赖；ubuntu / macos runner 都预装 node。
@@ -35,12 +36,12 @@ function result(id, value) {
   send({ jsonrpc: '2.0', id, result: value });
 }
 
-const ONE_LOCATION = (uri) => [
-  {
-    uri,
-    range: { start: { line: 0, character: 0 }, end: { line: 0, character: 4 } },
-  },
-];
+const LINE_RANGE = {
+  start: { line: 0, character: 0 },
+  end: { line: 0, character: 4 },
+};
+
+const ONE_LOCATION = (uri) => [{ uri, range: LINE_RANGE }];
 
 const SYNC = new Set(['textDocument/didOpen', 'textDocument/didChange', 'textDocument/didClose']);
 
@@ -60,6 +61,11 @@ function handle(message) {
           textDocumentSync: 1,
           definitionProvider: true,
           referencesProvider: true,
+          typeDefinitionProvider: true,
+          implementationProvider: true,
+          documentSymbolProvider: true,
+          renameProvider: true,
+          codeActionProvider: { codeActionKinds: ['quickfix', 'refactor'] },
           hoverProvider: true,
           diagnosticProvider: { interFileDependencies: false, workspaceDiagnostics: false },
         },
@@ -86,7 +92,52 @@ function handle(message) {
 
     case 'textDocument/definition':
     case 'textDocument/references':
+    case 'textDocument/typeDefinition':
+    case 'textDocument/implementation':
       result(id, ONE_LOCATION((params.textDocument || {}).uri));
+      return;
+
+    case 'textDocument/documentSymbol':
+      result(id, [
+        {
+          name: 'Top',
+          kind: 5,
+          range: LINE_RANGE,
+          selectionRange: LINE_RANGE,
+          children: [{ name: 'Inner', kind: 6, range: LINE_RANGE, selectionRange: LINE_RANGE }],
+        },
+        { name: 'Other', kind: 12, range: LINE_RANGE, selectionRange: LINE_RANGE },
+      ]);
+      return;
+
+    case 'textDocument/rename':
+      result(id, {
+        changes: {
+          [(params.textDocument || {}).uri]: [{ range: LINE_RANGE, newText: params.newName || 'renamed' }],
+        },
+        documentChanges: [
+          {
+            textDocument: { uri: (params.textDocument || {}).uri, version: 1 },
+            edits: [{ range: LINE_RANGE, newText: 'second' }],
+          },
+        ],
+      });
+      return;
+
+    case 'textDocument/codeAction':
+      result(id, [
+        {
+          title: 'Fake quickfix',
+          kind: 'quickfix',
+          isPreferred: true,
+          edit: {
+            changes: {
+              [(params.textDocument || {}).uri]: [{ range: LINE_RANGE, newText: 'fixed' }],
+            },
+          },
+        },
+        { title: 'Fake command', command: { title: 'Fake command', command: 'fake.run' } },
+      ]);
       return;
 
     case 'textDocument/hover':

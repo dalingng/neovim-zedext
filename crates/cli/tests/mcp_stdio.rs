@@ -127,14 +127,20 @@ fn query_requests(log: &Path) -> Vec<String> {
         .collect()
 }
 
+/// 位置类工具的统一调用；`rename` 额外带上 `new_name`。
 fn tool_call(mcp: &mut Mcp, id: u64, name: &str, file: &Path) -> Value {
+    let mut arguments = json!({
+        "file": file.to_str().expect("路径"),
+        "line": 1,
+        "column": 1,
+    });
+    if name == "rename" {
+        arguments["new_name"] = json!("renamed");
+    }
     mcp.call(
         id,
         "tools/call",
-        json!({
-            "name": name,
-            "arguments": { "file": file.to_str().expect("路径"), "line": 1, "column": 1 },
-        }),
+        json!({ "name": name, "arguments": arguments }),
     )
 }
 
@@ -153,7 +159,20 @@ fn handshake_lists_tools_and_exits_cleanly_on_eof() {
         .iter()
         .map(|tool| tool["name"].as_str().expect("name"))
         .collect();
-    assert_eq!(names, ["definition", "references", "hover", "diagnostics"]);
+    assert_eq!(
+        names,
+        [
+            "definition",
+            "references",
+            "hover",
+            "diagnostics",
+            "symbols",
+            "type_definition",
+            "implementation",
+            "rename",
+            "code_action",
+        ]
+    );
 
     assert_eq!(mcp.close(), 0, "stdin EOF 应当干净退出");
 }
@@ -298,11 +317,21 @@ fn didchange_follows_content_for_every_tool() {
         sync_frames(&log)
     );
 
-    // 四个工具走同一条 ensure_open 路径：每改一次内容，version 加一、长度跟着变。
+    // 九个工具走同一条 ensure_open 路径：每改一次内容，version 加一、长度跟着变。
     let mut expected = vec!["didOpen version=1 length=13".to_string()];
-    for (index, name) in ["definition", "references", "hover", "diagnostics"]
-        .iter()
-        .enumerate()
+    for (index, name) in [
+        "definition",
+        "references",
+        "hover",
+        "diagnostics",
+        "symbols",
+        "type_definition",
+        "implementation",
+        "rename",
+        "code_action",
+    ]
+    .iter()
+    .enumerate()
     {
         let text = format!("fn main() {{}}\n// {name}\n");
         std::fs::write(&file, &text).expect("改源文件");
@@ -315,6 +344,76 @@ fn didchange_follows_content_for_every_tool() {
         ));
         assert_eq!(sync_frames(&log), expected, "{name} 的帧序列不对");
     }
+    assert_eq!(mcp.close(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn new_tools_return_machine_readable_results_without_writing_files() {
+    let dir = workdir("new-tools");
+    let file = dir.join("main.cs");
+    std::fs::write(&file, "class A {}\n").unwrap();
+    let log = dir.join("lsp.log");
+    let mut mcp = Mcp::start_with(&["--lsp", &fake_lsp_cmd(&log)]);
+    mcp.call(1, "initialize", json!({ "protocolVersion": "2025-06-18" }));
+
+    // symbols：两个顶层符号 + 一个嵌套符号，depth 保留层级。
+    let reply = tool_call(&mut mcp, 2, "symbols", &file);
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let payload: Value = serde_json::from_str(
+        reply["result"]["content"][0]["text"]
+            .as_str()
+            .expect("text"),
+    )
+    .expect("symbols 结果是 JSON");
+    assert_eq!(payload["found"], true);
+    assert_eq!(payload["count"], 3);
+    assert_eq!(payload["items"][1]["depth"], 1);
+
+    // 跳类型定义与实现：和 definition 同一条位置链路。
+    for (id, name) in [(3u64, "type_definition"), (4u64, "implementation")] {
+        let reply = tool_call(&mut mcp, id, name, &file);
+        assert_eq!(reply["result"]["isError"], false, "{name}: {reply}");
+        let payload: Value = serde_json::from_str(
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .expect("text"),
+        )
+        .expect("JSON");
+        assert_eq!(payload["found"], true, "{name}: {payload}");
+    }
+
+    // rename：返回编辑，但不许改磁盘上的文件。
+    let before = std::fs::read_to_string(&file).unwrap();
+    let reply = tool_call(&mut mcp, 5, "rename", &file);
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let payload: Value = serde_json::from_str(
+        reply["result"]["content"][0]["text"]
+            .as_str()
+            .expect("text"),
+    )
+    .expect("rename 结果是 JSON");
+    assert_eq!(payload["editCount"], 2, "{payload}");
+    assert_eq!(payload["files"][0]["count"], 2);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        before,
+        "rename 不许落盘"
+    );
+
+    // code_action：一条带编辑的 quickfix、一条需要客户端执行 command。
+    let reply = tool_call(&mut mcp, 6, "code_action", &file);
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let payload: Value = serde_json::from_str(
+        reply["result"]["content"][0]["text"]
+            .as_str()
+            .expect("text"),
+    )
+    .expect("code_action 结果是 JSON");
+    assert_eq!(payload["count"], 2, "{payload}");
+    assert_eq!(payload["items"][0]["editCount"], 1);
+    assert_eq!(payload["items"][1]["needsCommand"], true);
+
     assert_eq!(mcp.close(), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }

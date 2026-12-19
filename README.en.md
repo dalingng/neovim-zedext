@@ -546,7 +546,7 @@ require("zedext").setup({
 | `yaml_ls` | `yaml-language-server --stdio` | yaml | `.git` |
 | `jsonls` | `vscode-json-language-server --stdio` | json / jsonc | `.git` |
 | `cssls` | `vscode-css-language-server --stdio` | css / less | `.git` |
-| `some_sass` | `some-sass-language-server --stdio` | scss | `.git` |
+| `some_sass` | `some-sass-language-server --stdio` | scss / sass | `.git` |
 | `clangd` | `clangd` | c / cpp | `compile_commands.json`, `compile_flags.txt`, `CMakeLists.txt`, `.clangd`, `.git` |
 | `bashls` | `bash-language-server start` | sh | `.git` |
 | `basedpyright` | `basedpyright-langserver --stdio` (falls back to `pyright-langserver --stdio`) | python | `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt`, `pyrightconfig.json`, `.git` |
@@ -566,11 +566,14 @@ require("zedext").setup({
 - `tailwindcss` only warns when the project **actually uses** it: a root
   `tailwind.config.{js,cjs,mjs,ts}`, or `tailwindcss` in the root `package.json`'s `dependencies` /
   `devDependencies`. Projects without that signal (plain Vue projects included) are not bothered.
-- `scss` goes to `some_sass`: Zed's scss extension declares two servers, and the default one
-  (`scss-lsp`) actually wraps `vscode-css-language-server`; the second (`some-sass-lsp`) is the real
-  some-sass server. Install it with `npm i -g some-sass-language-server`; `.css` / `.less` stay on
-  `cssls`; `.sass` gets no native preset (Zed has no default server for it either, so the
-  extension path keeps running `zedext-scss`). To override the command:
+- `scss` / `sass` (indented syntax) goes to `some_sass`: Zed's scss extension declares two
+  servers, and the default one (`scss-lsp`) actually wraps `vscode-css-language-server`; the second
+  (`some-sass-lsp`) is the real some-sass server. Install it with
+  `npm i -g some-sass-language-server`; `.css` / `.less` stay on `cssls`.
+  The preset ships `settings = { somesass = {} }`: the server asks for that configuration during
+  initialization, and when Neovim answers null for an unconfigured section it skips the workspace
+  scan, leaving cross-file jumps (`gd` / `grr`) to variables and mixins via `@use` / `@forward`
+  empty. To override the command:
   `setup({ native = { scss = { cmd = { "/opt/some-sass-language-server", "--stdio" } } } })`
   (keyed by filetype, which lands on the `some_sass` preset).
 - `vue_ls` missing `typescript` (tsdk) still skips quietly as described above, with no warning; the

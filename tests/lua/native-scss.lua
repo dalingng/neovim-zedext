@@ -1,11 +1,11 @@
--- #89：`.scss` 默认由 some_sass 预设接管。
+-- #89：`.scss` / `.sass` 默认由 some_sass 预设接管。
 -- 现场：Zed 的 zed-scss 扩展声明了两个 server——默认的 `scss-lsp` 实际包的是
 -- vscode-css-language-server，第二个 `some-sass-lsp` 才是 some-sass-language-server，而 CLI
 -- 只取第一个、没有选的入口（那一半在 `crates/cli` 里，`--server` 已补）。这里钉 Lua 侧：
--- ① 预设字段（命令 / filetype / 找根标记 / hint）与 some-sass 的启动方式一致；
--- ② cssls 不再认领 scss，`.css` / `.less` 仍归它，`.sass` 不挂（与 Zed 一致，不扩大范围）；
--- ③ 真起一个假 LSP：`.scss` attach 到的客户端名是 some_sass，attach 后 zedext 的 buffer
---    键位照旧装上（与 cssls 那套没有区别）；
+-- ① 预设字段（命令 / filetype / settings / 找根标记 / hint）与 some-sass 的启动方式一致；
+-- ② cssls 不再认领 scss / sass，`.css` / `.less` 仍归它；
+-- ③ 真起一个假 LSP：`.scss` / `.sass` attach 到的客户端名是 some_sass，attach 后 zedext 的
+--    buffer 键位照旧装上（与 cssls 那套没有区别）；
 -- ④ 没装 some-sass-language-server 时只记 missing、不抢 cssls，按文件提示一句安装命令。
 -- 跑法：nvim --headless -u NONE -l tests/lua/native-scss.lua
 local root = vim.fn.getcwd()
@@ -68,8 +68,8 @@ check(
   vim.inspect(preset.cmd)
 )
 check(
-  "some_sass 只认 scss（.sass 不挂，与 Zed 一致）",
-  vim.deep_equal(preset.filetypes, { "scss" }),
+  "some_sass 认 scss 与 sass（两种语法都支持）",
+  vim.deep_equal(preset.filetypes, { "scss", "sass" }),
   vim.inspect(preset.filetypes)
 )
 check(
@@ -81,6 +81,11 @@ check(
   "some_sass 的 hint 是 npm 安装命令",
   preset.hint == "npm i -g some-sass-language-server",
   vim.inspect(preset.hint)
+)
+check(
+  "some_sass 带 somesass 空配置（没有它服务器不扫工作区，跨文件跳转全空）",
+  type(preset.settings) == "table" and type(preset.settings.somesass) == "table",
+  vim.inspect(preset.settings)
 )
 check(
   "cssls 不再认领 scss（交给 some_sass）",
@@ -105,12 +110,12 @@ check(
   tostring(native.preset_for("less"))
 )
 check(
-  "preset_for('sass') 没有预设",
-  native.preset_for("sass") == nil,
+  "preset_for('sass') 也是 some_sass（缩进语法同样走它）",
+  native.preset_for("sass") == "some_sass",
   tostring(native.preset_for("sass"))
 )
 
--- ③ 真 attach：起一个假 LSP，`.scss` 的客户端名必须是 some_sass。
+-- ③ 真 attach：起一个假 LSP，`.scss` / `.sass` 的客户端名必须是 some_sass。
 local node = vim.fn.exepath("node")
 check("node 在 PATH（假 LSP 需要）", node ~= "", "node=" .. node)
 local fake_lsp = write_exe(vim.fs.joinpath(scratch, "lsp", "some-sass-language-server"), {
@@ -142,8 +147,9 @@ check(
   vim.inspect(native.state)
 )
 check(
-  "vim.lsp.config.some_sass 的 filetypes 只有 scss",
-  vim.lsp.config.some_sass ~= nil and vim.deep_equal(vim.lsp.config.some_sass.filetypes, { "scss" }),
+  "vim.lsp.config.some_sass 的 filetypes 认 scss 与 sass",
+  vim.lsp.config.some_sass ~= nil
+    and vim.deep_equal(vim.lsp.config.some_sass.filetypes, { "scss", "sass" }),
   vim.lsp.config.some_sass and vim.inspect(vim.lsp.config.some_sass.filetypes)
 )
 
@@ -213,14 +219,12 @@ check(
   end, vim.lsp.get_clients({ bufnr = css_buf })))
 )
 local sass_buf = open_ft("app.sass", "sass")
-vim.wait(800, function()
-  return false
-end, 20)
+local sass_clients = wait_client(sass_buf, "some_sass")
 check(
-  ".sass 不挂任何原生客户端",
-  #vim.lsp.get_clients({ bufnr = sass_buf }) == 0,
+  ".sass attach 到 some_sass 且 initialized=true",
+  #sass_clients == 1 and sass_clients[1].initialized == true,
   vim.inspect(vim.tbl_map(function(client)
-    return client.name
+    return { name = client.name, initialized = client.initialized }
   end, vim.lsp.get_clients({ bufnr = sass_buf })))
 )
 

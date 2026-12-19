@@ -1101,7 +1101,7 @@ automatically, and a client you already configured yourself is never overwritten
 | `yaml_ls` | `yaml-language-server --stdio` | `yaml` |
 | `jsonls` | `vscode-json-language-server --stdio` | `json` / `jsonc` |
 | `cssls` | `vscode-css-language-server --stdio` | `css` / `less` |
-| `some_sass` | `some-sass-language-server --stdio` | `scss` |
+| `some_sass` | `some-sass-language-server --stdio` | `scss` / `sass` |
 | `clangd` | `clangd` | `c` / `cpp` |
 | `bashls` | `bash-language-server start` | `sh` |
 | `basedpyright` | `basedpyright-langserver --stdio` (falls back to `pyright-langserver`) | `python` |
@@ -1130,11 +1130,13 @@ buffer.
 - `tailwindcss` only warns when the project **actually uses** it: a root
   `tailwind.config.{js,cjs,mjs,ts}`, or `tailwindcss` in the root `package.json`'s `dependencies` /
   `devDependencies`. Projects without that signal (plain Vue projects included) are not bothered.
-- `scss` goes to `some_sass`: Zed's scss extension declares two servers, and the default one
-  (`scss-lsp`) actually wraps `vscode-css-language-server`; the second (`some-sass-lsp`) is the real
-  some-sass server. Install it with `npm i -g some-sass-language-server`; `.css` / `.less` stay on
-  `cssls`; `.sass` gets no native preset (Zed has no default server for it either, so the
-  extension path keeps running `zedext-scss`).
+- `scss` / `sass` (indented syntax) goes to `some_sass`: Zed's scss extension declares two
+  servers, and the default one (`scss-lsp`) actually wraps `vscode-css-language-server`; the second
+  (`some-sass-lsp`) is the real some-sass server. Install it with
+  `npm i -g some-sass-language-server`; `.css` / `.less` stay on `cssls`. The preset ships
+  `settings = { somesass = {} }`: the server asks for that configuration during initialization,
+  and when Neovim answers null for an unconfigured section it skips the workspace scan, leaving
+  cross-file jumps (`gd` / `grr`) to variables and mixins via `@use` / `@forward` empty.
 - `vue_ls` missing `typescript` (tsdk) still skips quietly as described above, with no warning; the
   `native=` line of `:checkhealth zedext` and `:ZedExt info` remain the full list (enabled / missing
   command / your own config).

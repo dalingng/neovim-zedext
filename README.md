@@ -88,7 +88,9 @@ ruby           Ruby             parsable        0.16.22    ruby-lsp             
 sql            SQL              language-only   1.1.8      -                     -
 toml           TOML             parsable        1.1.0      taplo                 /home/dng/.local/bin/taplo
 `?` = 命令由扩展 wasm 决定，本命令静态判不了，跑 `zedext plugin check <id>` 看结果
-`-` = 扩展没声明要 LSP；`✗` = 声明了二进制但扩展目录和 PATH 里都没有
+`-` = 扩展没声明要 LSP；`✗` = 按 manifest 的 server 键当二进制名没找到
+`needs LSP` 与 `✗` 都是静态推断（manifest 没有二进制字段，server 键只是社区惯例）：
+`✗` 不代表这扩展用不了，真命令由 wasm 决定，跑 `zedext plugin check <id>` 看结果
 ```
 
 - 只列**这个 data-dir 里真的装着的**扩展（`installed` 是版本号），一条没装就是空表；
@@ -98,9 +100,10 @@ toml           TOML             parsable        1.1.0      taplo                
 - `needs LSP` 取扩展 `[language_servers.<name>]` 的键（与它声明的语言同名时给 `-`，那种情况只有
   `check` 跑一次解析才拿得到真名字）；
 - `本机` 与 `resolve` / `check` 走同一份解析：先找 `<扩展安装目录>/<二进制名>`（扩展自己下载二进制的
-  落点），没有再按 basename 回退 `PATH`，命中就打印绝对路径；`✗` = 有二进制名但两处都没有；`?` = 命令由
-  扩展 wasm 决定（如 `neocmake` 的键 `cmake`），静态判不了，得跑 `zedext plugin check <id>`；`-` =
-  扩展没声明 server（纯语法），不涉及 LSP。表格下面那行就是这份图例（这条命令不下载任何东西）；
+  落点），没有再按 basename 回退 `PATH`，命中就打印绝对路径；`✗` = 按静态推断的二进制名两处都没有找着（**不代表扩展用不了**，真名跑
+  `check` 才知道）；`?` = 命令由扩展 wasm 决定（如 `neocmake` 的键 `cmake`），静态判不了，得跑
+  `zedext plugin check <id>`；`-` = 扩展没声明 server（纯语法），不涉及 LSP。表格下面那几行就是这份
+  图例（这条命令不下载任何东西）；
 - `--json` 给插件和脚本用：字段集固定（`id` / `name` / `version` / `abi` / `archive_sha256` /
   `status` / `capabilities` / `language_servers` / `needs_lsp_binary` / `known_limits` /
   `host_imports` / `filetypes` / `installed` / `lsp{binary,path,required}`），取不到的给
@@ -155,6 +158,10 @@ $ zedext plugin check csharp --data-dir ~/.local/share/nvim/zedext
 
 扩展声明的相对命令（如 `languages/neocmakelsp`）先按 `<扩展安装目录>/<命令>` 解析，没有再按
 basename 找 `PATH`；解析顺序见 `doc/user-guide.md` 的 `plugin check` 一节。
+manifest 没有二进制字段，所以 `check` 会先按「server 键 = 二进制名」猜一个——这只当提示：猜的名字
+本机没有**不再短路**，照样跑 wasm 按真实命令判定（scss 扩展就是这种，`scss-lsp` 实际调的是
+`vscode-css-language-server`）。要指定解析哪一台服务器加 `--server <id>`（`[language_servers.<id>]`
+的键名），未知 id 会列出可用的名字。
 
 ### `zedext plugin preflight <id>`：静态自检（不实例化 wasm）
 
@@ -479,7 +486,8 @@ require("zedext").setup({
 | `vue_ls` | `vue-language-server --stdio` | vue | `package.json`、`.git` |
 | `yaml_ls` | `yaml-language-server --stdio` | yaml | `.git` |
 | `jsonls` | `vscode-json-language-server --stdio` | json / jsonc | `.git` |
-| `cssls` | `vscode-css-language-server --stdio` | css / scss / less | `.git` |
+| `cssls` | `vscode-css-language-server --stdio` | css / less | `.git` |
+| `some_sass` | `some-sass-language-server --stdio` | scss | `.git` |
 | `clangd` | `clangd` | c / cpp | `compile_commands.json`、`compile_flags.txt`、`CMakeLists.txt`、`.clangd`、`.git` |
 | `bashls` | `bash-language-server start` | sh | `.git` |
 | `basedpyright` | `basedpyright-langserver --stdio`（没装就退到 `pyright-langserver --stdio`） | python | `pyproject.toml`、`setup.py`、`setup.cfg`、`requirements.txt`、`pyrightconfig.json`、`.git` |
@@ -496,6 +504,11 @@ require("zedext").setup({
 - `tailwindcss` 只在该项目**真用到**时才提示：根目录有 `tailwind.config.{js,cjs,mjs,ts}`，或根
   `package.json` 的 `dependencies` / `devDependencies` 里有 `tailwindcss`；没信号的项目（普通 Vue
   项目也一样）不打扰。
+- `scss` 交给 `some_sass`：Zed 的 scss 扩展声明了两个 server，默认那个 `scss-lsp` 实际包的
+  是 `vscode-css-language-server`，第二个 `some-sass-lsp` 才是 some-sass。装法：
+  `npm i -g some-sass-language-server`；`.css` / `.less` 仍归 `cssls`；`.sass` 不给原生预设（Zed 也没有默认 server，扩展路径照旧走 `zedext-scss`）。
+  想换命令：`setup({ native = { scss = { cmd = { "/opt/some-sass-language-server", "--stdio" } } } })`
+  （按 filetype 名开关，落到的就是 `some_sass` 这条预设）。
 - `vue_ls` 缺 `typescript`（tsdk）仍按上面的约定安静跳过、不提示；`:checkhealth zedext` 的
   `native=` 一行与 `:ZedExt info` 仍是完整清单（enabled / 缺命令 / 你自己的配置）。
 - `vue_ls` 还要求本机有 typescript：服务器 `initialize` 时**无条件**读
@@ -794,10 +807,10 @@ require("zedext").setup({
 ```text
 zedext plugin list [--json] [--data-dir P]             # 已装扩展 + 版本 + 本机 LSP 状态
 zedext plugin install <id> [--sha256 HEX] [--data-dir P]  # 装扩展：清单内钉版本+sha，清单外装最新版
-zedext plugin check <id> [--worktree P] [--data-dir P] # 自检：LSP 二进制 + 宿主解析
+zedext plugin check <id> [--server ID] [--worktree P] [--data-dir P] # 自检：LSP 二进制 + 宿主解析
 zedext plugin preflight <id> [--json] [--data-dir P]   # 静态自检：language / lsp / dap / snippets
 zedext plugin catalog [--json] [--refresh] [--data-dir P]  # 市场目录 + 已装状态（缓存 24 h）
-zedext resolve <id> --worktree <root> [--json] [--settings J]  # 真实实例化扩展，取 LSP 命令
+zedext resolve <id> --worktree <root> [--server ID] [--json] [--settings J]  # 真实实例化扩展，取 LSP 命令
 zedext dap <id> --worktree <root> [--adapter N] [--config J] [--adapter-path P] [--json]
                                                       # 解析调试适配器启动命令（不启动进程）
 zedext dap run [--break F:L]... [--steps N] [--print E]... [--adapter-cmd CMD] [--program P]

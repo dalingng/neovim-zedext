@@ -129,8 +129,8 @@ fn plugin_list_text_has_six_columns() {
     }
     assert_eq!(
         stdout.lines().count(),
-        5,
-        "2 条 + 表头 + 两行图例:\n{stdout}"
+        7,
+        "2 条 + 表头 + 四行图例:\n{stdout}"
     );
     assert!(stdout.contains("language-only"), "{stdout}");
     assert!(stdout.contains("parsable"), "{stdout}");
@@ -143,6 +143,11 @@ fn plugin_list_text_has_six_columns() {
     assert!(
         stdout.contains("`?` = 命令由扩展 wasm 决定"),
         "表下要有图例:\n{stdout}"
+    );
+    // `needs LSP` 与 `✗` 都是按 server 键猜的：图例要说清这是静态推断，真名由 wasm 决定。
+    assert!(
+        stdout.contains("都是静态推断") && stdout.contains("真命令由 wasm 决定"),
+        "图例要点明静态推断:\n{stdout}"
     );
     std::fs::remove_dir_all(&root).ok();
 }
@@ -287,5 +292,137 @@ fn plugin_list_json_exposes_existing_snippet_files_only() {
         .find(|item| item["id"] == "csharp")
         .expect("有 csharp");
     assert_eq!(csharp["snippets"], serde_json::json!([]));
+    std::fs::remove_dir_all(&root).ok();
+}
+
+// ---- #89：`plugin check` 的静态预检不再短路 + `--server` 选 server ----
+
+fn push_uleb(out: &mut Vec<u8>, mut value: u64) {
+    loop {
+        let mut byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if value == 0 {
+            return;
+        }
+    }
+}
+
+fn push_section(out: &mut Vec<u8>, id: u8, payload: &[u8]) {
+    out.push(id);
+    push_uleb(out, payload.len() as u64);
+    out.extend_from_slice(payload);
+}
+
+/// 只带 `zed:api-version` 段的最小组件：宿主在实例化之前就会按它拒绝（同
+/// `crates/host/tests/abi_rejection.rs`）。用它就能证明 `check` 真的走到了 wasm。
+fn component_with_abi(major: u16, minor: u16, patch: u16) -> Vec<u8> {
+    let name = b"zed:api-version";
+    let mut custom = Vec::new();
+    push_uleb(&mut custom, name.len() as u64);
+    custom.extend_from_slice(name);
+    for part in [major, minor, patch] {
+        custom.extend_from_slice(&part.to_be_bytes());
+    }
+    let mut module = b"\0asm\x01\0\0\0".to_vec();
+    push_section(&mut module, 0, &custom);
+    let mut component = b"\0asm\x0d\0\x01\0".to_vec();
+    push_section(&mut component, 1, &module);
+    component
+}
+
+/// scss 扩展同形夹具：两个 server，`scss-lsp` 在前（静态预检会把它当二进制名猜）。
+fn scss_fixture(tag: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("zedext-plugin-cli-{tag}-{}", std::process::id()));
+    std::fs::remove_dir_all(&root).ok();
+    write_extension(
+        &root,
+        "scss",
+        "0.2.1",
+        "id = \"scss\"\nname = \"SCSS & SASS\"\nversion = \"0.2.1\"\n\
+         languages = [\"languages/scss\"]\n[lib]\nversion = \"0.7.0\"\n\
+         [language_servers.scss-lsp]\nlanguages = [\"SCSS\"]\n\
+         [language_servers.some-sass-lsp]\nlanguages = [\"SCSS\", \"SASS\"]\n",
+    );
+    let dir = root.join("extensions").join("scss").join("0.2.1");
+    std::fs::write(dir.join("extension.wasm"), component_with_abi(9, 9, 9)).expect("写 wasm");
+    root
+}
+
+#[test]
+fn plugin_check_no_longer_short_circuits_on_the_static_binary_guess() {
+    let root = scss_fixture("check-static");
+    let data_dir = root.to_str().expect("路径");
+    // 旧行为：静态预检拿 `scss-lsp` 查 PATH 失败就退出 6（lsp_missing），wasm 根本没跑。
+    // 现在必须跑到 wasm，于是拿到的是 ABI 9.9.9 的拒绝（退出码 3）。
+    for args in [
+        vec!["plugin", "check", "scss", "--data-dir", data_dir],
+        vec![
+            "plugin",
+            "check",
+            "scss",
+            "--data-dir",
+            data_dir,
+            "--server",
+            "some-sass-lsp",
+        ],
+    ] {
+        let out = zedext(&args);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            out.status.code(),
+            Some(3),
+            "{args:?} 应走到 wasm 的 ABI 判定: stdout={stdout} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout 是 JSON");
+        assert_eq!(value["error"], "unsupported_abi", "{args:?}");
+        assert_eq!(value["got"], "9.9.9", "{args:?}");
+    }
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn check_and_resolve_list_available_servers_for_an_unknown_id() {
+    let root = scss_fixture("server-unknown");
+    let data_dir = root.to_str().expect("路径");
+    let worktree = std::env::temp_dir().to_str().expect("路径").to_string();
+    let cases: Vec<Vec<&str>> = vec![
+        vec![
+            "plugin",
+            "check",
+            "scss",
+            "--data-dir",
+            data_dir,
+            "--server",
+            "nope",
+        ],
+        vec![
+            "resolve",
+            "scss",
+            "--worktree",
+            &worktree,
+            "--data-dir",
+            data_dir,
+            "--server",
+            "nope",
+        ],
+    ];
+    for args in cases {
+        let out = zedext(&args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?} 应是用法错误: {stderr}"
+        );
+        assert!(
+            stderr.contains("scss-lsp") && stderr.contains("some-sass-lsp"),
+            "{args:?} 的报错要列出可用 server: {stderr}"
+        );
+    }
     std::fs::remove_dir_all(&root).ok();
 }

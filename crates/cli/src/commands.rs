@@ -55,6 +55,9 @@ pub enum Command {
         /// 用户 LSP settings：JSON 字符串，或 `@<文件路径>`。默认 {}
         #[arg(long)]
         settings: Option<String>,
+        /// 指定 language server（`[language_servers.<id>]` 的键名）；缺省取扩展声明的第一个
+        #[arg(long, value_name = "ID")]
+        server: Option<String>,
         /// 输出 JSON（错误也以 JSON 输出）
         #[arg(long)]
         json: bool,
@@ -191,6 +194,9 @@ pub enum PluginCommand {
         worktree: Option<PathBuf>,
         #[arg(long)]
         data_dir: Option<PathBuf>,
+        /// 指定 language server（`[language_servers.<id>]` 的键名）；缺省取扩展声明的第一个
+        #[arg(long, value_name = "ID")]
+        server: Option<String>,
     },
     /// 拉市场目录 + 本地已装状态（安装窗口的数据源；缓存 24 h）
     Catalog {
@@ -229,7 +235,13 @@ pub fn run(cli: Cli) -> i32 {
                 id,
                 worktree,
                 data_dir,
-            } => cmd_verify(&id, worktree.as_deref(), data_dir.as_deref()),
+                server,
+            } => cmd_verify(
+                &id,
+                worktree.as_deref(),
+                data_dir.as_deref(),
+                server.as_deref(),
+            ),
             PluginCommand::Catalog {
                 json,
                 refresh,
@@ -244,12 +256,14 @@ pub fn run(cli: Cli) -> i32 {
             worktree,
             data_dir,
             settings,
+            server,
             json,
         } => cmd_resolve(
             &id,
             &worktree,
             data_dir.as_deref(),
             settings.as_deref(),
+            server.as_deref(),
             json,
         ),
         Command::Dap {
@@ -333,7 +347,7 @@ pub fn run(cli: Cli) -> i32 {
             data_dir,
         } => {
             eprintln!("{MIGRATED_CHECK}");
-            cmd_verify(&id, worktree.as_deref(), data_dir.as_deref())
+            cmd_verify(&id, worktree.as_deref(), data_dir.as_deref(), None)
         }
     }
 }
@@ -557,7 +571,9 @@ fn render_plugin_list_text(entries: &[ListEntry]) -> String {
     if !entries.is_empty() {
         out.push_str(
             "`?` = 命令由扩展 wasm 决定，本命令静态判不了，跑 `zedext plugin check <id>` 看结果\n\
-             `-` = 扩展没声明要 LSP；`✗` = 声明了二进制但扩展目录和 PATH 里都没有\n",
+             `-` = 扩展没声明要 LSP；`✗` = 按 manifest 的 server 键当二进制名没找到\n\
+             `needs LSP` 与 `✗` 都是静态推断（manifest 没有二进制字段，server 键只是社区惯例）：\n\
+             `✗` 不代表这扩展用不了，真命令由 wasm 决定，跑 `zedext plugin check <id>` 看结果\n",
         );
     }
     out
@@ -710,6 +726,7 @@ fn cmd_resolve(
     worktree: &Path,
     data_dir: Option<&Path>,
     settings: Option<&str>,
+    server: Option<&str>,
     as_json: bool,
 ) -> i32 {
     let data_dir = resolve_data_dir(data_dir);
@@ -728,17 +745,12 @@ fn cmd_resolve(
             return EXIT_DOWNLOAD;
         }
     };
-    let Some(language_server) = ext.default_server() else {
-        if ext.language_servers.is_empty() {
-            eprintln!(
-                "错误: 扩展 {id} 的 extension.toml 没有 language_servers，不提供 LSP（纯语法扩展？）"
-            );
-        } else {
-            eprintln!(
-                "错误: 扩展 {id} 的所有 language server 都要求用户 opt-in（opt_in_languages），本版无法替用户选择"
-            );
+    let language_server = match choose_server(id, &ext, server) {
+        Ok(name) => name,
+        Err(message) => {
+            eprintln!("错误: {message}");
+            return EXIT_USAGE;
         }
-        return EXIT_USAGE;
     };
     let wasm_path = install_dir.join("extension.wasm");
     if !wasm_path.is_file() {
@@ -812,14 +824,66 @@ fn report_missing_wasm(id: &str, wasm_path: &Path) -> i32 {
     EXIT_DOWNLOAD
 }
 
-fn cmd_verify(id: &str, worktree: Option<&Path>, data_dir: Option<&Path>) -> i32 {
+fn cmd_verify(
+    id: &str,
+    worktree: Option<&Path>,
+    data_dir: Option<&Path>,
+    server: Option<&str>,
+) -> i32 {
     let data_dir = resolve_data_dir(data_dir);
     let worktree = worktree.unwrap_or_else(|| Path::new("."));
-    verify_installed(id, &data_dir, worktree)
+    verify_installed(id, &data_dir, worktree, server)
+}
+
+/// 选要解析的 language server：`--server` 指定的必须是 manifest 里声明过的（未知 id 列出可用的），
+/// 缺省取 `default_server()`——全部要求用户 opt-in 的扩展没有默认值，本版不替用户挑。
+fn choose_server<'a>(
+    id: &str,
+    ext: &'a manifest::ExtensionManifest,
+    wanted: Option<&'a str>,
+) -> Result<&'a str, String> {
+    if let Some(name) = wanted {
+        if ext.language_servers.contains_key(name) {
+            return Ok(name);
+        }
+        let available = ext.server_names();
+        return Err(if available.is_empty() {
+            format!("扩展 {id} 的 extension.toml 没有 language_servers，不提供 LSP（纯语法扩展？）")
+        } else {
+            format!(
+                "扩展 {id} 没有 language server `{name}`；可用：{}",
+                available.join(", ")
+            )
+        });
+    }
+    if let Some(name) = ext.default_server() {
+        return Ok(name);
+    }
+    Err(if ext.language_servers.is_empty() {
+        format!("扩展 {id} 的 extension.toml 没有 language_servers，不提供 LSP（纯语法扩展？）")
+    } else {
+        format!(
+            "扩展 {id} 的所有 language server 都要求用户 opt-in（opt_in_languages），本版无法替用户选择；用 --server 显式指定"
+        )
+    })
+}
+
+/// 静态预检只是提示，不是判据。
+///
+/// `extension.toml` 没有二进制字段，社区惯例是拿 `[language_servers.<name>]` 的键当二进制名
+/// （csharp-ls / taplo 成立），但 scss 扩展的 `scss-lsp` 实际包的是
+/// `vscode-css-language-server`（#89）。猜错不该短路——真名字只有跑 wasm 才知道，
+/// 所以这里只返回一句 note，是否可用交给下面的真实解析结果。
+fn static_binary_hint(ext: &manifest::ExtensionManifest, install_dir: &Path) -> Option<String> {
+    let binary = ext.default_binary()?;
+    ensure_lsp_available(binary, install_dir).err()?;
+    Some(format!(
+        "静态推断的 LSP 名 `{binary}` 本机没有（server 键只是社区惯例，manifest 没有二进制字段）；已按扩展 wasm 解析出的真实命令判定"
+    ))
 }
 
 /// 纯语法扩展没有外部依赖，直接算通过。
-fn verify_installed(id: &str, data_dir: &Path, worktree: &Path) -> i32 {
+fn verify_installed(id: &str, data_dir: &Path, worktree: &Path, server: Option<&str>) -> i32 {
     let Some(version) = manifest::latest_installed_version(data_dir, id) else {
         eprintln!(
             "错误: 扩展 {id} 没装在 {}，先跑 `zedext plugin install {id}`",
@@ -847,11 +911,12 @@ fn verify_installed(id: &str, data_dir: &Path, worktree: &Path) -> i32 {
         );
         return EXIT_OK;
     }
-    let Some(language_server) = ext.default_server() else {
-        eprintln!(
-            "错误: 扩展 {id} 的所有 language server 都要求用户 opt-in（opt_in_languages），本版无法替用户选择"
-        );
-        return EXIT_USAGE;
+    let language_server = match choose_server(id, &ext, server) {
+        Ok(name) => name,
+        Err(message) => {
+            eprintln!("错误: {message}");
+            return EXIT_USAGE;
+        }
     };
     // 缺 wasm 先于缺二进制报：残缺安装先修好，再谈外部二进制。
     let wasm_path = install_dir.join("extension.wasm");
@@ -862,16 +927,12 @@ fn verify_installed(id: &str, data_dir: &Path, worktree: &Path) -> i32 {
         eprintln!("错误: 扩展 {id} 没有 extension.wasm（纯语法扩展，不提供 LSP）");
         return EXIT_USAGE;
     }
-    if let Some(binary) = ext.default_binary()
-        && let Err(err) = ensure_lsp_available(binary, &install_dir)
-    {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&err.to_json()).expect("HostError JSON 序列化不应失败")
-        );
-        eprintln!("错误: {err}");
-        return EXIT_LSP_MISSING;
-    }
+    // 静态名只在用默认 server 时才有意义（`--server` 指定的是别的键，别拿它猜二进制名）。
+    let static_hint = if server.is_none() {
+        static_binary_hint(&ext, &install_dir)
+    } else {
+        None
+    };
     let request = ResolveRequest {
         id,
         version: &version,
@@ -882,10 +943,13 @@ fn verify_installed(id: &str, data_dir: &Path, worktree: &Path) -> i32 {
     };
     match WasmtimeHost::default().resolve(&request) {
         Ok(config) => {
-            println!(
-                "{}",
-                json!({ "id": id, "ok": true, "command": config.command })
-            );
+            let mut out = json!({ "id": id, "ok": true, "command": config.command });
+            if let Some(note) = static_hint
+                && let Some(object) = out.as_object_mut()
+            {
+                object.insert("note".to_string(), json!(note));
+            }
+            println!("{out}");
             EXIT_OK
         }
         Err(err) => {
@@ -2297,12 +2361,12 @@ mod tests {
         );
         for id in ["toml", "demo"] {
             assert_eq!(
-                cmd_verify(id, Some(&worktree), Some(&base)),
+                cmd_verify(id, Some(&worktree), Some(&base), None),
                 EXIT_DOWNLOAD,
                 "{id}: check 缺 wasm 应与 resolve 同码"
             );
             assert_eq!(
-                cmd_resolve(id, &worktree, Some(&base), None, false),
+                cmd_resolve(id, &worktree, Some(&base), None, None, false),
                 EXIT_DOWNLOAD,
                 "{id}: resolve 缺 wasm"
             );
@@ -2319,8 +2383,98 @@ mod tests {
             "0.0.1",
             "id = \"syntax\"\nversion = \"0.0.1\"\nlanguages = [\"languages/syntax\"]\n[lib]\n",
         );
-        assert_eq!(cmd_verify("syntax", Some(&worktree), Some(&base)), EXIT_OK);
+        assert_eq!(
+            cmd_verify("syntax", Some(&worktree), Some(&base), None),
+            EXIT_OK
+        );
         assert_eq!(cmd_preflight("syntax", false, Some(&base)), EXIT_OK);
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// `--server` 选择：缺省取字典序第一个非 opt-in 的 server，显式指定的必须是 manifest 里的。
+    #[test]
+    fn choose_server_honours_the_flag_and_lists_available_names() {
+        let base =
+            std::env::temp_dir().join(format!("zedext-choose-server-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        // 与 scss 扩展同形：`scss-lsp` 在前、`some-sass-lsp` 在后。
+        write_demo_extension(
+            &base,
+            "scss",
+            "0.2.1",
+            "id = \"scss\"\nversion = \"0.2.1\"\n[lib]\nversion = \"0.7.0\"\n\
+             [language_servers.scss-lsp]\nlanguages = [\"SCSS\"]\n\
+             [language_servers.some-sass-lsp]\nlanguages = [\"SCSS\"]\n",
+        );
+        let install_dir = manifest::install_dir(&base, "scss", "0.2.1");
+        let ext = manifest::ExtensionManifest::load(&install_dir).expect("manifest 可读");
+
+        assert_eq!(
+            choose_server("scss", &ext, None),
+            Ok("scss-lsp"),
+            "缺省仍取第一个声明的 server"
+        );
+        assert_eq!(
+            choose_server("scss", &ext, Some("some-sass-lsp")),
+            Ok("some-sass-lsp"),
+            "显式 id 原样透传给 wasm"
+        );
+        let unknown = choose_server("scss", &ext, Some("nope")).expect_err("未知 id 必须报错");
+        assert!(
+            unknown.contains("scss-lsp") && unknown.contains("some-sass-lsp"),
+            "错误要列出可用的 server 名: {unknown}"
+        );
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// 全部 server 都要 opt-in 时没有默认值，错误信息要指路到 `--server`。
+    #[test]
+    fn choose_server_without_a_default_points_at_the_flag() {
+        let base = std::env::temp_dir().join(format!("zedext-choose-optin-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        write_demo_extension(
+            &base,
+            "scss",
+            "0.2.1",
+            "id = \"scss\"\nversion = \"0.2.1\"\n[lib]\nversion = \"0.7.0\"\n\
+             [language_servers.scss-lsp]\nlanguages = [\"SCSS\"]\n\
+             opt_in_languages = [\"SCSS\"]\n",
+        );
+        let install_dir = manifest::install_dir(&base, "scss", "0.2.1");
+        let ext = manifest::ExtensionManifest::load(&install_dir).expect("manifest 可读");
+        let err = choose_server("scss", &ext, None).expect_err("没有默认 server");
+        assert!(
+            err.contains("opt_in_languages") && err.contains("--server"),
+            "错误要说明 opt-in 并指路 --server: {err}"
+        );
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// 静态预检只出提示、不参与判定：猜出来的二进制名本机没有时给一句 note，有就不出声。
+    #[test]
+    fn static_binary_hint_only_speaks_when_the_guess_is_missing() {
+        let base = std::env::temp_dir().join(format!("zedext-static-hint-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        // 键与语言不同名，`default_binary()` 才会把它当二进制名（scss-lsp 就是这种）。
+        write_demo_extension(
+            &base,
+            "demo",
+            "0.1.0",
+            "id = \"demo\"\nversion = \"0.1.0\"\n[lib]\nversion = \"0.7.0\"\n\
+             [language_servers.zedext-demo-guess-ls]\nlanguages = [\"Demo\"]\n",
+        );
+        let install_dir = manifest::install_dir(&base, "demo", "0.1.0");
+        let ext = manifest::ExtensionManifest::load(&install_dir).expect("manifest 可读");
+        let hint = static_binary_hint(&ext, &install_dir).expect("猜的名字本机没有时应有提示");
+        assert!(
+            hint.contains("zedext-demo-guess-ls") && hint.contains("wasm"),
+            "提示要说清猜的是谁、结果按 wasm 判定: {hint}"
+        );
+        write_extension_binary(&install_dir, "zedext-demo-guess-ls");
+        assert!(
+            static_binary_hint(&ext, &install_dir).is_none(),
+            "扩展目录里有这个二进制就不该再提示"
+        );
         std::fs::remove_dir_all(&base).ok();
     }
 

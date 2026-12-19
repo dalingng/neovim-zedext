@@ -190,6 +190,11 @@ Several more standalone scripts, also run with `nvim --headless -u NONE -l`:
   `native = false`; it uses a fake CLI plus a fake LSP and does not depend on what is installed.
 - `tests/lua/health.lua`: the setup check of `:checkhealth zedext` (headless swaps `vim.health` for a
   collector; the real rendering is checked in a TUI).
+- `tests/lua/native-scss.lua`: who owns `.scss` — the `some_sass` preset fields (command / filetype /
+  root markers / hint), `cssls` no longer claiming scss while `.css` / `.less` still go to it, `.sass`
+  having no preset; with a real fake LSP the `.scss` client attaches as `some_sass` and the buffer-local
+  `gd` / `K` keymaps are installed as before, while a missing server is recorded as `missing:` and gets
+  one install hint per file.
 - `tests/lua/locations.lua`: the floating-window takeover for `gd` / `gD` plus the picker preview —
   multiple results open a floating list with an empty `getqflist()` and no `quickfix == 1` window in
   `getwininfo()`, a single result jumps directly and leaves the original position on the jumplist,

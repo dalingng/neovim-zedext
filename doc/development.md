@@ -165,6 +165,10 @@ nvim --headless -u NONE -l tests/lua/run.lua
   attach，`native = false` 时扩展路径照旧；假 CLI + 假 LSP，不依赖本机装了什么。
 - `tests/lua/health.lua`：`:checkhealth zedext` 的 setup 检查（headless 下把 `vim.health`
   换成收集器；真渲染在 TUI 里看）。
+- `tests/lua/native-scss.lua`：`.scss` 的归属——`some_sass` 预设的字段（命令 / filetype / 找根标记 /
+  hint）、`cssls` 不再认领 scss 而 `.css` / `.less` 仍归它、`.sass` 没有预设；真起假 LSP 后 `.scss`
+  attach 到的客户端名是 `some_sass` 且 `gd` / `K` 的 buffer-local 键位照旧装上，没装服务器时只记
+  `missing:` 并按文件提示一句安装命令。
 - `tests/lua/locations.lua`：`gd` / `gD` 的浮窗接管与 picker 预览——多结果时开浮窗且
   `getqflist()` 为空、`getwininfo()` 里没有 `quickfix == 1` 的窗口，单结果直接跳且 jumplist
   留下原位置，`<C-v>` / `<C-x>` 的分屏方向（`winlayout()`），预览窗的几何与高亮行（宽终端

@@ -99,7 +99,9 @@ ruby           Ruby             parsable        0.16.22    ruby-lsp             
 sql            SQL              language-only   1.1.8      -                     -
 toml           TOML             parsable        1.1.0      taplo                 /home/dng/.local/bin/taplo
 `?` = the command is decided by the extension wasm; this command cannot tell, run `zedext plugin check <id>`
-`-` = the extension declares no LSP; `✗` = a binary is declared but neither the extension dir nor `PATH` has it
+`-` = the extension declares no LSP; `✗` = no binary found under the manifest's server-key name
+`needs LSP` and `✗` are static guesses (the manifest has no binary field; the server key is convention):
+`✗` does not mean the extension is unusable; the real command comes from the wasm — run `zedext plugin check <id>`
 ```
 
 - Only extensions **actually installed in this data-dir** are listed (`installed` is the version); an
@@ -111,10 +113,11 @@ toml           TOML             parsable        1.1.0      taplo                
   language name itself — only `check`, which runs a real resolve, can tell the real binary then).
 - `local` is resolved exactly like `resolve` / `check`: first `<extension install dir>/<binary name>` (where
   an extension downloads its own binaries), then the basename on `PATH`; a hit prints the absolute path.
-  `✗` = the binary name is known but neither location has it; `?` = the command is decided by the extension
-  wasm (e.g. the `cmake` key of `neocmake`) and cannot be told statically — run
-  `zedext plugin check <id>`; `-` = the extension declares no server (syntax only), so LSP does not apply.
-  The two lines under the table are that legend (this command downloads nothing).
+  `✗` = the statically guessed binary name is found in neither place (**it does not mean the extension is
+  unusable** — only `check` tells the real name); `?` = the command is decided by the extension wasm
+  (e.g. the `cmake` key of `neocmake`) and cannot be told statically — run `zedext plugin check <id>`;
+  `-` = the extension declares no server (syntax only), so LSP does not apply.
+  The lines under the table are that legend (this command downloads nothing).
 - `--json` is meant for the plugin and scripts and the field set is fixed (`id` / `name` / `version` /
   `abi` / `archive_sha256` / `status` / `capabilities` / `language_servers` / `needs_lsp_binary` /
   `known_limits` / `host_imports` / `filetypes` / `installed` / `lsp{binary,path,required}`); values
@@ -177,6 +180,12 @@ $ zedext plugin check csharp --data-dir ~/.local/share/nvim/zedext
 A relative command an extension declares (e.g. `languages/neocmakelsp`) is resolved against
 `<extension install dir>/<command>` first, then by basename on `PATH`; the order is in the
 `plugin check` section of `doc/user-guide.md`.
+
+There is no binary field in the manifest, so `check` first guesses one from the "server key = binary
+name" convention — as a **hint only**: a missing guess no longer short-circuits, the wasm still runs and
+the real command decides (that is exactly the scss extension, whose `scss-lsp` actually launches
+`vscode-css-language-server`). To pick which declared server to resolve, pass `--server <id>` (the key
+under `[language_servers.<id>]`); an unknown id lists the available names.
 
 ### `zedext plugin preflight <id>`: static check (never instantiates the wasm)
 
@@ -525,7 +534,8 @@ require("zedext").setup({
 | `vue_ls` | `vue-language-server --stdio` | vue | `package.json`, `.git` |
 | `yaml_ls` | `yaml-language-server --stdio` | yaml | `.git` |
 | `jsonls` | `vscode-json-language-server --stdio` | json / jsonc | `.git` |
-| `cssls` | `vscode-css-language-server --stdio` | css / scss / less | `.git` |
+| `cssls` | `vscode-css-language-server --stdio` | css / less | `.git` |
+| `some_sass` | `some-sass-language-server --stdio` | scss | `.git` |
 | `clangd` | `clangd` | c / cpp | `compile_commands.json`, `compile_flags.txt`, `CMakeLists.txt`, `.clangd`, `.git` |
 | `bashls` | `bash-language-server start` | sh | `.git` |
 | `basedpyright` | `basedpyright-langserver --stdio` (falls back to `pyright-langserver --stdio`) | python | `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt`, `pyrightconfig.json`, `.git` |
@@ -545,6 +555,13 @@ require("zedext").setup({
 - `tailwindcss` only warns when the project **actually uses** it: a root
   `tailwind.config.{js,cjs,mjs,ts}`, or `tailwindcss` in the root `package.json`'s `dependencies` /
   `devDependencies`. Projects without that signal (plain Vue projects included) are not bothered.
+- `scss` goes to `some_sass`: Zed's scss extension declares two servers, and the default one
+  (`scss-lsp`) actually wraps `vscode-css-language-server`; the second (`some-sass-lsp`) is the real
+  some-sass server. Install it with `npm i -g some-sass-language-server`; `.css` / `.less` stay on
+  `cssls`; `.sass` gets no native preset (Zed has no default server for it either, so the
+  extension path keeps running `zedext-scss`). To override the command:
+  `setup({ native = { scss = { cmd = { "/opt/some-sass-language-server", "--stdio" } } } })`
+  (keyed by filetype, which lands on the `some_sass` preset).
 - `vue_ls` missing `typescript` (tsdk) still skips quietly as described above, with no warning; the
   `native=` line of `:checkhealth zedext` and `:ZedExt info` remain the full list (enabled / missing
   command / your own config).
@@ -886,10 +903,10 @@ your own mappings.
 ```text
 zedext plugin list [--json] [--data-dir P]             # installed extensions + versions + local LSP status
 zedext plugin install <id> [--sha256 HEX] [--data-dir P]  # install: latest version, optional sha256 check
-zedext plugin check <id> [--worktree P] [--data-dir P] # self-check: LSP binary + host resolution
+zedext plugin check <id> [--server ID] [--worktree P] [--data-dir P] # self-check: LSP binary + host resolution
 zedext plugin preflight <id> [--json] [--data-dir P]   # static check: language / lsp / dap / snippets
 zedext plugin catalog [--json] [--refresh] [--data-dir P]  # catalog + install state (24 h cache)
-zedext resolve <id> --worktree <root> [--json] [--settings J]  # instantiate the extension for real, get the LSP command
+zedext resolve <id> --worktree <root> [--server ID] [--json] [--settings J]  # instantiate the extension for real, get the LSP command
 zedext dap <id> --worktree <root> [--adapter N] [--config J] [--adapter-path P] [--json]
                                                       # resolve the debug adapter launch command (starts no process)
 zedext dap run [--break F:L]... [--steps N] [--print E]... [--adapter-cmd CMD] [--program P]

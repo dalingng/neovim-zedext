@@ -66,9 +66,20 @@ M.PRESETS = {
   },
   cssls = {
     cmd = { "vscode-css-language-server", "--stdio" },
-    filetypes = { "css", "scss", "less" },
+    -- scss 交给 some_sass（见下）：`.sass` 与 Zed 一样不挂。
+    filetypes = { "css", "less" },
     root_markers = { ".git" },
     hint = "npm i -g vscode-langservers-extracted",
+  },
+  -- Zed 的 scss 扩展（bajrangCoder/zed-scss）声明了两个 server：默认的 `scss-lsp` 实际包的
+  -- 是 vscode-css-language-server，第二个 `some-sass-lsp` 才是 some-sass-language-server。
+  -- `.scss` 默认走 some-sass（Zed 里选它才有 SCSS 的变量/混入语义），`.css` / `.less` 仍 cssls；
+  -- `.sass` 不挂——Zed 那边也没给它默认服务器。
+  some_sass = {
+    cmd = { "some-sass-language-server", "--stdio" },
+    filetypes = { "scss" },
+    root_markers = { ".git" },
+    hint = "npm i -g some-sass-language-server",
   },
   clangd = {
     cmd = { "clangd" },

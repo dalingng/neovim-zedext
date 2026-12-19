@@ -66,19 +66,23 @@ M.PRESETS = {
   },
   cssls = {
     cmd = { "vscode-css-language-server", "--stdio" },
-    -- scss 交给 some_sass（见下）：`.sass` 与 Zed 一样不挂。
+    -- scss / sass（缩进语法）交给 some_sass（见下）。
     filetypes = { "css", "less" },
     root_markers = { ".git" },
     hint = "npm i -g vscode-langservers-extracted",
   },
   -- Zed 的 scss 扩展（bajrangCoder/zed-scss）声明了两个 server：默认的 `scss-lsp` 实际包的
   -- 是 vscode-css-language-server，第二个 `some-sass-lsp` 才是 some-sass-language-server。
-  -- `.scss` 默认走 some-sass（Zed 里选它才有 SCSS 的变量/混入语义），`.css` / `.less` 仍 cssls；
-  -- `.sass` 不挂——Zed 那边也没给它默认服务器。
+  -- `.scss` / `.sass` 都走 some-sass（两种语法都支持；变量 / 混入 / 函数的声明跳转才能跨文件），
+  -- `.css` / `.less` 仍 cssls。
   some_sass = {
     cmd = { "some-sass-language-server", "--stdio" },
-    filetypes = { "scss" },
+    filetypes = { "scss", "sass" },
     root_markers = { ".git" },
+    -- 服务器 initialized 后发 workspace/configuration 要 `somesass` 配置；Neovim 对没配过的
+    -- section 回 null，它就不做工作区扫描，@use / @forward 的跨文件跳转（gd / grr）全空。
+    -- 给空表走服务端默认值。
+    settings = { somesass = {} },
     hint = "npm i -g some-sass-language-server",
   },
   clangd = {

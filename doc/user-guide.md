@@ -985,7 +985,7 @@ setup({ keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } }
 | `yaml_ls` | `yaml-language-server --stdio` | `yaml` |
 | `jsonls` | `vscode-json-language-server --stdio` | `json` / `jsonc` |
 | `cssls` | `vscode-css-language-server --stdio` | `css` / `less` |
-| `some_sass` | `some-sass-language-server --stdio` | `scss` |
+| `some_sass` | `some-sass-language-server --stdio` | `scss` / `sass` |
 | `clangd` | `clangd` | `c` / `cpp` |
 | `bashls` | `bash-language-server start` | `sh` |
 | `basedpyright` | `basedpyright-langserver --stdio`（没装就退到 `pyright-langserver`） | `python` |
@@ -1010,9 +1010,12 @@ setup({ native = { gopls = { cmd = { "/opt/gopls" } } } }) -- 覆盖命令等字
 - `tailwindcss` 只在该项目**真用到**时才提示：根目录有 `tailwind.config.{js,cjs,mjs,ts}`，或根
   `package.json` 的 `dependencies` / `devDependencies` 里有 `tailwindcss`；没信号的项目（普通 Vue
   项目也一样）不打扰。
-- `scss` 交给 `some_sass`：Zed 的 scss 扩展声明了两个 server，默认那个 `scss-lsp` 实际包的
-  是 `vscode-css-language-server`，第二个 `some-sass-lsp` 才是 some-sass。装法：
-  `npm i -g some-sass-language-server`；`.css` / `.less` 仍归 `cssls`；`.sass` 不给原生预设（Zed 也没有默认 server，扩展路径照旧走 `zedext-scss`）。
+- `scss` / `sass`（缩进语法）交给 `some_sass`：Zed 的 scss 扩展声明了两个 server，默认那个
+  `scss-lsp` 实际包的是 `vscode-css-language-server`，第二个 `some-sass-lsp` 才是 some-sass。
+  装法：`npm i -g some-sass-language-server`；`.css` / `.less` 仍归 `cssls`。
+  预设自带 `settings = { somesass = {} }`：服务器初始化时要这份配置，Neovim 对没配过的
+  section 回 null 它就不扫工作区，`@use` / `@forward` 的变量、混入跨文件跳转（`gd` / `grr`）
+  会全空。
 - `vue_ls` 缺 `typescript`（tsdk）仍按上面的约定安静跳过、不提示；`:checkhealth zedext` 的
   `native=` 一行与 `:ZedExt info` 仍是完整清单（enabled / 缺命令 / 你自己的配置）。
 

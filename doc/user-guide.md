@@ -1007,28 +1007,35 @@ setup({ native = { gopls = { cmd = { "/opt/gopls" } } } }) -- 覆盖命令等字
 - 打开缺依赖的文件会 **WARN 一次**（每条预设每会话一次）：会点出缺的客户端、给一行能直接复制的
   安装命令，并指向 `:ZedExt info`。就是一句 `vim.notify`——不弹选择框、不阻塞。不喜欢就
   `setup({ native = { notify_missing = false } })` 关掉（默认开）。
-- `tailwindcss` 只在该项目**真用到**时才提示：根目录有 `tailwind.config.{js,cjs,mjs,ts}`，或根
-  `package.json` 的 `dependencies` / `devDependencies` 里有 `tailwindcss`；没信号的项目（普通 Vue
-  项目也一样）不打扰。
+- `tailwindcss` 只在该项目**真用到**时才挂、才提示：根目录有 `tailwind.config.{js,cjs,mjs,ts}`，或根
+  `package.json` 的 `dependencies` / `devDependencies` 里有 `tailwindcss`；没信号的普通 TS / JS /
+  Vue 项目不启动它（否则 `gd` 会把无关的 tailwindcss 客户端算进来、报「不支持跳定义」）。
 - `scss` / `sass`（缩进语法）交给 `some_sass`：Zed 的 scss 扩展声明了两个 server，默认那个
   `scss-lsp` 实际包的是 `vscode-css-language-server`，第二个 `some-sass-lsp` 才是 some-sass。
   装法：`npm i -g some-sass-language-server`；`.css` / `.less` 仍归 `cssls`。
   预设自带 `settings = { somesass = {} }`：服务器初始化时要这份配置，Neovim 对没配过的
   section 回 null 它就不扫工作区，`@use` / `@forward` 的变量、混入跨文件跳转（`gd` / `grr`）
   会全空。
-- `vue_ls` 缺 `typescript`（tsdk）仍按上面的约定安静跳过、不提示；`:checkhealth zedext` 的
+- `vue_ls` / `ts_ls` 缺 `typescript`（tsdk）仍按上面的约定安静跳过、不提示；`:checkhealth zedext` 的
   `native=` 一行与 `:ZedExt info` 仍是完整清单（enabled / 缺命令 / 你自己的配置）。
 
 `tailwindcss` 是 Zed 内置支持的 Tailwind（内置适配器，不是扩展）：插件不代装 LSP，先
 `npm i -g @tailwindcss/language-server`；没装就在 `native.state` 里记
-`missing:tailwindcss-language-server` 并安静跳过。它是附加服务器，和该语言自己的 LSP 并存
-（`.vue` 上 `vue_ls` 与它一起挂），所以不占 filetype：`.php` 仍走 `zedext-php` 扩展。
+`missing:tailwindcss-language-server` 并安静跳过。装了也只在项目真用到 tailwind 时才挂到
+buffer（信号见上）。它是附加服务器，和该语言自己的 LSP 并存（`.vue` 上 `vue_ls` 与它一起挂），
+所以不占 filetype：`.php` 仍走 `zedext-php` 扩展。
 
 `vue_ls` 还要求本机有 typescript：它在 `initialize` 时**无条件**读
 `initializationOptions.typescript.tsdk`。插件从当前 buffer / cwd 向上找 `node_modules/typescript`，
 再从 `vue-language-server` 所在目录向上找；两处都找不到就跳过这个预设——打开 `.vue` 安静降级
 （不弹 init 错误），`:ZedExt info` 写「缺 typescript」。自己显式给了
 `native = { vue_ls = { init_options = { typescript = { tsdk = "..." } } } }` 的以你的为准。
+
+`ts_ls` 也一样：`typescript-language-server` 在 `initialize` 时找不到 typescript 就抛
+`Could not find a valid TypeScript installation...`。插件按同一顺序找 tsdk，找到后写进
+`initializationOptions.tsserver.fallbackPath`（项目自带 typescript 时仍用项目的），找不到就跳过
+这个预设——打开 `.ts` 安静降级（不弹 init 错误），`:ZedExt info` 写「缺 typescript」。自己显式给了
+`native = { ts_ls = { init_options = { tsserver = { path = "..." } } } }`（或 `fallbackPath`）的以你的为准。
 
 `vue_ls` 还被设 `init_options.vue.hybridMode = false`：它默认 `true` 时服务器把 `<script>` 里的 TS
 功能转交给客户端侧 tsserver（VS Code 由 `@vue/typescript-plugin` 提供），Neovim 没有这个机制，

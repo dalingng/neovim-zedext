@@ -563,9 +563,10 @@ require("zedext").setup({
   the missing client, gives a copy-paste install command, and points at `:ZedExt info`. It is a plain
   `vim.notify` — no prompt, no blocking. Turn it off with
   `setup({ native = { notify_missing = false } })` (on by default).
-- `tailwindcss` only warns when the project **actually uses** it: a root
+- `tailwindcss` only attaches and warns when the project **actually uses** it: a root
   `tailwind.config.{js,cjs,mjs,ts}`, or `tailwindcss` in the root `package.json`'s `dependencies` /
-  `devDependencies`. Projects without that signal (plain Vue projects included) are not bothered.
+  `devDependencies`. Projects without that signal (plain TS / JS / Vue projects included) never start
+  it (otherwise `gd` picks up the unrelated tailwindcss client and reports no definition support).
 - `scss` / `sass` (indented syntax) goes to `some_sass`: Zed's scss extension declares two
   servers, and the default one (`scss-lsp`) actually wraps `vscode-css-language-server`; the second
   (`some-sass-lsp`) is the real some-sass server. Install it with
@@ -576,15 +577,21 @@ require("zedext").setup({
   empty. To override the command:
   `setup({ native = { scss = { cmd = { "/opt/some-sass-language-server", "--stdio" } } } })`
   (keyed by filetype, which lands on the `some_sass` preset).
-- `vue_ls` missing `typescript` (tsdk) still skips quietly as described above, with no warning; the
-  `native=` line of `:checkhealth zedext` and `:ZedExt info` remain the full list (enabled / missing
-  command / your own config).
+- `vue_ls` / `ts_ls` missing `typescript` (tsdk) still skips quietly as described above, with no
+  warning; the `native=` line of `:checkhealth zedext` and `:ZedExt info` remain the full list
+  (enabled / missing command / your own config).
 - `vue_ls` also needs typescript installed here: the server reads
   `initializationOptions.typescript.tsdk` **unconditionally** during `initialize`. The plugin searches
   upward from the current buffer / cwd for `node_modules/typescript`, then upward from the
   `vue-language-server` directory; if neither has it, the preset is skipped (opening a `.vue` file
   degrades quietly, no init error) and `:ZedExt info` says "missing typescript". An explicit `tsdk`
   you pass wins.
+- `ts_ls` also needs typescript in the project or next to the server:
+  `typescript-language-server` throws `Could not find a valid TypeScript installation...` during
+  `initialize` when it cannot find one. The plugin resolves tsdk in the same order, writes it into
+  `initializationOptions.tsserver.fallbackPath` (a workspace TypeScript still wins), and skips the
+  preset when it is missing (opening a `.ts` file degrades quietly, no init error); `:ZedExt info`
+  says "missing typescript". Explicit `init_options.tsserver.path` or `fallbackPath` you pass wins.
 - `vue_ls` also gets `init_options.vue.hybridMode = false`: with its default `true` the server hands
   `<script>` TypeScript features to a client-side tsserver (in VS Code, `@vue/typescript-plugin`);
   Neovim has no such mechanism, so hover / `gd` / `grr` silently come back empty. To switch it back,
@@ -592,7 +599,8 @@ require("zedext").setup({
 - `tailwindcss` is the Tailwind support Zed ships **built in** (a built-in adapter, not an
   extension): the plugin does not install the LSP for you, so run
   `npm i -g @tailwindcss/language-server` first; without it the preset is skipped quietly as
-  `missing:tailwindcss-language-server`. It is an **add-on** server — it runs alongside that
+  `missing:tailwindcss-language-server`. Even when installed it only attaches to a buffer when the
+  project actually uses tailwind (signal above). It is an **add-on** server — it runs alongside that
   language's own LSP (`.vue` gets `vue_ls` and this one at once), so it never takes over a filetype:
   `.php` still goes through the `zedext-php` extension and `:ZedExt info` still attributes the buffer
   to the main preset.

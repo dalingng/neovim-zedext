@@ -501,9 +501,9 @@ require("zedext").setup({
 - 打开缺依赖的文件会 **WARN 一次**（每条预设每会话一次）：会点出缺的客户端、给一行能直接复制的
   安装命令，并指向 `:ZedExt info`。就是一句 `vim.notify`——不弹选择框、不阻塞。不喜欢就
   `setup({ native = { notify_missing = false } })` 关掉（默认开）。
-- `tailwindcss` 只在该项目**真用到**时才提示：根目录有 `tailwind.config.{js,cjs,mjs,ts}`，或根
-  `package.json` 的 `dependencies` / `devDependencies` 里有 `tailwindcss`；没信号的项目（普通 Vue
-  项目也一样）不打扰。
+- `tailwindcss` 只在该项目**真用到**时才挂、才提示：根目录有 `tailwind.config.{js,cjs,mjs,ts}`，或根
+  `package.json` 的 `dependencies` / `devDependencies` 里有 `tailwindcss`；没信号的普通 TS / JS /
+  Vue 项目不启动它（否则 `gd` 会把无关的 tailwindcss 客户端算进来、报「不支持跳定义」）。
 - `scss` / `sass`（缩进语法）交给 `some_sass`：Zed 的 scss 扩展声明了两个 server，默认那个
   `scss-lsp` 实际包的是 `vscode-css-language-server`，第二个 `some-sass-lsp` 才是 some-sass。
   装法：`npm i -g some-sass-language-server`；`.css` / `.less` 仍归 `cssls`。
@@ -512,18 +512,24 @@ require("zedext").setup({
   会全空。
   想换命令：`setup({ native = { scss = { cmd = { "/opt/some-sass-language-server", "--stdio" } } } })`
   （按 filetype 名开关，落到的就是 `some_sass` 这条预设）。
-- `vue_ls` 缺 `typescript`（tsdk）仍按上面的约定安静跳过、不提示；`:checkhealth zedext` 的
+- `vue_ls` / `ts_ls` 缺 `typescript`（tsdk）仍按上面的约定安静跳过、不提示；`:checkhealth zedext` 的
   `native=` 一行与 `:ZedExt info` 仍是完整清单（enabled / 缺命令 / 你自己的配置）。
 - `vue_ls` 还要求本机有 typescript：服务器 `initialize` 时**无条件**读
   `initializationOptions.typescript.tsdk`。插件从当前 buffer / cwd 向上找 `node_modules/typescript`，
   再从 `vue-language-server` 所在目录向上找；两处都找不到就跳过这个预设（打开 `.vue` 安静降级、
   不弹 init 错误），`:ZedExt info` 写「缺 typescript」。自己显式给了 `tsdk` 的以你的为准。
+- `ts_ls` 同样要求项目或服务器旁边有 typescript：`typescript-language-server` 的 `initialize`
+  找不到就抛 `Could not find a valid TypeScript installation...`。插件按同一顺序找 tsdk，找到后
+  写进 `initializationOptions.tsserver.fallbackPath`（workspace 自带版本时仍优先用 workspace 的），
+  找不到就跳过这个预设（打开 `.ts` 安静降级、不弹 init 错误），`:ZedExt info` 写「缺 typescript」。
+  自己显式给了 `init_options.tsserver.path` 或 `fallbackPath` 的以你的为准。
 - `vue_ls` 还被设 `init_options.vue.hybridMode = false`：它默认 `true` 时服务器把 `<script>` 里的
   TS 功能转交给客户端侧 tsserver（VS Code 由 `@vue/typescript-plugin` 提供），Neovim 没有这个机制，
   hover / `gd` / `grr` 就静默返回空。想改回来自己写
   `native = { vue_ls = { init_options = { vue = { hybridMode = true } } } }`。
 - `tailwindcss` 是 Zed **内置**支持的 Tailwind（不是扩展，是内置适配器）：插件不代装 LSP，
   先 `npm i -g @tailwindcss/language-server`；没装就 `missing:tailwindcss-language-server` 安静跳过。
+  装了也只在项目真用到 tailwind 时才挂到 buffer（信号见上）。
   它是**附加**服务器——和该语言自己的 LSP 并存（`.vue` 上 `vue_ls` 与它一起挂），所以不占 filetype：
   `.php` 仍走 `zedext-php` 扩展，`:ZedExt info` 的归因也给主预设。
 - 你已经在 `vim.lsp.config` 里配过同名客户端（比如自己调的 `gopls`）就**不覆盖**，两边不打架。

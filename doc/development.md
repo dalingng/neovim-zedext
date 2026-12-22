@@ -157,6 +157,9 @@ nvim --headless -u NONE -l tests/lua/run.lua
   它自己把 `XDG_DATA_HOME` / `XDG_CONFIG_HOME` 指到临时目录，不读本机真实 Zed 配置。
 - `tests/lua/native-vue.lua`：`vue_ls` 的 tsdk 解析——项目内找到、只在服务器可执行文件旁边
   找到、都找不到（不 enable、不 notify），以及用户显式给 `init_options` 时原样透传。
+- `tests/lua/native-ts.lua`：`ts_ls` 的 tsdk 解析——项目内找到写进 `fallbackPath`（不压过
+  workspace）、只在服务器可执行文件旁边找到、都找不到（不 enable、不 notify），以及用户显式给
+  `tsserver.path` / `fallbackPath` 时原样保留。
 - `tests/lua/colors-index.lua`：主题索引缓存——第二次 `discover()` 不再读任何主题文件、
   改文件 / 新增文件 / 换 `zed_data` 目录都会让对应条目失效，以及缓存是垃圾或目录只读时不抛错、
   不 notify；`XDG_CACHE_HOME` 同样指到临时目录。

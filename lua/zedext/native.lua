@@ -34,6 +34,11 @@ M.PRESETS = {
     cmd = { "typescript-language-server", "--stdio" },
     filetypes = { "javascript", "javascriptreact", "typescript", "typescriptreact" },
     root_markers = { "tsconfig.json", "jsconfig.json", "package.json", ".git" },
+    -- typescript-language-server 在 initialize 里找不到 workspace / 自带 / 全局的
+    -- typescript 就抛 "Could not find a valid TypeScript installation..."。
+    -- 找到后写进 initializationOptions.tsserver.fallbackPath（workspace 有版本时
+    -- 仍然优先用 workspace 的），找不到就不启用（见 M.find_tsdk）。
+    needs_tsdk = "tsserver",
     hint = "npm i -g typescript-language-server typescript",
   },
   vue_ls = {
@@ -161,6 +166,10 @@ M.PRESETS = {
     },
     hint = "npm i -g @tailwindcss/language-server",
     extra = true,
+    -- 只有项目真用到 tailwind 才挂（信号与缺失提示相同：tailwind.config.* 或根
+    -- package.json 的 dependencies / devDependencies）。否则每个普通 TS / JS / Vue
+    -- 项目都白起一台服务器，`gd` 还会把无关的 tailwindcss 客户端算进去。
+    requires_tailwind = true,
   },
 }
 
@@ -196,8 +205,12 @@ local function key_index()
 end
 
 --- 按 buffer 找根：项目标记 → 文件所在目录 → cwd（单文件也要有根，否则 LSP 不干活）。
-local function root_dir_fn(markers)
+--- predicate 给了就先过它：不过就不调用 on_dir，按 Neovim 的约定表示「这个 buffer 不启动」。
+local function root_dir_fn(markers, predicate)
   return function(bufnr, on_dir)
+    if predicate ~= nil and not predicate(bufnr) then
+      return
+    end
     local root = vim.fs.root(bufnr, markers)
     if root == nil then
       local name = vim.api.nvim_buf_get_name(bufnr)
@@ -225,7 +238,7 @@ local function tsdk_upwards(dir)
   return nil
 end
 
---- vue_ls 要的 tsdk（typescript 的 lib 目录），找不到返回 nil。
+--- vue_ls / ts_ls 要的 tsdk（typescript 的 lib 目录），找不到返回 nil。
 --- 顺序：当前 buffer 目录 → cwd（都逐级向上找 node_modules/typescript）→
 --- 服务器可执行文件真实路径旁边（dsh-lsp 这类把依赖装在服务器目录里的装法）。
 function M.find_tsdk(cmd)
@@ -246,6 +259,53 @@ function M.find_tsdk(cmd)
     return tsdk_upwards(vim.fs.dirname(vim.fn.resolve(exe)))
   end
   return nil
+end
+
+--- tailwind 是附加预设：只有项目真用到才挂 / 才提示，否则每个不写 tailwind 的 Vue / TS
+--- 项目都白起一台服务器，`gd` 也会把无关的 tailwindcss 客户端算进来。
+--- 信号：根目录有 tailwind.config.*，或根 package.json 的 dependencies / devDependencies 里有它。
+local TAILWIND_MARKERS = {
+  "tailwind.config.js",
+  "tailwind.config.cjs",
+  "tailwind.config.mjs",
+  "tailwind.config.ts",
+  "package.json",
+}
+
+local function package_json_uses_tailwind(path)
+  local ok, lines = pcall(vim.fn.readfile, path)
+  if not ok then
+    return false
+  end
+  local decoded
+  ok, decoded = pcall(vim.json.decode, table.concat(lines, "\n"))
+  if not ok or type(decoded) ~= "table" then
+    return false
+  end
+  for _, field in ipairs({ "dependencies", "devDependencies" }) do
+    local deps = decoded[field]
+    if type(deps) == "table" and deps.tailwindcss ~= nil then
+      return true
+    end
+  end
+  return false
+end
+
+local function project_uses_tailwind(bufnr)
+  local root = vim.fs.root(bufnr, TAILWIND_MARKERS)
+  if root == nil then
+    return false
+  end
+  for _, file in ipairs(TAILWIND_MARKERS) do
+    local path = vim.fs.joinpath(root, file)
+    if vim.fn.filereadable(path) == 1 then
+      if file ~= "package.json" then
+        return true
+      end
+      return package_json_uses_tailwind(path)
+    end
+  end
+  return false
 end
 
 --- 预设实际要用的 argv：cmd 优先（两者同时给时以 cmd 为准）；否则按顺序取 cmds 里
@@ -293,32 +353,39 @@ function M.enable(name, overrides)
     M.state[name] = "user-config"
     return false
   end
-  -- 服务器初始化必需的本机路径（目前只有 vue_ls 的 tsdk）：解析不到就不启用，
-  -- 安静降级——调用方不许在这里 notify。
+  -- 服务器初始化必需的本机 typescript（vue_ls 的 tsdk / ts_ls 的 tsserver）：
+  -- 解析不到就不启用，安静降级——调用方不许在这里 notify。
   if cfg.needs_tsdk then
-    local given = cfg.init_options and cfg.init_options.typescript
-    local tsdk = type(given) == "table" and given.tsdk or nil
-    if type(tsdk) ~= "string" or tsdk == "" then
-      tsdk = M.find_tsdk(cfg.cmd)
+    local want_tsserver = cfg.needs_tsdk == "tsserver"
+    local given
+    if want_tsserver then
+      local tsserver = cfg.init_options and cfg.init_options.tsserver
+      given = type(tsserver) == "table" and (tsserver.path or tsserver.fallbackPath) or nil
+    else
+      local typescript = cfg.init_options and cfg.init_options.typescript
+      given = type(typescript) == "table" and typescript.tsdk or nil
     end
-    if tsdk == nil then
-      M.state[name] = "missing:typescript(tsdk)"
-      return false
+    if type(given) ~= "string" or given == "" then
+      local tsdk = M.find_tsdk(cfg.cmd)
+      if tsdk == nil then
+        M.state[name] = "missing:typescript(tsdk)"
+        return false
+      end
+      local inject = want_tsserver
+          and { tsserver = { fallbackPath = vim.fs.joinpath(tsdk, "tsserver.js") } }
+        or { typescript = { tsdk = tsdk } }
+      cfg.init_options = vim.tbl_deep_extend("force", {}, cfg.init_options or {}, inject)
     end
-    cfg.init_options = vim.tbl_deep_extend(
-      "force",
-      {},
-      cfg.init_options or {},
-      { typescript = { tsdk = tsdk } }
-    )
   end
-  -- root_markers / needs_tsdk / extra / cmds / hint 是本插件自己的字段，其余整份交给
-  -- vim.lsp.config（用户覆盖的 init_options / settings / handlers 等也一起透传）。
+  -- root_markers / needs_tsdk / requires_tailwind / extra / cmds / hint 是本插件自己的
+  -- 字段，其余整份交给 vim.lsp.config（用户覆盖的 init_options / settings / handlers
+  -- 等也一起透传）。
   local client_cfg = {}
   for key, value in pairs(cfg) do
     if
       key ~= "root_markers"
       and key ~= "needs_tsdk"
+      and key ~= "requires_tailwind"
       and key ~= "extra"
       and key ~= "cmds"
       and key ~= "hint"
@@ -326,7 +393,8 @@ function M.enable(name, overrides)
       client_cfg[key] = value
     end
   end
-  client_cfg.root_dir = root_dir_fn(cfg.root_markers)
+  local predicate = cfg.requires_tailwind and project_uses_tailwind or nil
+  client_cfg.root_dir = root_dir_fn(cfg.root_markers, predicate)
   vim.lsp.config(name, client_cfg)
   vim.lsp.enable(name)
   M.registered[name] = cfg.cmd
@@ -346,52 +414,6 @@ local function missing_command(name)
     return nil
   end
   return command
-end
-
---- tailwind 是附加预设：只有项目真用到才提示，否则每个不写 tailwind 的 Vue 项目都被烦一次。
---- 信号：根目录有 tailwind.config.*，或根 package.json 的 dependencies / devDependencies 里有它。
-local TAILWIND_MARKERS = {
-  "tailwind.config.js",
-  "tailwind.config.cjs",
-  "tailwind.config.mjs",
-  "tailwind.config.ts",
-  "package.json",
-}
-
-local function package_json_uses_tailwind(path)
-  local ok, lines = pcall(vim.fn.readfile, path)
-  if not ok then
-    return false
-  end
-  local decoded
-  ok, decoded = pcall(vim.json.decode, table.concat(lines, "\n"))
-  if not ok or type(decoded) ~= "table" then
-    return false
-  end
-  for _, field in ipairs({ "dependencies", "devDependencies" }) do
-    local deps = decoded[field]
-    if type(deps) == "table" and deps.tailwindcss ~= nil then
-      return true
-    end
-  end
-  return false
-end
-
-local function project_uses_tailwind(bufnr)
-  local root = vim.fs.root(bufnr, TAILWIND_MARKERS)
-  if root == nil then
-    return false
-  end
-  for _, file in ipairs(TAILWIND_MARKERS) do
-    local path = vim.fs.joinpath(root, file)
-    if vim.fn.filereadable(path) == 1 then
-      if file ~= "package.json" then
-        return true
-      end
-      return package_json_uses_tailwind(path)
-    end
-  end
-  return false
 end
 
 --- 安装命令 + 一句按语言给的备注（macOS 的替代命令这类）。命令本身是 ASCII 数据，
@@ -597,7 +619,7 @@ function M.hint(filetype)
     return gettext.t("%s 走你自己的配置", name)
   elseif state == "missing:typescript(tsdk)" then
     return gettext.t(
-      "%s 缺 typescript（`.vue` 找不到 tsdk：装进项目或服务器旁边后重启 Neovim）",
+      "%s 缺 typescript（找不到 tsdk：装进项目或服务器旁边后重启 Neovim）",
       name
     )
   elseif state ~= nil and state:match("^missing:") then

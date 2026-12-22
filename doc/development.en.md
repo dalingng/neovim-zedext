@@ -180,6 +180,9 @@ Several more standalone scripts, also run with `nvim --headless -u NONE -l`:
 - `tests/lua/native-vue.lua`: the tsdk resolution of `vue_ls` — found inside the project, found only
   next to the server executable, not found at all (no enable, no notify), and a user-supplied
   `init_options` passed through untouched.
+- `tests/lua/native-ts.lua`: the tsdk resolution of `ts_ls` — found inside the project it is written
+  to `fallbackPath` (never overriding the workspace), found only next to the server executable, not
+  found at all (no enable, no notify), and explicit `tsserver.path` / `fallbackPath` kept untouched.
 - `tests/lua/colors-index.lua`: the theme index cache — a second `discover()` reads no theme file at
   all, editing / adding a file or switching the `zed_data` directory invalidates the matching
   entries, and a garbage cache or a read-only directory neither throws nor notifies; it points

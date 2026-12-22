@@ -1127,9 +1127,10 @@ buffer.
   the missing client, gives a copy-paste install command, and points at `:ZedExt info`. It is a plain
   `vim.notify` — no prompt, no blocking. Turn it off with
   `setup({ native = { notify_missing = false } })` (on by default).
-- `tailwindcss` only warns when the project **actually uses** it: a root
+- `tailwindcss` only attaches and warns when the project **actually uses** it: a root
   `tailwind.config.{js,cjs,mjs,ts}`, or `tailwindcss` in the root `package.json`'s `dependencies` /
-  `devDependencies`. Projects without that signal (plain Vue projects included) are not bothered.
+  `devDependencies`. Projects without that signal (plain TS / JS / Vue projects included) never start
+  it (otherwise `gd` picks up the unrelated tailwindcss client and reports no definition support).
 - `scss` / `sass` (indented syntax) goes to `some_sass`: Zed's scss extension declares two
   servers, and the default one (`scss-lsp`) actually wraps `vscode-css-language-server`; the second
   (`some-sass-lsp`) is the real some-sass server. Install it with
@@ -1137,15 +1138,17 @@ buffer.
   `settings = { somesass = {} }`: the server asks for that configuration during initialization,
   and when Neovim answers null for an unconfigured section it skips the workspace scan, leaving
   cross-file jumps (`gd` / `grr`) to variables and mixins via `@use` / `@forward` empty.
-- `vue_ls` missing `typescript` (tsdk) still skips quietly as described above, with no warning; the
-  `native=` line of `:checkhealth zedext` and `:ZedExt info` remain the full list (enabled / missing
-  command / your own config).
+- `vue_ls` / `ts_ls` missing `typescript` (tsdk) still skips quietly as described above, with no
+  warning; the `native=` line of `:checkhealth zedext` and `:ZedExt info` remain the full list
+  (enabled / missing command / your own config).
 
 `tailwindcss` is the Tailwind support Zed ships built in (a built-in adapter, not an extension): the
 plugin does not install the LSP for you, so run `npm i -g @tailwindcss/language-server` first; without
-it `native.state` records `missing:tailwindcss-language-server` and the preset is skipped quietly. It
-is an add-on server that runs alongside that language's own LSP (`.vue` gets `vue_ls` and this one at
-once), so it never takes over a filetype: `.php` still goes through the `zedext-php` extension.
+it `native.state` records `missing:tailwindcss-language-server` and the preset is skipped quietly.
+Even when installed it only attaches to a buffer when the project actually uses tailwind (signal
+above). It is an add-on server that runs alongside that language's own LSP (`.vue` gets `vue_ls` and
+this one at once), so it never takes over a filetype: `.php` still goes through the `zedext-php`
+extension.
 
 `vue_ls` additionally requires typescript installed here: during `initialize` it reads
 `initializationOptions.typescript.tsdk` **unconditionally**. The plugin searches upward from the
@@ -1153,6 +1156,14 @@ current buffer / cwd for `node_modules/typescript`, then upward from the `vue-la
 directory; if neither has it the preset is skipped — opening a `.vue` file degrades quietly (no init
 error) and `:ZedExt info` says "missing typescript". An explicit
 `native = { vue_ls = { init_options = { typescript = { tsdk = "..." } } } }` wins.
+
+`ts_ls` works the same way: `typescript-language-server` throws
+`Could not find a valid TypeScript installation...` during `initialize` when it cannot find a
+typescript install. The plugin resolves tsdk in the same order and writes it into
+`initializationOptions.tsserver.fallbackPath` (a project-provided typescript still wins); when none
+is found the preset is skipped — opening a `.ts` file degrades quietly (no init error) and
+`:ZedExt info` says "missing typescript". An explicit
+`native = { ts_ls = { init_options = { tsserver = { path = "..." } } } }` (or `fallbackPath`) wins.
 
 `vue_ls` also gets `init_options.vue.hybridMode = false`: with its default `true` the server hands
 `<script>` TypeScript features to a client-side tsserver (in VS Code, `@vue/typescript-plugin`);

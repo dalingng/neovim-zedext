@@ -79,8 +79,8 @@ msgstr "%s is not installed (missing %s)"
 msgid "%s 的 ABI 未适配（扩展声明 %s），第一版只支持 %s"
 msgstr "ABI of %s is not supported (declared %s); this version supports only %s"
 
-msgid "%s 缺 typescript（`.vue` 找不到 tsdk：装进项目或服务器旁边后重启 Neovim）"
-msgstr "%s is missing typescript (`.vue` cannot find tsdk: install it into the project or next to the server, then restart Neovim)"
+msgid "%s 缺 typescript（找不到 tsdk：装进项目或服务器旁边后重启 Neovim）"
+msgstr "%s is missing typescript (cannot find tsdk: install it into the project or next to the server, then restart Neovim)"
 
 msgid "%s 解析失败：%s"
 msgstr "%s failed to resolve: %s"

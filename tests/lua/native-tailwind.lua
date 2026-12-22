@@ -134,8 +134,11 @@ check(
   tw_cfg and vim.inspect(tw_cfg and tw_cfg.filetypes)
 )
 check(
-  "root_markers / extra 是本插件字段，不写进 LSP 配置",
-  tw_cfg ~= nil and tw_cfg.root_markers == nil and tw_cfg.extra == nil,
+  "root_markers / extra / requires_tailwind 是本插件字段，不写进 LSP 配置",
+  tw_cfg ~= nil
+    and tw_cfg.root_markers == nil
+    and tw_cfg.extra == nil
+    and tw_cfg.requires_tailwind == nil,
   tw_cfg and vim.inspect(tw_cfg)
 )
 check(
@@ -148,6 +151,59 @@ check(
   vim.inspect(enable_calls)
 )
 check("状态是 enabled", native.state.tailwindcss == "enabled", vim.inspect(native.state))
+
+-- ②b 只有项目真用到 tailwind 才挂到 buffer：普通 TS 项目不启动 tailwindcss，
+-- 否则 `gd` 会把这个无关客户端算进来（「tailwindcss 不支持跳定义」）。
+local function open_file(path, ft)
+  vim.fn.mkdir(vim.fs.dirname(path), "p")
+  vim.fn.writefile({ "x" }, path)
+  vim.cmd("edit " .. vim.fn.fnameescape(path))
+  vim.bo.filetype = ft
+  return vim.api.nvim_get_current_buf()
+end
+
+local function root_for(cfg, bufnr)
+  local got = { called = false, dir = nil }
+  cfg.root_dir(bufnr, function(dir)
+    got.called = true
+    got.dir = dir
+  end)
+  return got
+end
+
+local plain_proj = vim.fs.joinpath(scratch, "plain-proj")
+vim.fn.mkdir(plain_proj, "p")
+vim.fn.writefile({ '{"name":"plain"}' }, vim.fs.joinpath(plain_proj, "package.json"))
+local plain_buf = open_file(vim.fs.joinpath(plain_proj, "a.ts"), "typescript")
+local plain_root = root_for(tw_cfg, plain_buf)
+check(
+  "没有 tailwind 信号的 TS 项目不激活 tailwindcss",
+  plain_root.called == false,
+  vim.inspect(plain_root)
+)
+
+local dep_proj = vim.fs.joinpath(scratch, "dep-proj")
+vim.fn.mkdir(dep_proj, "p")
+vim.fn.writefile(
+  { '{"devDependencies":{"tailwindcss":"^4.0.0"}}' },
+  vim.fs.joinpath(dep_proj, "package.json")
+)
+local dep_buf = open_file(vim.fs.joinpath(dep_proj, "a.ts"), "typescript")
+local dep_root = root_for(tw_cfg, dep_buf)
+check(
+  "package.json 依赖里有 tailwindcss 时激活",
+  dep_root.called == true,
+  vim.inspect(dep_root)
+)
+check("激活时的根是项目目录", dep_root.dir == dep_proj, vim.inspect(dep_root))
+
+local cfg_proj = vim.fs.joinpath(scratch, "cfg-proj")
+vim.fn.mkdir(cfg_proj, "p")
+vim.fn.writefile({ "export default {}" }, vim.fs.joinpath(cfg_proj, "tailwind.config.ts"))
+local cfg_buf = open_file(vim.fs.joinpath(cfg_proj, "a.ts"), "typescript")
+local cfg_root = root_for(tw_cfg, cfg_buf)
+check("根目录有 tailwind.config.* 时激活", cfg_root.called == true, vim.inspect(cfg_root))
+check("配置项目激活时的根是项目目录", cfg_root.dir == cfg_proj, vim.inspect(cfg_root))
 
 -- ③ 二进制不在 PATH：安静跳成 missing:<命令>，不 enable、不 notify，别的预设照旧。
 -- PATH 钉在 sh 所在目录：机器上全局装了 tailwind 时 orig_path 会命中，这里要的是「没有它」。

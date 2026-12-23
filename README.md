@@ -464,14 +464,13 @@ LSP 命令解析不出来时 `enable` 会报 `lsp_missing`（退出码 6）并�
 
 上面那条路径只翻译 **Zed 扩展**。Go / Rust / TypeScript 这类是 Zed 内置语言，marketplace
 里没有对应扩展——所以插件另给一条**不属于 Zed 扩展**的路径：内置一份
-filetype → 常见 LSP 的表，装了就接上，没装自动跳过。
+filetype → 常见 LSP 的表，默认全部注册并启用，缺依赖 / 启动失败都不拦截，交给 Neovim / 语言服务器自己处理。
 
-默认 **开**：`setup({})` 就会把本机装了的预设接上，没装的自动跳过，不会替你起一个不存在的
-进程。要关、要挑、要改命令：
+默认 **开**：`setup({})` 就会把全部预设注册并 enable。要关、要挑、要改命令：
 
 ```lua
 require("zedext").setup({
-  -- native = true,                        -- 默认值：全部预设（本机装了的那些）
+  -- native = true,                        -- 默认值：全部预设
   -- native = false,                       -- 全关
   -- native = { go = true, rust = false },          -- 按语言 / 客户端名挑
   -- native = { gopls = { cmd = { "/opt/gopls" } } }, -- 顺便覆盖命令等字段
@@ -490,18 +489,14 @@ require("zedext").setup({
 | `some_sass` | `some-sass-language-server --stdio` | scss / sass | `.git` |
 | `clangd` | `clangd` | c / cpp | `compile_commands.json`、`compile_flags.txt`、`CMakeLists.txt`、`.clangd`、`.git` |
 | `bashls` | `bash-language-server start` | sh | `.git` |
-| `basedpyright` | `basedpyright-langserver --stdio`（没装就退到 `pyright-langserver --stdio`） | python | `pyproject.toml`、`setup.py`、`setup.cfg`、`requirements.txt`、`pyrightconfig.json`、`.git` |
+| `basedpyright` | `basedpyright-langserver --stdio`（先装哪个用哪个，都没装用前者） | python | `pyproject.toml`、`setup.py`、`setup.cfg`、`requirements.txt`、`pyrightconfig.json`、`.git` |
 | `tailwindcss` | `tailwindcss-language-server --stdio` | astro / css / eruby / heex / html / js / jsx / php / svelte / ts / tsx / vue | `tailwind.config.{js,cjs,mjs,ts}`、`package.json`、`.git` |
 
 - 三条服务器的装法：`clangd` 用各发行版的包管理器（`apt install clangd` / `brew install llvm`）；
   `bash-language-server` 与 `basedpyright` 走 npm：`npm i -g bash-language-server`、
   `npm i -g basedpyright`（Neovim 圈常见的 `pyright` 也行，`npm i -g pyright`，两个都装时用前者）。
-- 只对 `vim.fn.executable(cmd[1]) == 1` 的预设 `vim.lsp.config` + `vim.lsp.enable`；**没装就跳过**，
-  `:checkhealth zedext` 的 `native=` 那行会写「缺 gopls」，`:ZedExt info` 也一样。
-- 打开缺依赖的文件会 **WARN 一次**（每条预设每会话一次）：会点出缺的客户端、给一行能直接复制的
-  安装命令，并指向 `:ZedExt info`。就是一句 `vim.notify`——不弹选择框、不阻塞。不喜欢就
-  `setup({ native = { notify_missing = false } })` 关掉（默认开）。
-- `tailwindcss` 只在该项目**真用到**时才挂、才提示：根目录有 `tailwind.config.{js,cjs,mjs,ts}`，或根
+- `native` 开启时全部预设都会写 `vim.lsp.config` 并 `vim.lsp.enable`（包括没装的）：插件不预检可执行文件、不拦截启动错误，缺命令 / 缺依赖 / 初始化失败都由 Neovim / 语言服务器自己处理（缺可执行文件时 Neovim 记 LSP 日志）。
+- `tailwindcss` 只在该项目**真用到**时才挂：根目录有 `tailwind.config.{js,cjs,mjs,ts}`，或根
   `package.json` 的 `dependencies` / `devDependencies` 里有 `tailwindcss`；没信号的普通 TS / JS /
   Vue 项目不启动它（否则 `gd` 会把无关的 tailwindcss 客户端算进来、报「不支持跳定义」）。
 - `scss` / `sass`（缩进语法）交给 `some_sass`：Zed 的 scss 扩展声明了两个 server，默认那个
@@ -512,24 +507,26 @@ require("zedext").setup({
   会全空。
   想换命令：`setup({ native = { scss = { cmd = { "/opt/some-sass-language-server", "--stdio" } } } })`
   （按 filetype 名开关，落到的就是 `some_sass` 这条预设）。
-- `vue_ls` / `ts_ls` 缺 `typescript`（tsdk）仍按上面的约定安静跳过、不提示；`:checkhealth zedext` 的
-  `native=` 一行与 `:ZedExt info` 仍是完整清单（enabled / 缺命令 / 你自己的配置）。
+- `vue_ls` / `ts_ls` 缺 `typescript`（tsdk）不再提前拦截：解析不到就不注入 tsdk /
+  `fallbackPath`、照常启用，错误由语言服务器自己报出来（例如 TypeScript 7 的
+  `Could not find a valid TypeScript installation...`）；`:checkhealth zedext` 的
+  `native=` 一行与 `:ZedExt info` 仍是完整清单（enabled / 你自己的配置）。
 - `vue_ls` 还要求本机有 typescript：服务器 `initialize` 时**无条件**读
   `initializationOptions.typescript.tsdk`。插件从当前 buffer / cwd 向上找 `node_modules/typescript`，
-  再从 `vue-language-server` 所在目录向上找；两处都找不到就跳过这个预设（打开 `.vue` 安静降级、
-  不弹 init 错误），`:ZedExt info` 写「缺 typescript」。自己显式给了 `tsdk` 的以你的为准。
+  再从 `vue-language-server` 所在目录向上找；找到就注入 tsdk，两处都找不到就不注入、照常启用这个
+  预设，由服务器自己把初始化错误报出来。自己显式给了 `tsdk` 的以你的为准。
 - `ts_ls` 同样要求项目或服务器旁边有 typescript：`typescript-language-server` 的 `initialize`
   找不到就抛 `Could not find a valid TypeScript installation...`。插件按同一顺序找 tsdk，找到后
-  写进 `initializationOptions.tsserver.fallbackPath`（workspace 自带版本时仍优先用 workspace 的），
-  找不到就跳过这个预设（打开 `.ts` 安静降级、不弹 init 错误），`:ZedExt info` 写「缺 typescript」。
-  自己显式给了 `init_options.tsserver.path` 或 `fallbackPath` 的以你的为准。
+  写进 `initializationOptions.tsserver.fallbackPath`（workspace 自带版本时仍优先用 workspace 的）；
+  找不到就不注入、照常启用，错误由服务器自己报出来（插件不拦截、也不代替它给安装提示）。自己显式
+  给了 `init_options.tsserver.path` 或 `fallbackPath` 的以你的为准。
 - `vue_ls` 还被设 `init_options.vue.hybridMode = false`：它默认 `true` 时服务器把 `<script>` 里的
   TS 功能转交给客户端侧 tsserver（VS Code 由 `@vue/typescript-plugin` 提供），Neovim 没有这个机制，
   hover / `gd` / `grr` 就静默返回空。想改回来自己写
   `native = { vue_ls = { init_options = { vue = { hybridMode = true } } } }`。
-- `tailwindcss` 是 Zed **内置**支持的 Tailwind（不是扩展，是内置适配器）：插件不代装 LSP，
-  先 `npm i -g @tailwindcss/language-server`；没装就 `missing:tailwindcss-language-server` 安静跳过。
-  装了也只在项目真用到 tailwind 时才挂到 buffer（信号见上）。
+- `tailwindcss` 是 Zed **内置**支持的 Tailwind（不是扩展，是内置适配器）：插件不代装 LSP
+  （装法：`npm i -g @tailwindcss/language-server`）；没装也照常注册并启用，交给 Neovim 处理。
+  它只在项目真用到 tailwind 时才挂到 buffer（信号见上）。
   它是**附加**服务器——和该语言自己的 LSP 并存（`.vue` 上 `vue_ls` 与它一起挂），所以不占 filetype：
   `.php` 仍走 `zedext-php` 扩展，`:ZedExt info` 的归因也给主预设。
 - 你已经在 `vim.lsp.config` 里配过同名客户端（比如自己调的 `gopls`）就**不覆盖**，两边不打架。
@@ -954,8 +951,9 @@ Lua 侧把 `command + args` 拼成 `vim.lsp.config.cmd`，`env` 列表转成 map
   csharp 与 php 混问时各起一个（第二个首包多 1.4 s，之后各自 0.02 s 级）。
 - 诊断两条通道都验过：csharp-ls 只做 pull（显式 `textDocument/diagnostic`，回来 CS0103 +
   CS8019），intelephense 走 push（读 `publishDiagnostics` 缓存，回来 P1008）。
-- 语言服务器启动失败（例如 `intelephense` 的 `#!/usr/bin/env node` 找不到 node）会立刻报
-  「语言服务器 X 已退出」；设 `ZEDEXT_MCP_DEBUG=1` 让它继承 stderr 看真实原因。
+- 语言服务器启动失败 / `initialize` 报错 / 运行中退出时，工具错误里会原样附上它的 stderr
+  （例如 `Could not find a valid TypeScript installation...`；缺可执行文件则带 spawn 的 OS 错误），
+  agent 直接拿到原因，可自行安装或调试 LSP。
 
 **帧格式**：MCP 的 stdio transport 是每行一个 JSON，没有 `Content-Length` 头——那是 LSP 的。
 官方 Rust SDK `rmcp` 的 `AsyncRwTransport` 按 `\n` 切分、单行上限 16 MiB，按 `Content-Length`

@@ -3,7 +3,7 @@ local gettext = require("zedext.gettext")
 
 local M = {}
 
---- native 的当前状态：setup() 已经记在 native.state（enabled / missing:<cmd> / user-config），
+--- native 的当前状态：setup() 已经记在 native.state（enabled / user-config / disabled），
 --- 这里只做展示，不再解析一遍配置表。
 local function describe_native()
   local native = require("zedext.native")
@@ -12,12 +12,8 @@ local function describe_native()
   end
   local parts = {}
   for name, state in pairs(native.state) do
-    local missing = state:match("^missing:(.*)$")
     if state == "enabled" then
       parts[#parts + 1] = name
-    elseif missing then
-      parts[#parts + 1] =
-        gettext.t("%s（缺 %s）", name, missing ~= "" and missing or gettext.t("命令"))
     elseif state == "user-config" then
       parts[#parts + 1] = gettext.t("%s（沿用你的配置）", name)
     end
@@ -55,7 +51,7 @@ function M.check()
       {
         'require("zedext").setup({})',
         gettext.t(
-          "默认会接上 native 预设（Go / Rust / TS 等，没装的自动跳过）与 Zed 当前配色；不想要就写 setup({ native = false, colors = false })"
+          "默认会接上 native 预设（Go / Rust / TS 等）与 Zed 当前配色；不想要就写 setup({ native = false, colors = false })"
         ),
       }
     )

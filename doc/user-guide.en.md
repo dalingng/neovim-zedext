@@ -272,11 +272,13 @@ The LSP an extension needs must already be on `PATH`: for example install `taplo
 
 The flow above is the **extension** path. Zed's built-in languages such as Go / Rust / TS / YAML have
 no marketplace extension and go through the "native language presets": `setup({})` turns them on by
-default, so `gopls` / `rust-analyzer` / `ts_ls` / `yaml-language-server` start whenever they are
-installed and are skipped otherwise. **Opening a `.go` file with no LSP** has only two causes:
-`native` was explicitly set to `false`, or `gopls` is not installed (`:checkhealth zedext` reports
-"missing gopls"). C/C++, Bash, and Python are in the presets too (`clangd` / `bash-language-server` /
-`basedpyright`, falling back to `pyright`); just install the matching binary.
+default, so `gopls` / `rust-analyzer` / `ts_ls` / `yaml-language-server` and the other presets are
+registered and enabled (a missing executable is not intercepted either; it is left to Neovim / the
+language server). **Opening a `.go` file with no LSP** has only two causes: `native` was explicitly set
+to `false`, or `gopls` is not installed (`:checkhealth zedext` lists `gopls` as enabled; for a missing
+command check `:LspLog`). C/C++, Bash, and Python are in the presets too (`clangd` /
+`bash-language-server` / `basedpyright`, using the former when basedpyright is not installed); just
+install the matching binary.
 
 ## Configuration
 
@@ -1076,8 +1078,8 @@ installing an LSP, `:ZedExt refresh` (or `<leader>zr`) resets the failure record
 
 A filetype already claimed by a `native` preset (the preset is `enabled`, or you configured a
 same-named client yourself in `vim.lsp.config`) never takes the extension path: one client per
-filetype, and no more "needs an automatic LSP download" red text. When the preset's LSP is not
-installed (`missing:*`), the extension path still runs.
+filetype, and no more "needs an automatic LSP download" red text. A `native` preset with status
+`enabled` claims its filetype even if the executable is missing, so the extension path no longer runs.
 
 Disable with `setup({ auto_enable = false })`; manual `:ZedExt` enable / disable still works.
 
@@ -1089,8 +1091,9 @@ searches upward from the buffer for `.git` / `Cargo.toml` / `composer.json` / `G
 
 Auto-enable only translates Zed extensions. Go / Rust / TypeScript and the like are Zed built-in
 languages with no marketplace extension; the plugin ships a separate built-in preset table
-(`lua/zedext/native.lua`) that is **on by default**: present means wired up, missing is skipped
-automatically, and a client you already configured yourself is never overwritten:
+(`lua/zedext/native.lua`) that is **on by default**: every preset is registered and enabled, missing
+dependencies are not intercepted (they are handled by Neovim / the language server), and a client you
+already configured yourself is never overwritten:
 
 | client | command | filetypes |
 |---|---|---|
@@ -1104,30 +1107,27 @@ automatically, and a client you already configured yourself is never overwritten
 | `some_sass` | `some-sass-language-server --stdio` | `scss` / `sass` |
 | `clangd` | `clangd` | `c` / `cpp` |
 | `bashls` | `bash-language-server start` | `sh` |
-| `basedpyright` | `basedpyright-langserver --stdio` (falls back to `pyright-langserver`) | `python` |
+| `basedpyright` | `basedpyright-langserver --stdio` (first installed wins; the former when neither is) | `python` |
 | `tailwindcss` | `tailwindcss-language-server --stdio` | `astro` / `css` / `eruby` / `heex` / `html` / `javascript` / `javascriptreact` / `php` / `svelte` / `typescript` / `typescriptreact` / `vue` |
 
 ```lua
-setup({})                                                 -- default: everything installed here
+setup({})                                                 -- default: all presets
 setup({ native = false })                                 -- turn them all off
 setup({ native = { go = true, rust = false } })           -- pick by language / client name
 setup({ native = { gopls = { cmd = { "/opt/gopls" } } } }) -- override fields such as the command
 ```
 
-Only presets whose executable exists get `vim.lsp.config` + `vim.lsp.enable`; a client of the same
-name that the user already configured is never overwritten. `basedpyright` takes candidate commands:
-`basedpyright-langserver` and `pyright-langserver` are tried in that order and the first installed one
-wins (with neither installed the former is recorded as missing). Install: `clangd` from your
-distribution's package manager (`apt install clangd` / `brew install llvm`),
-`bash-language-server` / `basedpyright` (or `pyright`) from npm. `:checkhealth zedext` shows the result on
-its `native=` line (enabled / missing command / your own config); `:ZedExt info` does the same per
-buffer.
+With `native` on, every preset gets `vim.lsp.config` + `vim.lsp.enable`; missing executables /
+dependencies / failed initialization are not intercepted and are handled by Neovim / the language
+server itself. A same-named client you already configured is never overwritten. `basedpyright` takes
+candidate commands: `basedpyright-langserver` and `pyright-langserver` are tried in that order and the
+first installed one wins (with neither installed the former is used and still enabled, so Neovim
+handles it). Install: `clangd` from your distribution's package manager (`apt install clangd` /
+`brew install llvm`), `bash-language-server` / `basedpyright` (or `pyright`) from npm.
+`:checkhealth zedext` shows the result on its `native=` line (enabled / your own config); `:ZedExt info`
+does the same per buffer.
 
-- Opening a file whose native LSP is missing raises **one WARN per preset per session**: it names
-  the missing client, gives a copy-paste install command, and points at `:ZedExt info`. It is a plain
-  `vim.notify` — no prompt, no blocking. Turn it off with
-  `setup({ native = { notify_missing = false } })` (on by default).
-- `tailwindcss` only attaches and warns when the project **actually uses** it: a root
+- `tailwindcss` only attaches when the project **actually uses** it: a root
   `tailwind.config.{js,cjs,mjs,ts}`, or `tailwindcss` in the root `package.json`'s `dependencies` /
   `devDependencies`. Projects without that signal (plain TS / JS / Vue projects included) never start
   it (otherwise `gd` picks up the unrelated tailwindcss client and reports no definition support).
@@ -1138,14 +1138,16 @@ buffer.
   `settings = { somesass = {} }`: the server asks for that configuration during initialization,
   and when Neovim answers null for an unconfigured section it skips the workspace scan, leaving
   cross-file jumps (`gd` / `grr`) to variables and mixins via `@use` / `@forward` empty.
-- `vue_ls` / `ts_ls` missing `typescript` (tsdk) still skips quietly as described above, with no
-  warning; the `native=` line of `:checkhealth zedext` and `:ZedExt info` remain the full list
-  (enabled / missing command / your own config).
+- `vue_ls` / `ts_ls` missing `typescript` (tsdk) is no longer intercepted up front: when no tsdk is
+  resolved the plugin injects neither tsdk nor `fallbackPath` and still enables the preset, leaving
+  the error to the language server itself (e.g. TypeScript 7's
+  `Could not find a valid TypeScript installation...`); the `native=` line of `:checkhealth zedext`
+  and `:ZedExt info` remain the full list (enabled / your own config).
 
 `tailwindcss` is the Tailwind support Zed ships built in (a built-in adapter, not an extension): the
-plugin does not install the LSP for you, so run `npm i -g @tailwindcss/language-server` first; without
-it `native.state` records `missing:tailwindcss-language-server` and the preset is skipped quietly.
-Even when installed it only attaches to a buffer when the project actually uses tailwind (signal
+plugin does not install the LSP for you (install it with `npm i -g @tailwindcss/language-server`);
+without it the preset is still registered and enabled, and Neovim handles the failure. It only attaches
+to a buffer when the project actually uses tailwind (signal
 above). It is an add-on server that runs alongside that language's own LSP (`.vue` gets `vue_ls` and
 this one at once), so it never takes over a filetype: `.php` still goes through the `zedext-php`
 extension.
@@ -1153,16 +1155,16 @@ extension.
 `vue_ls` additionally requires typescript installed here: during `initialize` it reads
 `initializationOptions.typescript.tsdk` **unconditionally**. The plugin searches upward from the
 current buffer / cwd for `node_modules/typescript`, then upward from the `vue-language-server`
-directory; if neither has it the preset is skipped — opening a `.vue` file degrades quietly (no init
-error) and `:ZedExt info` says "missing typescript". An explicit
+directory; when found the tsdk is injected, and when neither has it the preset is still enabled with
+nothing injected so the server reports the initialization error itself. An explicit
 `native = { vue_ls = { init_options = { typescript = { tsdk = "..." } } } }` wins.
 
 `ts_ls` works the same way: `typescript-language-server` throws
 `Could not find a valid TypeScript installation...` during `initialize` when it cannot find a
 typescript install. The plugin resolves tsdk in the same order and writes it into
 `initializationOptions.tsserver.fallbackPath` (a project-provided typescript still wins); when none
-is found the preset is skipped — opening a `.ts` file degrades quietly (no init error) and
-`:ZedExt info` says "missing typescript". An explicit
+is found nothing is injected and the preset is still enabled, so the server reports the error itself
+(the plugin neither intercepts it nor supplies an install hint). An explicit
 `native = { ts_ls = { init_options = { tsserver = { path = "..." } } } }` (or `fallbackPath`) wins.
 
 `vue_ls` also gets `init_options.vue.hybridMode = false`: with its default `true` the server hands

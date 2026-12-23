@@ -1,8 +1,8 @@
 -- vue_ls 的 tsdk（typescript 的 lib 目录）：`vue-language-server` 2.2.12 在 initialize 里
 -- 无条件读 `initializationOptions.typescript.tsdk`，不给就抛
 -- "Cannot read properties of undefined (reading 'typescript')"。
--- 这里钉三件事：项目里找得到时报上去、只有服务器旁边找得到时报上去、都找不到就不 enable
--- （quiet：不 notify），外加用户显式给 init_options 时原样透传。
+-- 这里钉三件事：项目里找得到时报上去、只有服务器旁边找得到时报上去、都找不到时照常 enable
+-- （不拦截错误，由语言服务器自己报），外加用户显式给 init_options 时原样透传。
 -- 跑法：nvim --headless -u NONE -l tests/lua/native-vue.lua
 local root = vim.fn.getcwd()
 vim.opt.runtimepath:append(root)
@@ -151,37 +151,38 @@ check(
   vim.inspect(enable_calls)
 )
 
--- ③ 都找不到：不 enable、不 notify、状态说清缺什么（打开 .vue 安静降级，不再抛 init 错）。
+-- ③ 都找不到：不拦截错误，照常 enable 但不注入 tsdk（由语言服务器自己报错）。
 reset_lsp_config("vue_ls")
 enable_calls = {}
 notify_calls = {}
 edit(vim.fs.joinpath(bare, "Other.vue"))
 local ok = pcall(native.setup, { vue_ls = { cmd = { "sh" } } })
 check("找不到 tsdk 时不抛错", ok)
-check("找不到 tsdk 时不写 vim.lsp.config", vim.lsp.config.vue_ls == nil)
-check("找不到 tsdk 时不 enable", #enable_calls == 0, vim.inspect(enable_calls))
+check("找不到 tsdk 时仍写 vim.lsp.config", vim.lsp.config.vue_ls ~= nil)
 check(
-  "找不到 tsdk 时状态是 missing:typescript(tsdk)",
-  native.state.vue_ls == "missing:typescript(tsdk)",
+  "找不到 tsdk 时仍 enable 一次 vue_ls",
+  #enable_calls == 1 and enable_calls[1] == "vue_ls",
+  vim.inspect(enable_calls)
+)
+check(
+  "找不到 tsdk 时状态是 enabled",
+  native.state.vue_ls == "enabled",
   vim.inspect(native.state)
 )
 check(
-  "找不到 tsdk 时不 notify（安静降级）",
+  "找不到 tsdk 时不注入 typescript.tsdk（hybridMode 仍保留）",
+  vim.lsp.config.vue_ls ~= nil
+    and vim.tbl_get(vim.lsp.config.vue_ls.init_options or {}, "typescript", "tsdk") == nil
+    and vim.tbl_get(vim.lsp.config.vue_ls.init_options or {}, "vue", "hybridMode") == false,
+  vim.lsp.config.vue_ls and vim.inspect(vim.lsp.config.vue_ls.init_options)
+)
+check(
+  "找不到 tsdk 时插件不 notify（错误由服务器报）",
   #notify_calls == 0,
   vim.inspect(notify_calls)
 )
 local vue_hint = native.hint("vue") or ""
-check("hint 把缺失原因说成人话", vue_hint:find("typescript") ~= nil, vue_hint)
-check(
-  "hint 指向真实能做的动作（重启 Neovim）",
-  vue_hint:find("重启") ~= nil,
-  vue_hint
-)
-check(
-  "hint 不出现不存在的 :ZedExt setup 子命令",
-  vue_hint:find(":ZedExt setup", 1, true) == nil,
-  vue_hint
-)
+check("hint 只说已启用", vue_hint == "vue_ls 已启用", vue_hint)
 
 -- ④ 用户显式给 init_options：原样到达 vim.lsp.config，不因主机没装 typescript 被跳过。
 local custom_tsdk = vim.fs.joinpath(scratch, "custom", "typescript", "lib")

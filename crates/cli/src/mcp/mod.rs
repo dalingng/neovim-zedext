@@ -759,8 +759,20 @@ fn tool_diagnostics(args: &Value, sessions: &mut Sessions) -> ToolResult {
                 pulled = items;
                 break;
             }
-            // 不支持或暂时失败：等一下再看 push 缓存，冷启动时很常见。
-            Ok(_) | Err(_) => {}
+            Ok(_) => {}
+            Err(err) => {
+                let pushed = server.pushed_diagnostics(&uri);
+                if !pushed.is_empty() {
+                    return Ok(diagnostics_payload(&file, &pushed, "push", &server.name));
+                }
+                // 只吞「服务端不支持 pull」这一种：push 型服务端会回 -32601，
+                // 冷启动时它的诊断可能稍后才推到缓存，继续等。其他错误原样返回。
+                let unsupported =
+                    err.contains("-32601") || err.to_ascii_lowercase().contains("method not found");
+                if !unsupported {
+                    return Err(err);
+                }
+            }
         }
         let pushed = server.pushed_diagnostics(&uri);
         if !pushed.is_empty() {

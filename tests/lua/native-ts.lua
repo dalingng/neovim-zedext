@@ -2,7 +2,8 @@
 -- 找不到 workspace / 自带 / 全局的 typescript 就抛
 -- "Could not find a valid TypeScript installation..."。
 -- 这里钉五件事：项目里找得到时写进 tsserver.fallbackPath、只有服务器旁边找得到时也写、
--- 都找不到就不 enable（quiet：不 notify）、用户显式给了 tsserver.path / fallbackPath 时原样保留。
+-- 都找不到时照常 enable（不拦截错误，由语言服务器自己报）、用户显式给了
+-- tsserver.path / fallbackPath 时原样保留。
 -- 跑法：nvim --headless -u NONE -l tests/lua/native-ts.lua
 local root = vim.fn.getcwd()
 vim.opt.runtimepath:append(root)
@@ -169,7 +170,7 @@ check(
   vim.inspect(enable_calls)
 )
 
--- ④ 都找不到：不 enable、不 notify、状态说清缺什么（不再弹 init 错误）。
+-- ④ 都找不到：不拦截错误，照常 enable 但不注入 tsserver（由语言服务器自己报错）。
 local bare_bin = vim.fs.joinpath(bare, "typescript-language-server")
 write_exe(bare_bin)
 edit(vim.fs.joinpath(bare, "Empty.ts"))
@@ -178,24 +179,33 @@ enable_calls = {}
 notify_calls = {}
 local ok_none = pcall(native.setup, { ts_ls = { cmd = { bare_bin } } })
 check("找不到 tsdk 时不抛错", ok_none)
-check("找不到 tsdk 时不写 vim.lsp.config", vim.lsp.config.ts_ls == nil)
-check("找不到 tsdk 时不 enable", #enable_calls == 0, vim.inspect(enable_calls))
+check("找不到 tsdk 时仍写 vim.lsp.config", vim.lsp.config.ts_ls ~= nil)
 check(
-  "找不到 tsdk 时状态是 missing:typescript(tsdk)",
-  native.state.ts_ls == "missing:typescript(tsdk)",
+  "找不到 tsdk 时仍 enable 一次 ts_ls",
+  #enable_calls == 1 and enable_calls[1] == "ts_ls",
+  vim.inspect(enable_calls)
+)
+check(
+  "找不到 tsdk 时状态是 enabled",
+  native.state.ts_ls == "enabled",
   vim.inspect(native.state)
 )
 check(
-  "找不到 tsdk 时不 notify（安静降级）",
+  "找不到 tsdk 时不注入 tsserver.fallbackPath",
+  vim.lsp.config.ts_ls ~= nil
+    and fallback_path(vim.lsp.config.ts_ls) == nil
+    and vim.lsp.config.ts_ls.init_options == nil,
+  vim.lsp.config.ts_ls and vim.inspect(vim.lsp.config.ts_ls.init_options)
+)
+check(
+  "找不到 tsdk 时插件不 notify（错误由服务器报）",
   #notify_calls == 0,
   vim.inspect(notify_calls)
 )
 vim.bo.filetype = "typescript"
-check("缺 tsdk 打开 .ts 不提示", #notify_calls == 0, vim.inspect(notify_calls))
+check("缺 tsdk 打开 .ts 插件不提示", #notify_calls == 0, vim.inspect(notify_calls))
 local ts_hint = native.hint("typescript") or ""
-check("hint 把缺失原因说成人话", ts_hint:find("typescript") ~= nil, ts_hint)
-check("hint 指向真实能做的动作（重启 Neovim）", ts_hint:find("重启") ~= nil, ts_hint)
-check("hint 不再把原因写死成 .vue", ts_hint:find("`.vue`", 1, true) == nil, ts_hint)
+check("hint 只说已启用", ts_hint == "ts_ls 已启用", ts_hint)
 
 -- ⑤ 用户显式给 tsserver.path / fallbackPath：原样保留，不因主机没装 typescript 被跳过。
 local custom_path = vim.fs.joinpath(scratch, "custom", "tsserver.js")

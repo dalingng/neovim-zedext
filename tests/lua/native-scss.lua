@@ -2,11 +2,11 @@
 -- 现场：Zed 的 zed-scss 扩展声明了两个 server——默认的 `scss-lsp` 实际包的是
 -- vscode-css-language-server，第二个 `some-sass-lsp` 才是 some-sass-language-server，而 CLI
 -- 只取第一个、没有选的入口（那一半在 `crates/cli` 里，`--server` 已补）。这里钉 Lua 侧：
--- ① 预设字段（命令 / filetype / settings / 找根标记 / hint）与 some-sass 的启动方式一致；
+-- ① 预设字段（命令 / filetype / settings / 找根标记）与 some-sass 的启动方式一致；
 -- ② cssls 不再认领 scss / sass，`.css` / `.less` 仍归它；
 -- ③ 真起一个假 LSP：`.scss` / `.sass` attach 到的客户端名是 some_sass，attach 后 zedext 的
 --    buffer 键位照旧装上（与 cssls 那套没有区别）；
--- ④ 没装 some-sass-language-server 时只记 missing、不抢 cssls，按文件提示一句安装命令。
+-- ④ 没装 some-sass-language-server 时仍注册并 enable、不抢 cssls，插件不代报提示。
 -- 跑法：nvim --headless -u NONE -l tests/lua/native-scss.lua
 local root = vim.fn.getcwd()
 vim.opt.runtimepath:append(root)
@@ -59,7 +59,7 @@ vim.notify = function(message, level)
   notify_calls[#notify_calls + 1] = { msg = message, level = level }
 end
 
--- ① 预设字段：命令、filetype、找根标记、hint。
+-- ① 预设字段：命令、filetype、找根标记、settings。
 local preset = native.PRESETS.some_sass or {}
 check("PRESETS 里有 some_sass", native.PRESETS.some_sass ~= nil)
 check(
@@ -76,11 +76,6 @@ check(
   "some_sass 用 .git 找根",
   vim.deep_equal(preset.root_markers, { ".git" }),
   vim.inspect(preset.root_markers)
-)
-check(
-  "some_sass 的 hint 是 npm 安装命令",
-  preset.hint == "npm i -g some-sass-language-server",
-  vim.inspect(preset.hint)
 )
 check(
   "some_sass 带 somesass 空配置（没有它服务器不扫工作区，跨文件跳转全空）",
@@ -228,7 +223,7 @@ check(
   end, vim.lsp.get_clients({ bufnr = sass_buf })))
 )
 
--- ④ 没装 some-sass-language-server：安静记 missing，按文件提示一句安装命令。
+-- ④ 没装 some-sass-language-server：照常注册并 enable，不代报提示；打开 .scss 交给 Neovim 处理。
 for _, name in ipairs({ "some_sass", "cssls" }) do
   for _, client in ipairs(vim.lsp.get_clients({ name = name })) do
     client:stop()
@@ -254,30 +249,27 @@ vim.env.PATH = empty_bin
 notify_calls = {}
 native.setup({ some_sass = true, cssls = { cmd = { fake_css } } })
 check(
-  "没装时 some_sass 记成 missing:<命令>",
-  native.state.some_sass == "missing:some-sass-language-server",
+  "没装时 some_sass 仍注册并状态 enabled",
+  native.state.some_sass == "enabled",
   vim.inspect(native.state)
+)
+check(
+  "没装时注册的 cmd 仍是预设命令",
+  vim.lsp.config.some_sass ~= nil
+    and vim.deep_equal(vim.lsp.config.some_sass.cmd, { "some-sass-language-server", "--stdio" }),
+  vim.lsp.config.some_sass and vim.inspect(vim.lsp.config.some_sass.cmd)
 )
 check(
   "没装 some_sass 不影响 cssls 启用",
   native.state.cssls == "enabled",
   vim.inspect(native.state)
 )
--- `open_ft` 设 filetype 时 FileType 已经派发过，提示只出一次（每条预设每会话一次）。
-open_ft("warn.scss", "scss")
-local warns = {}
-for _, item in ipairs(notify_calls) do
-  if item.level == vim.log.levels.WARN then
-    warns[#warns + 1] = item.msg
-  end
-end
-check(
-  "打开 .scss 时提示一句安装命令",
-  #warns == 1
-    and warns[1]:find("some_sass", 1, true) ~= nil
-    and warns[1]:find("npm i -g some-sass-language-server", 1, true) ~= nil,
-  vim.inspect(warns)
-)
+notify_calls = {}
+open_ft("spawn.scss", "scss")
+vim.wait(200, function()
+  return false
+end, 20)
+check("打开 .scss 时插件不代报提示", #notify_calls == 0, vim.inspect(notify_calls))
 vim.env.PATH = saved_path
 
 vim.notify = real_notify

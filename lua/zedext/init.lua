@@ -551,11 +551,15 @@ local function auto_enable_buffer(bufnr)
     return
   end
   auto_state[id] = "pending"
-  local ok = false
-  pcall(vim.api.nvim_buf_call, bufnr, function()
-    ok = M.enable(id)
+  local call_ok, enabled = pcall(vim.api.nvim_buf_call, bufnr, function()
+    return M.enable(id)
   end)
-  auto_state[id] = ok and "enabled" or "failed"
+  if not call_ok then
+    auto_state[id] = "failed"
+    notify(gettext.t("自动启用 %s 出错：%s", id, tostring(enabled)), vim.log.levels.ERROR)
+    return
+  end
+  auto_state[id] = enabled and "enabled" or "failed"
 end
 
 --- 装/清 FileType autocmd；重复 setup 幂等（先删组再建）。

@@ -56,17 +56,15 @@ jobs:
       - run: nvim --headless -u NONE -l tests/lua/run.lua
       # 默认值锚点：native / colors 默认开，colors 三档与明暗跟随。
       - run: nvim --headless -u NONE -l tests/lua/defaults.lua
-      # vue_ls 的 tsdk 解析：项目内 / 服务器旁边 / 都找不到（不 enable、不 notify）。
+      # vue_ls 的 tsdk 解析：项目内 / 服务器旁边 / 都找不到（仍 enable、不注入，错误交给服务器）。
       - run: nvim --headless -u NONE -l tests/lua/native-vue.lua
       # ts_ls 的 tsdk 解析：同上，写进 fallbackPath，用户显式 tsserver 配置原样保留。
       - run: nvim --headless -u NONE -l tests/lua/native-ts.lua
-      # clangd / bashls / basedpyright 三条预设 + Python 候选命令（先装先用、都没装安静跳过）。
+      # clangd / bashls / basedpyright 三条预设 + Python 候选命令（先装先用、都没装回退第一候选）。
       - run: nvim --headless -u NONE -l tests/lua/native-builtin.lua
-      # 打开文件缺原生 LSP 时提示一次安装命令：每条预设每会话一次、tailwind 要项目信号、可关。
-      - run: nvim --headless -u NONE -l tests/lua/native-missing.lua
-      # tailwindcss 附加预设：字段与 Zed 语言表一致、缺二进制安静跳过、不接管 filetype。
+      # tailwindcss 附加预设：字段与 Zed 语言表一致、缺二进制仍启用、不接管 filetype。
       - run: nvim --headless -u NONE -l tests/lua/native-tailwind.lua
-      # .scss 归 some_sass（.css/.less 仍 cssls，.sass 不挂）：字段、归属、真 attach 客户端名。
+      # .scss/.sass 归 some_sass（.css/.less 仍 cssls）：字段、归属、真 attach 客户端名、缺命令不拦截。
       - run: nvim --headless -u NONE -l tests/lua/native-scss.lua
       # git 显示层：hunks（已保存 / 未保存）/ sign / 只读缓存接口 / 非仓库与缺 git 降级。
       - run: nvim --headless -u NONE -l tests/lua/git-gutter.lua

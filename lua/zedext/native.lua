@@ -2,33 +2,29 @@
 ---
 --- zedext 只翻译 Zed 扩展（PHP / Ruby / TOML / C# 这类）；Go / Rust / TS 是 Zed 自己内置
 --- 的语言，marketplace 里没有扩展，装了也找不到。所以这里另给一条不属于 Zed
---- 扩展的路径：内置一份 filetype → 常见 LSP 的表，默认开，只接本机装了的（没装自动跳过，
---- 用户自己配过同名客户端也不覆盖）。
+--- 扩展的路径：内置一份 filetype → 常见 LSP 的表，默认开，用户自己配过同名客户端不覆盖。
+--- 缺可执行文件 / 依赖 / 初始化失败都不拦截，照常注册并 enable，交给 Neovim / 服务器处理。
 ---
 --- 用法：
----   native = true                       全部预设（装了的），默认值
+---   native = true                       全部预设，默认值
 ---   native = false                      全关
 ---   native = { go = true, rust = false } 按语言 / 客户端名挑
 ---   native = { gopls = { cmd = { "/opt/gopls" } } } 覆盖命令等字段
----   native = { notify_missing = false }         打开文件缺依赖时不提示（默认提示一次）
 local gettext = require("zedext.gettext")
 
 local M = {}
 
 --- 客户端名 → 预设。cmd 或 cmds 必须给一个；filetypes 是 Neovim filetype。
---- hint 是缺依赖时给人复制的安装命令（本插件字段，不透传给 vim.lsp.config）。
 M.PRESETS = {
   gopls = {
     cmd = { "gopls" },
     filetypes = { "go", "gomod", "gowork", "gotmpl" },
     root_markers = { "go.work", "go.mod", ".git" },
-    hint = "go install golang.org/x/tools/gopls@latest",
   },
   rust_analyzer = {
     cmd = { "rust-analyzer" },
     filetypes = { "rust" },
     root_markers = { "Cargo.toml", ".git" },
-    hint = "rustup component add rust-analyzer",
   },
   ts_ls = {
     cmd = { "typescript-language-server", "--stdio" },
@@ -37,9 +33,8 @@ M.PRESETS = {
     -- typescript-language-server 在 initialize 里找不到 workspace / 自带 / 全局的
     -- typescript 就抛 "Could not find a valid TypeScript installation..."。
     -- 找到后写进 initializationOptions.tsserver.fallbackPath（workspace 有版本时
-    -- 仍然优先用 workspace 的），找不到就不启用（见 M.find_tsdk）。
+    -- 仍然优先用 workspace 的）；找不到就不注入、照常启用，错误由服务器自己报（见 M.find_tsdk）。
     needs_tsdk = "tsserver",
-    hint = "npm i -g typescript-language-server typescript",
   },
   vue_ls = {
     cmd = { "vue-language-server", "--stdio" },
@@ -53,28 +48,24 @@ M.PRESETS = {
     -- @vue/language-server 2.x 在 initialize 里无条件读
     -- initializationOptions.typescript.tsdk，不给就在 initialize 阶段抛
     -- "Cannot read properties of undefined (reading 'typescript')"。
-    -- 具体目录在这里按本机解析（见 M.find_tsdk），解析不到就不启用。
+    -- 具体目录在这里按本机解析（见 M.find_tsdk），解析不到就不注入、照常启用，错误由服务器自己报。
     needs_tsdk = true,
-    hint = "npm i -g @vue/language-server typescript",
   },
   yaml_ls = {
     cmd = { "yaml-language-server", "--stdio" },
     filetypes = { "yaml" },
     root_markers = { ".git" },
-    hint = "npm i -g yaml-language-server",
   },
   jsonls = {
     cmd = { "vscode-json-language-server", "--stdio" },
     filetypes = { "json", "jsonc" },
     root_markers = { ".git" },
-    hint = "npm i -g vscode-langservers-extracted",
   },
   cssls = {
     cmd = { "vscode-css-language-server", "--stdio" },
     -- scss / sass（缩进语法）交给 some_sass（见下）。
     filetypes = { "css", "less" },
     root_markers = { ".git" },
-    hint = "npm i -g vscode-langservers-extracted",
   },
   -- Zed 的 scss 扩展（bajrangCoder/zed-scss）声明了两个 server：默认的 `scss-lsp` 实际包的
   -- 是 vscode-css-language-server，第二个 `some-sass-lsp` 才是 some-sass-language-server。
@@ -88,7 +79,6 @@ M.PRESETS = {
     -- section 回 null，它就不做工作区扫描，@use / @forward 的跨文件跳转（gd / grr）全空。
     -- 给空表走服务端默认值。
     settings = { somesass = {} },
-    hint = "npm i -g some-sass-language-server",
   },
   clangd = {
     cmd = { "clangd" },
@@ -100,17 +90,15 @@ M.PRESETS = {
       ".clangd",
       ".git",
     },
-    hint = "apt install clangd",
   },
   bashls = {
     cmd = { "bash-language-server", "start" },
     filetypes = { "sh" },
     root_markers = { ".git" },
-    hint = "npm i -g bash-language-server",
   },
   basedpyright = {
     -- Python 生态有 basedpyright（Zed 默认）与 pyright（Neovim 圈常见）两个可互换的服务器：
-    -- 先装哪个用哪个，都没装就安静跳过。
+    -- 先装哪个用哪个，都没装就用第一候选（照常启用，交给 Neovim 处理）。
     cmds = {
       { "basedpyright-langserver", "--stdio" },
       { "pyright-langserver", "--stdio" },
@@ -133,7 +121,6 @@ M.PRESETS = {
         },
       },
     },
-    hint = "npm i -g basedpyright",
   },
   -- Zed 内置的 Tailwind 支持（不是扩展）：它替你拉起 npm 包
   -- `@tailwindcss/language-server` 的 `tailwindcss-language-server --stdio`，挂在这些语言上。
@@ -164,7 +151,6 @@ M.PRESETS = {
       "package.json",
       ".git",
     },
-    hint = "npm i -g @tailwindcss/language-server",
     extra = true,
     -- 只有项目真用到 tailwind 才挂（信号与缺失提示相同：tailwind.config.* 或根
     -- package.json 的 dependencies / devDependencies）。否则每个普通 TS / JS / Vue
@@ -173,7 +159,7 @@ M.PRESETS = {
   },
 }
 
---- 客户端名 → 状态：enabled | missing:<命令> | user-config | disabled。
+--- 客户端名 → 状态：enabled | user-config | disabled。
 --- `:ZedExt info` 与排障都靠它，别在别处另存一份。
 M.state = {}
 
@@ -182,12 +168,6 @@ M.registered = {}
 
 --- 本次 setup 是否开了原生预设（false / nil 就是没开）。
 M.active = false
-
---- 本次会话已经提示过的预设名：每条预设只提醒一次，setup() 时清空。
-M.hinted = {}
-
---- 打开文件时缺依赖要不要 WARN（setup({ native = { notify_missing = false } }) 关闭）。
-M.notify_missing = true
 
 --- 语言名（filetype）与客户端名都能作为开关的 key。
 --- 附加预设（`extra`）只认客户端名：`vue = true` 必须落到 vue_ls，不能被 tailwindcss 抢走。
@@ -309,7 +289,7 @@ local function project_uses_tailwind(bufnr)
 end
 
 --- 预设实际要用的 argv：cmd 优先（两者同时给时以 cmd 为准）；否则按顺序取 cmds 里
---- 第一个 argv[1] 已安装的。都没装返回 nil，由调用方按第一候选报 missing。
+--- 第一个 argv[1] 已安装的；都没装就用第一候选，交给 Neovim 处理。
 function M.resolve_cmd(preset)
   if preset.cmd ~= nil then
     return preset.cmd
@@ -319,7 +299,7 @@ function M.resolve_cmd(preset)
       return argv
     end
   end
-  return nil
+  return preset.cmds and preset.cmds[1] or nil
 end
 
 --- 注册并启用一个预设。返回 true 表示这次真的 enable 了。
@@ -331,12 +311,6 @@ function M.enable(name, overrides)
   local cfg = vim.tbl_deep_extend("force", {}, preset, overrides or {})
   local command = M.resolve_cmd(cfg)
   if command == nil then
-    local first = cfg.cmds and cfg.cmds[1]
-    M.state[name] = "missing:" .. (first and first[1] or "")
-    return false
-  end
-  if vim.fn.executable(command[1]) ~= 1 then
-    M.state[name] = "missing:" .. command[1]
     return false
   end
   cfg.cmd = command
@@ -353,8 +327,8 @@ function M.enable(name, overrides)
     M.state[name] = "user-config"
     return false
   end
-  -- 服务器初始化必需的本机 typescript（vue_ls 的 tsdk / ts_ls 的 tsserver）：
-  -- 解析不到就不启用，安静降级——调用方不许在这里 notify。
+  -- 服务器初始化可能需要的本机 typescript（vue_ls 的 tsdk / ts_ls 的 tsserver）：
+  -- 解析得到就注入；解析不到不拦截，照常启用，让语言服务器自己报错。
   if cfg.needs_tsdk then
     local want_tsserver = cfg.needs_tsdk == "tsserver"
     local given
@@ -367,17 +341,15 @@ function M.enable(name, overrides)
     end
     if type(given) ~= "string" or given == "" then
       local tsdk = M.find_tsdk(cfg.cmd)
-      if tsdk == nil then
-        M.state[name] = "missing:typescript(tsdk)"
-        return false
+      if tsdk ~= nil then
+        local inject = want_tsserver
+            and { tsserver = { fallbackPath = vim.fs.joinpath(tsdk, "tsserver.js") } }
+          or { typescript = { tsdk = tsdk } }
+        cfg.init_options = vim.tbl_deep_extend("force", {}, cfg.init_options or {}, inject)
       end
-      local inject = want_tsserver
-          and { tsserver = { fallbackPath = vim.fs.joinpath(tsdk, "tsserver.js") } }
-        or { typescript = { tsdk = tsdk } }
-      cfg.init_options = vim.tbl_deep_extend("force", {}, cfg.init_options or {}, inject)
     end
   end
-  -- root_markers / needs_tsdk / requires_tailwind / extra / cmds / hint 是本插件自己的
+  -- root_markers / needs_tsdk / requires_tailwind / extra / cmds 是本插件自己的
   -- 字段，其余整份交给 vim.lsp.config（用户覆盖的 init_options / settings / handlers
   -- 等也一起透传）。
   local client_cfg = {}
@@ -388,7 +360,6 @@ function M.enable(name, overrides)
       and key ~= "requires_tailwind"
       and key ~= "extra"
       and key ~= "cmds"
-      and key ~= "hint"
     then
       client_cfg[key] = value
     end
@@ -402,110 +373,11 @@ function M.enable(name, overrides)
   return true
 end
 
---- 「缺依赖」提示只认 missing:<命令>；tsdk 那种「服务器装了、项目缺 typescript」
---- 不提示（#81 的约定是打开 .vue 安静降级，`:ZedExt info` 里照旧写明）。
-local TSDK_MISSING = "typescript(tsdk)"
-
---- 缺的服务器命令；状态不是 missing:<命令> 就 nil（enabled / user-config / disabled 都安静）。
-local function missing_command(name)
-  local state = M.state[name]
-  local command = type(state) == "string" and state:match("^missing:(.+)$") or nil
-  if command == nil or command == TSDK_MISSING then
-    return nil
-  end
-  return command
-end
-
---- 安装命令 + 一句按语言给的备注（macOS 的替代命令这类）。命令本身是 ASCII 数据，
---- 注释走 gettext（`NOTES`），别把中文混进能直接复制的命令里。
--- 安装命令后面的备注（按 preset 名）：命令本身是 ASCII，说明才需要翻译。
-local NOTES = {
-  clangd = "（macOS：brew install llvm）",
-  basedpyright = "（也可以 npm i -g pyright）",
-}
-
-local function hint_text(name, command)
-  local preset = M.PRESETS[name]
-  local text = (preset and preset.hint) or command
-  local note = NOTES[name]
-  if note ~= nil then
-    text = text .. gettext.t(note)
-  end
-  return text
-end
-
---- 提示一句：打开的文件 + 缺哪个预设 + 能直接复制的安装命令 + 去哪看全部。
-local function report_missing(ft, name, command)
-  M.hinted[name] = true
-  vim.notify(
-    "zedext: "
-      .. gettext.t(
-        "打开 .%s 需要 %s（没装）。装它：%s。:ZedExt info 看全部原生预设。",
-        ft,
-        name,
-        hint_text(name, command)
-      ),
-    vim.log.levels.WARN
-  )
-end
-
---- FileType 时检查：该 filetype 的主预设 + 附加预设，缺哪个提示哪个（每条每会话一次）。
-local function notify_missing_on_filetype(args)
-  if not M.active or not M.notify_missing then
-    return
-  end
-  local bufnr = args.buf
-  local ft = vim.bo[bufnr].filetype
-  if ft == "" then
-    return
-  end
-  local names = {}
-  local primary = M.preset_for(ft)
-  if primary ~= nil then
-    names[#names + 1] = primary
-  end
-  local extras = {}
-  for name, preset in pairs(M.PRESETS) do
-    if preset.extra == true and vim.tbl_contains(preset.filetypes, ft) then
-      extras[#extras + 1] = name
-    end
-  end
-  table.sort(extras)
-  vim.list_extend(names, extras)
-  for _, name in ipairs(names) do
-    local command = missing_command(name)
-    if
-      command ~= nil
-      and M.hinted[name] == nil
-      and (M.PRESETS[name].extra ~= true or project_uses_tailwind(bufnr))
-    then
-      report_missing(ft, name, command)
-    end
-  end
-end
-
---- setup() 建一次 FileType autocmd；重复 setup 用 augroup clear 覆盖，不叠加。
-local function install_missing_notify(enabled)
-  local group = vim.api.nvim_create_augroup("zedext_native_missing", { clear = true })
-  if not enabled then
-    return
-  end
-  vim.api.nvim_create_autocmd("FileType", {
-    group = group,
-    callback = notify_missing_on_filetype,
-    desc = gettext.t("zedext: 缺原生 LSP 时提示一次安装命令"),
-  })
-end
-
 --- setup() 里调用。cfg 就是 options.native：false/nil 什么都不做。
 --- 返回这次启用成功的客户端名（排好序，测试与 info 都用）。
 function M.setup(cfg)
   M.active = false
   M.state = {}
-  M.hinted = {}
-  M.notify_missing = true
-  -- 先清掉上一次 setup 的提示 autocmd；native 关着就到此为止，不留空转的回调。
-  install_missing_notify(false)
   if cfg == nil or cfg == false then
     return {}
   end
@@ -515,36 +387,25 @@ function M.setup(cfg)
       wanted[name] = {}
     end
   elseif type(cfg) == "table" then
-    M.notify_missing = cfg.notify_missing ~= false
     local index = key_index()
-    local picked = 0
     for key, value in pairs(cfg) do
-      if key ~= "notify_missing" then
-        picked = picked + 1
-        local name = index[key]
-        if name == nil then
-          vim.notify(
-            "zedext: "
-              .. gettext.t(
-                "未知的原生语言预设 %q（可选：%s）",
-                tostring(key),
-                table.concat(vim.tbl_keys(M.PRESETS), ", ")
-              ),
-            vim.log.levels.WARN
-          )
-        elseif value == true then
-          wanted[name] = {}
-        elseif type(value) == "table" then
-          wanted[name] = value
-        end
-        -- value == false 就是不启用这个预设，默认就没开，不用记
-      end
-    end
-    -- 只写了开关（native = { notify_missing = false }）：其余照默认，全部预设都开。
-    if picked == 0 and cfg.notify_missing ~= nil then
-      for name in pairs(M.PRESETS) do
+      local name = index[key]
+      if name == nil then
+        vim.notify(
+          "zedext: "
+            .. gettext.t(
+              "未知的原生语言预设 %q（可选：%s）",
+              tostring(key),
+              table.concat(vim.tbl_keys(M.PRESETS), ", ")
+            ),
+          vim.log.levels.WARN
+        )
+      elseif value == true then
         wanted[name] = {}
+      elseif type(value) == "table" then
+        wanted[name] = value
       end
+      -- value == false 就是不启用这个预设，默认就没开，不用记
     end
   else
     vim.notify(
@@ -555,7 +416,6 @@ function M.setup(cfg)
   end
 
   M.active = true
-  install_missing_notify(true)
   -- 这次没要的预设记成 disabled，方便 info 说清「有预设但没开」
   for name in pairs(M.PRESETS) do
     if wanted[name] == nil and M.state[name] == nil then
@@ -617,13 +477,6 @@ function M.hint(filetype)
     return gettext.t("%s 已启用", name)
   elseif state == "user-config" then
     return gettext.t("%s 走你自己的配置", name)
-  elseif state == "missing:typescript(tsdk)" then
-    return gettext.t(
-      "%s 缺 typescript（找不到 tsdk：装进项目或服务器旁边后重启 Neovim）",
-      name
-    )
-  elseif state ~= nil and state:match("^missing:") then
-    return gettext.t("%s 没装（缺 %s）", name, state:sub(#"missing:" + 1))
   elseif M.active then
     return gettext.t("%s 未启用", name)
   end

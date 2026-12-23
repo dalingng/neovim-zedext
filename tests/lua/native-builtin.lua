@@ -1,5 +1,5 @@
 -- clangd（C/C++）、bashls（sh）、basedpyright（Python）三条内置预设，以及 Python
--- 「候选命令」：basedpyright-langserver 与 pyright-langserver 先装先用，都没装安静跳过。
+-- 「候选命令」：basedpyright-langserver 与 pyright-langserver 先装先用，都没装用第一候选。
 -- 跑法：nvim --headless -u NONE -l tests/lua/native-builtin.lua
 local root = vim.fn.getcwd()
 vim.opt.runtimepath:append(root)
@@ -285,23 +285,35 @@ check(
   vim.inspect(native.registered)
 )
 
--- ⑥ 两个都没装：状态按第一候选报 missing，不写配置、不 enable、不 notify。
+-- ⑥ 两个都没装：回退第一候选，照常写配置、enable、状态 enabled（错误交给 Neovim 报）。
 reset_all("clangd", "bashls", "basedpyright")
 stub_executable({})
 native.setup({ basedpyright = true })
+py_cfg = vim.lsp.config.basedpyright
 check(
-  "两个 Python 服务器都没装时状态是 missing:basedpyright-langserver",
-  native.state.basedpyright == "missing:basedpyright-langserver",
+  "两个 Python 服务器都没装时 cmd 是第一候选",
+  py_cfg ~= nil and vim.deep_equal(py_cfg.cmd, { "basedpyright-langserver", "--stdio" }),
+  py_cfg and vim.inspect(py_cfg.cmd)
+)
+check(
+  "两个都没装时照常 enable",
+  #enable_calls == 1 and enable_calls[1] == "basedpyright",
+  vim.inspect(enable_calls)
+)
+check(
+  "两个都没装时状态是 enabled",
+  native.state.basedpyright == "enabled",
   vim.inspect(native.state)
 )
-check("两个都没装时不写 vim.lsp.config", vim.lsp.config.basedpyright == nil)
-check("两个都没装时不 enable", #enable_calls == 0, vim.inspect(enable_calls))
 check(
-  "两个都没装时安静跳过（不 notify）",
+  "两个都没装时不代报提示（不 notify）",
   #notify_calls == 0,
   vim.inspect(notify_calls)
 )
-check("两个都没装时 claims('python') 是 nil", native.claims("python") == nil)
+check(
+  "两个都没装时 claims('python') 是 basedpyright",
+  native.claims("python") == "basedpyright"
+)
 
 -- ⑦ 用户覆盖 cmd：cmd 优先于 cmds，sh 当替身。
 reset_all("clangd", "bashls", "basedpyright")

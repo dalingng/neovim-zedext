@@ -178,11 +178,12 @@ Several more standalone scripts, also run with `nvim --headless -u NONE -l`:
   `XDG_DATA_HOME` / `XDG_CONFIG_HOME` at a temporary directory, so it never reads the local Zed
   configuration.
 - `tests/lua/native-vue.lua`: the tsdk resolution of `vue_ls` — found inside the project, found only
-  next to the server executable, not found at all (no enable, no notify), and a user-supplied
-  `init_options` passed through untouched.
+  next to the server executable, not found at all (still enabled, tsdk not injected, error left to the
+  server), and a user-supplied `init_options` passed through untouched.
 - `tests/lua/native-ts.lua`: the tsdk resolution of `ts_ls` — found inside the project it is written
   to `fallbackPath` (never overriding the workspace), found only next to the server executable, not
-  found at all (no enable, no notify), and explicit `tsserver.path` / `fallbackPath` kept untouched.
+  found at all (still enabled, tsserver not injected, error left to the server), and explicit
+  `tsserver.path` / `fallbackPath` kept untouched.
 - `tests/lua/colors-index.lua`: the theme index cache — a second `discover()` reads no theme file at
   all, editing / adding a file or switching the `zed_data` directory invalidates the matching
   entries, and a garbage cache or a read-only directory neither throws nor notifies; it points
@@ -190,14 +191,16 @@ Several more standalone scripts, also run with `nvim --headless -u NONE -l`:
 - `tests/lua/auto-native.lua`: native claims make the extension path step aside — with a preset
   `enabled` or `user-config`, the same filetype is never resolved / notified / registered as
   `zedext-<id>`, `vue_ls` still attaches, and the extension path works as before when
-  `native = false`; it uses a fake CLI plus a fake LSP and does not depend on what is installed.
+  `native = false`; a thrown error during auto-enable is reported via an ERROR notification and the
+  extension is not retried. It uses a fake CLI plus a fake LSP and does not depend on what is installed.
 - `tests/lua/health.lua`: the setup check of `:checkhealth zedext` (headless swaps `vim.health` for a
   collector; the real rendering is checked in a TUI).
 - `tests/lua/native-scss.lua`: who owns `.scss` / `.sass` — the `some_sass` preset fields (command /
-  filetype / settings / root markers / hint), `cssls` no longer claiming scss / sass while
+  filetype / settings / root markers), `cssls` no longer claiming scss / sass while
   `.css` / `.less` still go to it; with a real fake LSP the `.scss` / `.sass` client attaches as
   `some_sass` and the buffer-local `gd` / `K` keymaps are installed as before, while a missing
-  server is recorded as `missing:` and gets one install hint per file.
+  server is still registered and enabled, and opening a file is left to Neovim (the plugin supplies
+  no install hint).
 - `tests/lua/locations.lua`: the floating-window takeover for `gd` / `gD` plus the picker preview —
   multiple results open a floating list with an empty `getqflist()` and no `quickfix == 1` window in
   `getwininfo()`, a single result jumps directly and leaves the original position on the jumplist,

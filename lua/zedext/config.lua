@@ -20,8 +20,8 @@ M.defaults = {
   --- 选择器后端：nil 自动（telescope → fzf-lua → snacks → 内置浮窗），
   --- 也可写死 "telescope" | "fzf-lua" | "snacks" | "builtin" | "ui_select"。
   picker = nil,
-  --- 原生语言（Zed 内置、没有扩展的语言）的 LSP 预设：默认 true（本机装了的都接上，
-  --- 没装自动跳过）；false 全关，表则按语言 / 客户端名挑，见 native.lua。
+  --- 原生语言（Zed 内置、没有扩展的语言）的 LSP 预设：默认 true（全部预设注册并 enable，
+  --- 缺依赖 / 启动失败不拦截）；false 全关，表则按语言 / 客户端名挑，见 native.lua。
   native = true,
   --- 扩展自带的 snippet（VSCode 格式）：默认开。`<Tab>` 只在光标前的词精确等于某个
   --- prefix 时展开，补全菜单开着时不抢；false 整组关，keys.expand 可换成别的键。

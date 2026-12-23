@@ -9,6 +9,7 @@
 -- ③ 用户自己配了同名客户端（native 状态 user-config）也算 native 占住了这个 filetype；
 -- ④ setup 之前就开着的 .vue 同样不跑扩展（native 先于 auto_enable 初始化）；
 -- ⑤ native = false 时扩展路径照旧 attach。
+-- ⑥ 自动启用抛错：ERROR 通知带出错误，不静默吞掉，也不重试同一个扩展。
 -- 跑法：nvim --headless -u NONE -l tests/lua/auto-native.lua
 local root = vim.fn.getcwd()
 vim.opt.runtimepath:append(root)
@@ -320,6 +321,29 @@ check(
 )
 check("native=false 时没有 ERROR 级 notify", #errors() == 0, vim.inspect(errors()))
 cleanup(buf, "zedext-vue")
+
+local orig_enable = zedext.enable
+zedext.enable = function()
+  error("boom")
+end
+vim.fn.writefile({}, call_log)
+notify_calls = {}
+buf = open_ft("Boom.yaml", "yaml")
+local boom_errors = errors()
+check(
+  "自动启用抛错时 ERROR 通知带出错误",
+  #boom_errors == 1
+    and boom_errors[1]:find("自动启用 yaml 出错", 1, true) ~= nil
+    and boom_errors[1]:find("boom", 1, true) ~= nil,
+  vim.inspect(boom_errors)
+)
+notify_calls = {}
+local boom_buf = open_ft("Boom2.yaml", "yaml")
+check("失败的扩展不再重试", #errors() == 0, vim.inspect(errors()))
+check("没有注册 zedext-yaml", vim.lsp.config["zedext-yaml"] == nil)
+zedext.enable = orig_enable
+cleanup(boom_buf, "zedext-yaml")
+cleanup(buf, "zedext-yaml")
 
 vim.notify = orig_notify
 vim.env.FAKE_LIST_JSON = nil

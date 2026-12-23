@@ -273,6 +273,58 @@ fn tool_errors_come_back_as_is_error_content() {
 }
 
 #[test]
+fn lsp_startup_error_includes_server_stderr() {
+    let dir = workdir("lsp-stderr");
+    let file = dir.join("main.ts");
+    std::fs::write(&file, "const x = 1\n").expect("写源文件");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/failing_lsp.js");
+    let cmd = format!("node {}", script.display());
+    let mut mcp = Mcp::start_with(&["--lsp", &cmd]);
+
+    let reply = tool_call(&mut mcp, 1, "definition", &file);
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .expect("text");
+    assert!(
+        text.contains("Could not find a valid TypeScript installation"),
+        "错误要原样带回 LSP stderr: {text}"
+    );
+    assert!(text.contains("语言服务器 stderr"), "{text}");
+
+    assert_eq!(mcp.close(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lsp_exit_during_request_includes_server_stderr() {
+    let dir = workdir("lsp-crash");
+    let file = dir.join("main.ts");
+    std::fs::write(&file, "const x = 1\n").expect("写源文件");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/crash_lsp.js");
+    let cmd = format!("node {}", script.display());
+    let mut mcp = Mcp::start_with(&["--lsp", &cmd]);
+
+    let reply = mcp.call(
+        1,
+        "tools/call",
+        json!({ "name": "diagnostics", "arguments": { "file": file.to_str().expect("路径") } }),
+    );
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .expect("text");
+    assert!(text.contains("已退出"), "{text}");
+    assert!(
+        text.contains("diagnostic worker failed"),
+        "错误要原样带回 LSP stderr: {text}"
+    );
+
+    assert_eq!(mcp.close(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn diagnostics_requires_only_file() {
     let mut mcp = Mcp::start();
     // 缺 file：报错走 isError，不会 panic，也不会去起语言服务器。

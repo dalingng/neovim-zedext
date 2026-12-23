@@ -232,11 +232,11 @@ require("zedext").setup()
 装好后 `:ZedExt refresh` 清缓存再试。
 
 上面是**扩展**这条路。Go / Rust / TS / YAML 这类 Zed 内置语言没有 marketplace 扩展，走「原生
-语言预设」：`setup({})` 默认就开，本机装了的 `gopls` / `rust-analyzer` / `ts_ls` /
-`yaml-language-server` 会自动接上，没装的自动跳过。**打开 `.go` 没反应**只有两种原因：`native`
-被显式写成 `false`，或者本机没装 `gopls`（`:checkhealth zedext` 会写「缺 gopls」）。C/C++、Bash、
-Python 也在预设里（`clangd` / `bash-language-server` / `basedpyright`，没装 basedpyright 就退到
-`pyright`），装好对应二进制即可。
+语言预设」：`setup({})` 默认就开，`gopls` / `rust-analyzer` / `ts_ls` / `yaml-language-server`
+等预设都会注册并 enable（缺可执行文件也不拦截，交给 Neovim / 语言服务器处理）。**打开 `.go` 没反应**
+只有两种原因：`native` 被显式写成 `false`，或者本机没装 `gopls`（`:checkhealth zedext` 会列出
+`gopls` 为 enabled，缺命令看 `:LspLog`）。C/C++、Bash、Python 也在预设里（`clangd` /
+`bash-language-server` / `basedpyright`，没装 basedpyright 就用前者），装好对应二进制即可。
 
 ## 配置项
 
@@ -962,7 +962,7 @@ setup({ keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } }
 
 已经由 `native` 预设接管的 filetype（预设状态是 `enabled`，或你自己在 `vim.lsp.config` 里配了
 同名客户端）不会再走扩展这条路：同一 filetype 只挂一个客户端，也不会再冒「需要自动下载 LSP」。
-`native` 没装对应 LSP 时（状态是 `missing:*`）扩展路径照旧。
+`native` 预设只要状态是 `enabled` 就占住 filetype（缺可执行文件也算），扩展路径不再跑。
 
 关闭：`setup({ auto_enable = false })`，不影响手动 `:ZedExt` 启用 / 停用。
 
@@ -973,8 +973,8 @@ setup({ keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } }
 ## 原生语言预设
 
 自动启用只翻译 Zed 扩展。Go / Rust / TypeScript 这些是 Zed 内置语言，marketplace 里没有扩展；
-插件另给一份内置预设（`lua/zedext/native.lua`），默认开：装了就接、没装自动跳过，用户自己
-在 `vim.lsp.config` 里配过同名客户端的不覆盖。
+插件另给一份内置预设（`lua/zedext/native.lua`），默认开：全部预设注册并 enable，缺依赖也不拦截
+（交给 Neovim / 语言服务器处理），用户在 `vim.lsp.config` 里配过同名客户端的不覆盖。
 
 | 客户端 | 命令 | filetypes |
 |---|---|---|
@@ -988,26 +988,24 @@ setup({ keymaps = { ["<leader>zx"] = { rhs = "<cmd>ZedExt<cr>", desc = "..." } }
 | `some_sass` | `some-sass-language-server --stdio` | `scss` / `sass` |
 | `clangd` | `clangd` | `c` / `cpp` |
 | `bashls` | `bash-language-server start` | `sh` |
-| `basedpyright` | `basedpyright-langserver --stdio`（没装就退到 `pyright-langserver`） | `python` |
+| `basedpyright` | `basedpyright-langserver --stdio`（先装哪个用哪个，都没装用前者） | `python` |
 | `tailwindcss` | `tailwindcss-language-server --stdio` | `astro` / `css` / `eruby` / `heex` / `html` / `javascript` / `javascriptreact` / `php` / `svelte` / `typescript` / `typescriptreact` / `vue` |
 
 ```lua
-setup({})                                                 -- 默认：本机装了的全接
+setup({})                                                 -- 默认：全部预设都接
 setup({ native = false })                                 -- 全关
 setup({ native = { go = true, rust = false } })           -- 按语言 / 客户端名挑
 setup({ native = { gopls = { cmd = { "/opt/gopls" } } } }) -- 覆盖命令等字段
 ```
 
-只对 executable 的预设写 `vim.lsp.config` + `vim.lsp.enable`；同名客户端用户已配过就不覆盖。
+`native` 开启时全部预设都会写 `vim.lsp.config` + `vim.lsp.enable`，缺可执行文件 / 依赖 /
+初始化失败都不拦截，交给 Neovim / 语言服务器自己处理；同名客户端用户已配过就不覆盖。
 `basedpyright` 是候选命令：`basedpyright-langserver` 与 `pyright-langserver` 先装哪个用哪个，都没装
-就按前者记 missing。装法：`clangd` 走发行版的包管理器（`apt install clangd` / `brew install llvm`），
-`bash-language-server` / `basedpyright`（或 `pyright`）走 npm。具体接上了哪个、哪个缺命令，看
-`:checkhealth zedext` 的 `native=` 一行，或 `:ZedExt info`。
+就用前者（照常启用，交给 Neovim 处理）。装法：`clangd` 走发行版的包管理器（`apt install clangd` /
+`brew install llvm`），`bash-language-server` / `basedpyright`（或 `pyright`）走 npm。具体接上了哪个、
+哪个走你自己的配置，看 `:checkhealth zedext` 的 `native=` 一行，或 `:ZedExt info`。
 
-- 打开缺依赖的文件会 **WARN 一次**（每条预设每会话一次）：会点出缺的客户端、给一行能直接复制的
-  安装命令，并指向 `:ZedExt info`。就是一句 `vim.notify`——不弹选择框、不阻塞。不喜欢就
-  `setup({ native = { notify_missing = false } })` 关掉（默认开）。
-- `tailwindcss` 只在该项目**真用到**时才挂、才提示：根目录有 `tailwind.config.{js,cjs,mjs,ts}`，或根
+- `tailwindcss` 只在该项目**真用到**时才挂：根目录有 `tailwind.config.{js,cjs,mjs,ts}`，或根
   `package.json` 的 `dependencies` / `devDependencies` 里有 `tailwindcss`；没信号的普通 TS / JS /
   Vue 项目不启动它（否则 `gd` 会把无关的 tailwindcss 客户端算进来、报「不支持跳定义」）。
 - `scss` / `sass`（缩进语法）交给 `some_sass`：Zed 的 scss 扩展声明了两个 server，默认那个
@@ -1016,25 +1014,26 @@ setup({ native = { gopls = { cmd = { "/opt/gopls" } } } }) -- 覆盖命令等字
   预设自带 `settings = { somesass = {} }`：服务器初始化时要这份配置，Neovim 对没配过的
   section 回 null 它就不扫工作区，`@use` / `@forward` 的变量、混入跨文件跳转（`gd` / `grr`）
   会全空。
-- `vue_ls` / `ts_ls` 缺 `typescript`（tsdk）仍按上面的约定安静跳过、不提示；`:checkhealth zedext` 的
-  `native=` 一行与 `:ZedExt info` 仍是完整清单（enabled / 缺命令 / 你自己的配置）。
+- `vue_ls` / `ts_ls` 缺 `typescript`（tsdk）不再提前拦截：解析不到就不注入 tsdk /
+  `fallbackPath`、照常启用，错误由语言服务器自己报出来（例如 TypeScript 7 的
+  `Could not find a valid TypeScript installation...`）；`:checkhealth zedext` 的
+  `native=` 一行与 `:ZedExt info` 仍是完整清单（enabled / 你自己的配置）。
 
-`tailwindcss` 是 Zed 内置支持的 Tailwind（内置适配器，不是扩展）：插件不代装 LSP，先
-`npm i -g @tailwindcss/language-server`；没装就在 `native.state` 里记
-`missing:tailwindcss-language-server` 并安静跳过。装了也只在项目真用到 tailwind 时才挂到
-buffer（信号见上）。它是附加服务器，和该语言自己的 LSP 并存（`.vue` 上 `vue_ls` 与它一起挂），
+`tailwindcss` 是 Zed 内置支持的 Tailwind（内置适配器，不是扩展）：插件不代装 LSP（装法：
+`npm i -g @tailwindcss/language-server`）；没装也照常注册并启用，交给 Neovim 处理。它只在项目
+真用到 tailwind 时才挂到 buffer（信号见上）。它是附加服务器，和该语言自己的 LSP 并存（`.vue` 上 `vue_ls` 与它一起挂），
 所以不占 filetype：`.php` 仍走 `zedext-php` 扩展。
 
 `vue_ls` 还要求本机有 typescript：它在 `initialize` 时**无条件**读
 `initializationOptions.typescript.tsdk`。插件从当前 buffer / cwd 向上找 `node_modules/typescript`，
-再从 `vue-language-server` 所在目录向上找；两处都找不到就跳过这个预设——打开 `.vue` 安静降级
-（不弹 init 错误），`:ZedExt info` 写「缺 typescript」。自己显式给了
+再从 `vue-language-server` 所在目录向上找；找到就注入 tsdk，两处都找不到就不注入、照常启用这个
+预设，由服务器自己把初始化错误报出来。自己显式给了
 `native = { vue_ls = { init_options = { typescript = { tsdk = "..." } } } }` 的以你的为准。
 
 `ts_ls` 也一样：`typescript-language-server` 在 `initialize` 时找不到 typescript 就抛
 `Could not find a valid TypeScript installation...`。插件按同一顺序找 tsdk，找到后写进
-`initializationOptions.tsserver.fallbackPath`（项目自带 typescript 时仍用项目的），找不到就跳过
-这个预设——打开 `.ts` 安静降级（不弹 init 错误），`:ZedExt info` 写「缺 typescript」。自己显式给了
+`initializationOptions.tsserver.fallbackPath`（项目自带 typescript 时仍用项目的）；找不到就不注入、
+照常启用，错误由服务器自己报出来（插件不拦截、也不代替它给安装提示）。自己显式给了
 `native = { ts_ls = { init_options = { tsserver = { path = "..." } } } }`（或 `fallbackPath`）的以你的为准。
 
 `vue_ls` 还被设 `init_options.vue.hybridMode = false`：它默认 `true` 时服务器把 `<script>` 里的 TS

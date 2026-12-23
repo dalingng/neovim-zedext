@@ -6,11 +6,11 @@
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -22,6 +22,8 @@ const INIT_TIMEOUT: Duration = Duration::from_secs(60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// 关闭一个子进程最多等多久。
 const SHUTDOWN_WAIT: Duration = Duration::from_millis(500);
+/// 错误里最多带多少字节的语言服务器 stderr（保留尾部，前面的进度噪音不要）。
+const STDERR_TAIL_LIMIT: usize = 8 * 1024;
 
 /// 一次 LSP 启动所需的信息：来自 Zed 扩展解析（`resolve_extension`）或 `--lsp`。
 #[derive(Debug, Clone)]
@@ -40,6 +42,80 @@ struct OpenedDoc {
     hash: u64,
 }
 
+/// 背景线程持续读干子进程 stderr，只在内存里留尾部，出错时原样交给调用方。
+struct StderrCapture {
+    data: Mutex<Vec<u8>>,
+    done: Mutex<bool>,
+    done_cv: Condvar,
+}
+
+impl StderrCapture {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            data: Mutex::new(Vec::new()),
+            done: Mutex::new(false),
+            done_cv: Condvar::new(),
+        })
+    }
+
+    fn push(&self, chunk: &[u8]) {
+        let mut data = self.data.lock().unwrap_or_else(|err| err.into_inner());
+        data.extend_from_slice(chunk);
+        if data.len() > STDERR_TAIL_LIMIT {
+            let cut = data.len() - STDERR_TAIL_LIMIT;
+            data.drain(..cut);
+        }
+    }
+
+    fn finish(&self) {
+        *self.done.lock().unwrap_or_else(|err| err.into_inner()) = true;
+        self.done_cv.notify_all();
+    }
+
+    /// 等 stderr 读到 EOF（最多等 wait），返回去掉首尾空白后的内容。
+    fn tail(&self, wait: Duration) -> String {
+        let deadline = std::time::Instant::now() + wait;
+        let mut done = self.done.lock().unwrap_or_else(|err| err.into_inner());
+        while !*done {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let (guard, _) = self
+                .done_cv
+                .wait_timeout(done, deadline - now)
+                .unwrap_or_else(|err| err.into_inner());
+            done = guard;
+        }
+        drop(done);
+        let data = self.data.lock().unwrap_or_else(|err| err.into_inner());
+        String::from_utf8_lossy(&data).trim().to_string()
+    }
+}
+
+fn spawn_stderr(mut stderr: ChildStderr, capture: Arc<StderrCapture>) {
+    thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        loop {
+            match stderr.read(&mut buf) {
+                Ok(0) => break,
+                Ok(read) => capture.push(&buf[..read]),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        capture.finish();
+    });
+}
+
+fn attach_stderr(message: String, tail: &str) -> String {
+    if tail.is_empty() {
+        message
+    } else {
+        format!("{message}\n语言服务器 stderr：\n{tail}")
+    }
+}
+
 /// 正文指纹。跨进程稳定不是需求（只在一次 MCP 会话里比前后两次读），用标准库即可。
 fn content_hash(text: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -53,6 +129,7 @@ pub struct Server {
     pub root: PathBuf,
     child: Child,
     stdin: Arc<Mutex<ChildStdin>>,
+    stderr: Arc<StderrCapture>,
     rx: Receiver<Value>,
     diagnostics: Arc<Mutex<HashMap<String, Vec<Value>>>>,
     opened: HashMap<String, OpenedDoc>,
@@ -72,16 +149,9 @@ impl Server {
         for (key, value) in &command.env {
             cmd.env(key, value);
         }
-        // 默认吞掉 stderr（MCP 客户端不读它，噪音只会进日志）；排障时设
-        // ZEDEXT_MCP_DEBUG=1 让它继承到终端，直接看服务端报什么。
-        let stderr = if std::env::var_os("ZEDEXT_MCP_DEBUG").is_some() {
-            Stdio::inherit()
-        } else {
-            Stdio::null()
-        };
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(stderr);
+            .stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|err| {
             format!(
                 "启动语言服务器 {} 失败: {err}（检查是否在 PATH 里）",
@@ -96,6 +166,12 @@ impl Server {
             .stdout
             .take()
             .ok_or_else(|| "子进程没有 stdout".to_string())?;
+        let child_stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "子进程没有 stderr".to_string())?;
+        let stderr = StderrCapture::new();
+        spawn_stderr(child_stderr, Arc::clone(&stderr));
         let stdin = Arc::new(Mutex::new(stdin));
         let diagnostics = Arc::new(Mutex::new(HashMap::new()));
         let (tx, rx) = mpsc::channel();
@@ -111,6 +187,7 @@ impl Server {
             root: root.to_path_buf(),
             child,
             stdin,
+            stderr,
             rx,
             diagnostics,
             opened: HashMap::new(),
@@ -118,8 +195,15 @@ impl Server {
             cold_query_pending: true,
             capabilities: Value::Null,
         };
-        server.initialize(command.init_options.clone())?;
+        if let Err(err) = server.initialize(command.init_options.clone()) {
+            return Err(server.with_stderr(err, Duration::from_millis(300)));
+        }
         Ok(server)
+    }
+
+    fn with_stderr(&self, message: String, wait: Duration) -> String {
+        let tail = self.stderr.tail(wait);
+        attach_stderr(message, &tail)
     }
 
     /// 取走「冷启动首查」标记：只有本会话第一个查询类请求拿到 true。
@@ -176,7 +260,9 @@ impl Server {
         let result = self.request("initialize", params, INIT_TIMEOUT)?;
         // 能力表留着备用（例如以后按 diagnosticProvider 决定推/拉），现在只做记录。
         self.capabilities = result;
-        self.notify("initialized", json!({}))?;
+        if let Err(err) = self.notify("initialized", json!({})) {
+            return Err(self.with_stderr(err, Duration::from_millis(100)));
+        }
         Ok(())
     }
 
@@ -190,7 +276,9 @@ impl Server {
         self.next_id += 1;
         let id = self.next_id;
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        self.write(&message)?;
+        if let Err(err) = self.write(&message) {
+            return Err(self.with_stderr(err, Duration::from_millis(100)));
+        }
         let deadline = std::time::Instant::now() + timeout;
         loop {
             let remain = deadline.saturating_duration_since(std::time::Instant::now());
@@ -200,20 +288,28 @@ impl Server {
             match self.rx.recv_timeout(remain) {
                 Ok(message) if message.get("id").and_then(Value::as_i64) == Some(id) => {
                     if let Some(error) = message.get("error") {
-                        return Err(format!("{method} 返回错误: {error}"));
+                        let err = format!("{method} 返回错误: {error}");
+                        return Err(self.with_stderr(err, Duration::ZERO));
                     }
                     return Ok(message.get("result").cloned().unwrap_or(Value::Null));
                 }
                 // 别的响应（多半是之前超时丢弃的请求）与迟到的消息：继续等。
                 Ok(_) => continue,
                 Err(RecvTimeoutError::Timeout) => {
-                    return Err(format!("{method} 超时（{} ms）", timeout.as_millis()));
+                    let err = format!("{method} 超时（{} ms）", timeout.as_millis());
+                    return Err(self.with_stderr(err, Duration::ZERO));
                 }
                 Err(RecvTimeoutError::Disconnected) => {
-                    return Err(format!(
-                        "语言服务器 {} 已退出：检查命令能否在扩展目录或 PATH 里直接跑（设 ZEDEXT_MCP_DEBUG=1 看它的 stderr）",
-                        self.name
-                    ));
+                    let wait = Duration::from_millis(300);
+                    let tail = self.stderr.tail(wait);
+                    let mut err = format!("语言服务器 {} 已退出", self.name);
+                    if tail.is_empty() {
+                        err.push_str("（没收到 stderr：检查命令能否在扩展目录或 PATH 里直接跑）");
+                    } else {
+                        err.push_str("\n语言服务器 stderr：\n");
+                        err.push_str(&tail);
+                    }
+                    return Err(err);
                 }
             }
         }

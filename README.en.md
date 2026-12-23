@@ -523,14 +523,15 @@ startup no longer spawns everything.
 
 The path above only translates **Zed extensions**. Go / Rust / TypeScript are built into Zed, have no
 marketplace extension — so the plugin offers a second path **that is not a Zed extension**: a built-in
-filetype → common LSP table; presets are wired only if installed and skipped otherwise.
+filetype → common LSP table; every configured preset is registered and enabled, and missing
+dependencies / startup failures are not intercepted — they are handled by Neovim / the language server.
 
-On by **default**: `setup({})` wires up every preset installed here, and skips the rest, so it never
-starts a process that does not exist. To turn them off, pick a subset, or override a command:
+On by **default**: `setup({})` registers and enables every preset. To turn them off, pick a subset, or
+override a command:
 
 ```lua
 require("zedext").setup({
-  -- native = true,                        -- the default: all presets (whichever are installed here)
+  -- native = true,                        -- the default: all presets
   -- native = false,                       -- turn them all off
   -- native = { go = true, rust = false },          -- pick by language / client name
   -- native = { gopls = { cmd = { "/opt/gopls" } } }, -- also override fields such as the command
@@ -549,21 +550,18 @@ require("zedext").setup({
 | `some_sass` | `some-sass-language-server --stdio` | scss / sass | `.git` |
 | `clangd` | `clangd` | c / cpp | `compile_commands.json`, `compile_flags.txt`, `CMakeLists.txt`, `.clangd`, `.git` |
 | `bashls` | `bash-language-server start` | sh | `.git` |
-| `basedpyright` | `basedpyright-langserver --stdio` (falls back to `pyright-langserver --stdio`) | python | `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt`, `pyrightconfig.json`, `.git` |
+| `basedpyright` | `basedpyright-langserver --stdio` (first installed wins; the former when neither is) | python | `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt`, `pyrightconfig.json`, `.git` |
 | `tailwindcss` | `tailwindcss-language-server --stdio` | astro / css / eruby / heex / html / js / jsx / php / svelte / ts / tsx / vue | `tailwind.config.{js,cjs,mjs,ts}`, `package.json`, `.git` |
 
 - Installing the three servers: `clangd` comes from your distribution's package manager
   (`apt install clangd` / `brew install llvm`); `bash-language-server` and `basedpyright` come from npm:
   `npm i -g bash-language-server`, `npm i -g basedpyright` (the Neovim-common `pyright` works too,
   `npm i -g pyright`; basedpyright wins when both are installed).
-- Only presets with `vim.fn.executable(cmd[1]) == 1` get `vim.lsp.config` + `vim.lsp.enable`; **not
-  installed means skipped**, and the `native=` line of `:checkhealth zedext` (as does `:ZedExt info`)
-  reports "missing gopls".
-- Opening a file whose native LSP is missing raises **one WARN per preset per session**: it names
-  the missing client, gives a copy-paste install command, and points at `:ZedExt info`. It is a plain
-  `vim.notify` — no prompt, no blocking. Turn it off with
-  `setup({ native = { notify_missing = false } })` (on by default).
-- `tailwindcss` only attaches and warns when the project **actually uses** it: a root
+- With `native` on, every preset gets `vim.lsp.config` + `vim.lsp.enable` (including missing binaries):
+  the plugin neither pre-checks executables nor intercepts startup errors; a missing command /
+  dependency / failed initialization is handled by Neovim / the language server itself (Neovim logs a
+  missing executable to the LSP log).
+- `tailwindcss` only attaches when the project **actually uses** it: a root
   `tailwind.config.{js,cjs,mjs,ts}`, or `tailwindcss` in the root `package.json`'s `dependencies` /
   `devDependencies`. Projects without that signal (plain TS / JS / Vue projects included) never start
   it (otherwise `gd` picks up the unrelated tailwindcss client and reports no definition support).
@@ -577,30 +575,33 @@ require("zedext").setup({
   empty. To override the command:
   `setup({ native = { scss = { cmd = { "/opt/some-sass-language-server", "--stdio" } } } })`
   (keyed by filetype, which lands on the `some_sass` preset).
-- `vue_ls` / `ts_ls` missing `typescript` (tsdk) still skips quietly as described above, with no
-  warning; the `native=` line of `:checkhealth zedext` and `:ZedExt info` remain the full list
-  (enabled / missing command / your own config).
+- `vue_ls` / `ts_ls` missing `typescript` (tsdk) is no longer intercepted up front: when no tsdk is
+  resolved the plugin injects neither tsdk nor `fallbackPath` and still enables the preset, leaving
+  the error to the language server itself (e.g. TypeScript 7's
+  `Could not find a valid TypeScript installation...`); the `native=` line of `:checkhealth zedext`
+  and `:ZedExt info` remain the full list (enabled / your own config).
 - `vue_ls` also needs typescript installed here: the server reads
   `initializationOptions.typescript.tsdk` **unconditionally** during `initialize`. The plugin searches
   upward from the current buffer / cwd for `node_modules/typescript`, then upward from the
-  `vue-language-server` directory; if neither has it, the preset is skipped (opening a `.vue` file
-  degrades quietly, no init error) and `:ZedExt info` says "missing typescript". An explicit `tsdk`
-  you pass wins.
+  `vue-language-server` directory; when found the tsdk is injected, and when neither has it the
+  preset is still enabled with nothing injected so the server reports the initialization error
+  itself. An explicit `tsdk` you pass wins.
 - `ts_ls` also needs typescript in the project or next to the server:
   `typescript-language-server` throws `Could not find a valid TypeScript installation...` during
   `initialize` when it cannot find one. The plugin resolves tsdk in the same order, writes it into
-  `initializationOptions.tsserver.fallbackPath` (a workspace TypeScript still wins), and skips the
-  preset when it is missing (opening a `.ts` file degrades quietly, no init error); `:ZedExt info`
-  says "missing typescript". Explicit `init_options.tsserver.path` or `fallbackPath` you pass wins.
+  `initializationOptions.tsserver.fallbackPath` (a workspace TypeScript still wins), and when none
+  is found injects nothing while still enabling the preset, so the server reports the error itself
+  (the plugin neither intercepts it nor supplies an install hint). Explicit
+  `init_options.tsserver.path` or `fallbackPath` you pass wins.
 - `vue_ls` also gets `init_options.vue.hybridMode = false`: with its default `true` the server hands
   `<script>` TypeScript features to a client-side tsserver (in VS Code, `@vue/typescript-plugin`);
   Neovim has no such mechanism, so hover / `gd` / `grr` silently come back empty. To switch it back,
   write `native = { vue_ls = { init_options = { vue = { hybridMode = true } } } }` yourself.
 - `tailwindcss` is the Tailwind support Zed ships **built in** (a built-in adapter, not an
-  extension): the plugin does not install the LSP for you, so run
-  `npm i -g @tailwindcss/language-server` first; without it the preset is skipped quietly as
-  `missing:tailwindcss-language-server`. Even when installed it only attaches to a buffer when the
-  project actually uses tailwind (signal above). It is an **add-on** server — it runs alongside that
+  extension): the plugin does not install the LSP for you (install it with
+  `npm i -g @tailwindcss/language-server`); without it the preset is still registered and enabled, and
+  Neovim handles the failure. It only attaches to a buffer when the project actually uses tailwind
+  (signal above). It is an **add-on** server — it runs alongside that
   language's own LSP (`.vue` gets `vue_ls` and this one at once), so it never takes over a filetype:
   `.php` still goes through the `zedext-php` extension and `:ZedExt info` still attributes the buffer
   to the main preset.
@@ -1076,9 +1077,10 @@ with only `PATH`, confirming no repo dependency); fixtures under `.agent/probes/
 - Both diagnostic channels were measured: csharp-ls only pulls (explicit `textDocument/diagnostic`,
   returning CS0103 + CS8019), intelephense pushes (reading the `publishDiagnostics` cache, returning
   P1008).
-- A language server that fails to start (e.g. `intelephense`'s `#!/usr/bin/env node` cannot find node)
-  reports "language server X exited" immediately; set `ZEDEXT_MCP_DEBUG=1` to let it inherit stderr and see
-  the real cause.
+- When a language server fails to start, returns an `initialize` error, or exits while running, the tool
+  error carries its raw stderr (for example `Could not find a valid TypeScript installation...`; a missing
+  executable includes the spawn OS error), so the agent gets the real cause and can install or debug the
+  LSP itself.
 
 **Framing**: MCP's stdio transport is one JSON per line, with no `Content-Length` header — that one is LSP's.
 The official Rust SDK `rmcp`'s `AsyncRwTransport` splits on `\n` with a 16 MiB per-line cap; writing with

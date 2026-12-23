@@ -73,14 +73,8 @@ msgstr "%s off (native = false in the config)"
 msgid "%s 没有引用"
 msgstr "%s has no references"
 
-msgid "%s 没装（缺 %s）"
-msgstr "%s is not installed (missing %s)"
-
 msgid "%s 的 ABI 未适配（扩展声明 %s），第一版只支持 %s"
 msgstr "ABI of %s is not supported (declared %s); this version supports only %s"
-
-msgid "%s 缺 typescript（找不到 tsdk：装进项目或服务器旁边后重启 Neovim）"
-msgstr "%s is missing typescript (cannot find tsdk: install it into the project or next to the server, then restart Neovim)"
 
 msgid "%s 解析失败：%s"
 msgstr "%s failed to resolve: %s"
@@ -268,9 +262,6 @@ msgstr "zedext: add LSP keymaps for zedext clients"
 msgid "zedext: 给可聚焦浮窗补 Esc/q 关闭键"
 msgstr "zedext: add Esc/q to focusable floating windows"
 
-msgid "zedext: 缺原生 LSP 时提示一次安装命令"
-msgstr "zedext: warn once when a native LSP is missing"
-
 msgid "zedext: 诊断浮窗"
 msgstr "zedext: diagnostics float"
 
@@ -433,9 +424,6 @@ msgstr "or pass setup({ bin = ... })"
 msgid "手动装 CLI 两条路："
 msgstr "two ways to install the CLI by hand:"
 
-msgid "打开 .%s 需要 %s（没装）。装它：%s。:ZedExt info 看全部原生预设。"
-msgstr ".%s files need %s (not installed). Install it: %s. :ZedExt info lists all native presets."
-
 msgid "扩展"
 msgstr "the extension"
 
@@ -544,6 +532,9 @@ msgstr "  No network? point install.sh at a mirror: ZEDEXT_BASE_URL=<mirror> bas
 msgid "自动启用不可用：%s"
 msgstr "auto-enable unavailable: %s"
 
+msgid "自动启用 %s 出错：%s"
+msgstr "auto-enable %s failed: %s"
+
 msgid "装 git（apt install git / brew install git）后 :checkhealth 复查"
 msgstr "install git (apt install git / brew install git) then re-run :checkhealth"
 
@@ -604,8 +595,8 @@ msgstr "could not open the picker: %s"
 msgid "顶层不是 JSON 对象"
 msgstr "the top level is not a JSON object"
 
-msgid "默认会接上 native 预设（Go / Rust / TS 等，没装的自动跳过）与 Zed 当前配色；不想要就写 setup({ native = false, colors = false })"
-msgstr "setup() wires the native presets (Go / Rust / TS …, missing ones skipped) and the current Zed colors; opt out with setup({ native = false, colors = false })"
+msgid "默认会接上 native 预设（Go / Rust / TS 等）与 Zed 当前配色；不想要就写 setup({ native = false, colors = false })"
+msgstr "setup() wires the native presets (Go / Rust / TS …) and the current Zed colors; opt out with setup({ native = false, colors = false })"
 
 msgid "（ABI 不兼容）"
 msgstr " (incompatible ABI)"
@@ -613,14 +604,8 @@ msgstr " (incompatible ABI)"
 msgid "（filetype 还是空的：:set filetype=go 或等 filetype 检测跑完）"
 msgstr "(the filetype is still empty: :set filetype=go, or wait for filetype detection to finish)"
 
-msgid "（macOS：brew install llvm）"
-msgstr " (on macOS: brew install llvm)"
-
 msgid "（不可用）"
 msgstr " (unavailable)"
-
-msgid "（也可以 npm i -g pyright）"
-msgstr " (or npm i -g pyright)"
 
 msgid "（可解析）"
 msgstr " (parsable)"

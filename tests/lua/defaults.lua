@@ -129,7 +129,7 @@ check(
 )
 vim.o.background = "dark"
 
--- ② native 默认开：只注册本机装了的预设，没装的不碰。
+-- ② native 默认开：全部预设都注册并 enable（缺依赖也不拦截，错误交给 Neovim / 服务器）。
 local native = require("zedext.native")
 local enable_calls = {}
 local orig_enable = vim.lsp.enable
@@ -145,64 +145,45 @@ end
 reset_presets()
 enable_calls = {}
 setup_defaults({ colors = false }) -- 不传 native：走默认值
--- 预设实际用的 argv（有 cmds 的按「先装先用」挑）；vue_ls 额外要本机找得到
--- typescript（tsdk），找不到就不启用（native-vue.lua 专门验这条）。
-local function preset_argv(preset)
-  local argv = native.resolve_cmd(preset)
-  if argv == nil then
-    argv = preset.cmds and preset.cmds[1] or { "" }
-  end
-  return argv
+local all_presets = {}
+for name in pairs(native.PRESETS) do
+  all_presets[#all_presets + 1] = name
 end
-
-local function preset_state(preset)
-  local argv = preset_argv(preset)
-  if vim.fn.executable(argv[1]) ~= 1 then
-    return "missing:" .. argv[1]
-  end
-  if preset.needs_tsdk and native.find_tsdk(argv) == nil then
-    return "missing:typescript(tsdk)"
-  end
-  return "enabled"
-end
-
-local installed = {}
-for name, preset in pairs(native.PRESETS) do
-  if preset_state(preset) == "enabled" then
-    installed[#installed + 1] = name
-  end
-end
-table.sort(installed)
+table.sort(all_presets)
 local enabled = vim.deepcopy(enable_calls)
 table.sort(enabled)
 check("默认 native 生效（native.active == true）", native.active == true)
 check(
-  "默认只 enable 本机装了的预设",
-  vim.deep_equal(enabled, installed),
-  vim.inspect({ enabled = enabled, installed = installed })
+  "默认 enable 全部预设",
+  vim.deep_equal(enabled, all_presets),
+  vim.inspect({ enabled = enabled, expected = all_presets })
 )
 local states_ok = true
-for name, preset in pairs(native.PRESETS) do
-  local want = preset_state(preset)
-  if native.state[name] ~= want then
+for name in pairs(native.PRESETS) do
+  if native.state[name] ~= "enabled" then
     states_ok = false
   end
 end
-check("每个预设的状态与实际装没装一致", states_ok, vim.inspect(native.state))
+check("每个预设的状态都是 enabled", states_ok, vim.inspect(native.state))
 
--- ③ 预设命令不存在：不写配置、不 enable（现有行为的防回归断言）。
+-- ③ 预设命令不存在：仍写配置、enable、状态 enabled（不预检可执行文件）。
 reset_presets()
 enable_calls = {}
 setup({ native = { gopls = { cmd = { "/nonexistent-zedext-gopls" } } } })
-check("预设命令不存在时 vim.lsp.config 不写", vim.lsp.config.gopls == nil)
+local gopls_cfg = vim.lsp.config.gopls
 check(
-  "预设命令不存在时不动 vim.lsp.enable",
-  #enable_calls == 0,
+  "预设命令不存在时仍写 vim.lsp.config",
+  gopls_cfg ~= nil and vim.deep_equal(gopls_cfg.cmd, { "/nonexistent-zedext-gopls" }),
+  gopls_cfg and vim.inspect(gopls_cfg.cmd)
+)
+check(
+  "预设命令不存在时仍 enable 一次",
+  #enable_calls == 1 and enable_calls[1] == "gopls",
   vim.inspect(enable_calls)
 )
 check(
-  "预设命令不存在时状态是 missing:<命令>",
-  native.state.gopls == "missing:/nonexistent-zedext-gopls",
+  "预设命令不存在时状态是 enabled",
+  native.state.gopls == "enabled",
   vim.inspect(native.state)
 )
 

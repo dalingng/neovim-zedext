@@ -156,22 +156,23 @@ nvim --headless -u NONE -l tests/lua/run.lua
   `$COLORFGBG` 与 `OptionSet background` 的明暗跟随，以及「读不到 Zed 主题时安静降级」。
   它自己把 `XDG_DATA_HOME` / `XDG_CONFIG_HOME` 指到临时目录，不读本机真实 Zed 配置。
 - `tests/lua/native-vue.lua`：`vue_ls` 的 tsdk 解析——项目内找到、只在服务器可执行文件旁边
-  找到、都找不到（不 enable、不 notify），以及用户显式给 `init_options` 时原样透传。
+  找到、都找不到（仍 enable、不注入 tsdk，错误交给服务器），以及用户显式给 `init_options` 时原样透传。
 - `tests/lua/native-ts.lua`：`ts_ls` 的 tsdk 解析——项目内找到写进 `fallbackPath`（不压过
-  workspace）、只在服务器可执行文件旁边找到、都找不到（不 enable、不 notify），以及用户显式给
-  `tsserver.path` / `fallbackPath` 时原样保留。
+  workspace）、只在服务器可执行文件旁边找到、都找不到（仍 enable、不注入 tsserver，错误交给服务器），
+  以及用户显式给 `tsserver.path` / `fallbackPath` 时原样保留。
 - `tests/lua/colors-index.lua`：主题索引缓存——第二次 `discover()` 不再读任何主题文件、
   改文件 / 新增文件 / 换 `zed_data` 目录都会让对应条目失效，以及缓存是垃圾或目录只读时不抛错、
   不 notify；`XDG_CACHE_HOME` 同样指到临时目录。
 - `tests/lua/auto-native.lua`：native 已接管的 filetype 让扩展让路——预设 `enabled` 或
   `user-config` 时同 filetype 不再 resolve / notify / 注册 `zedext-<id>`，`vue_ls` 照常
-  attach，`native = false` 时扩展路径照旧；假 CLI + 假 LSP，不依赖本机装了什么。
+  attach，`native = false` 时扩展路径照旧，自动启用抛错时 ERROR 通知带出错误且不重试；
+  假 CLI + 假 LSP，不依赖本机装了什么。
 - `tests/lua/health.lua`：`:checkhealth zedext` 的 setup 检查（headless 下把 `vim.health`
   换成收集器；真渲染在 TUI 里看）。
 - `tests/lua/native-scss.lua`：`.scss` / `.sass` 的归属——`some_sass` 预设的字段（命令 / filetype /
-  settings / 找根标记 / hint）、`cssls` 不再认领 scss / sass 而 `.css` / `.less` 仍归它；真起假 LSP
+  settings / 找根标记）、`cssls` 不再认领 scss / sass 而 `.css` / `.less` 仍归它；真起假 LSP
   后 `.scss` / `.sass` attach 到的客户端名是 `some_sass` 且 `gd` / `K` 的 buffer-local 键位照旧装上，
-  没装服务器时只记 `missing:` 并按文件提示一句安装命令。
+  没装服务器时仍注册并 enable，打开文件交给 Neovim 处理（插件不代报提示）。
 - `tests/lua/locations.lua`：`gd` / `gD` 的浮窗接管与 picker 预览——多结果时开浮窗且
   `getqflist()` 为空、`getwininfo()` 里没有 `quickfix == 1` 的窗口，单结果直接跳且 jumplist
   留下原位置，`<C-v>` / `<C-x>` 的分屏方向（`winlayout()`），预览窗的几何与高亮行（宽终端

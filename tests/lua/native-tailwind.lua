@@ -1,7 +1,7 @@
 -- tailwindcss 预设：Zed 内置支持的那一个（`@tailwindcss/language-server` 的
 -- `tailwindcss-language-server --stdio`，见 zed/crates/languages/src/tailwind.rs）。
 -- 这里钉四件事：预设字段（命令 / filetype 集合 / 找根标记）与 Zed 的语言表一致；
--- 二进制不在 PATH 时安静跳成 missing: 且不影响别的预设；用户覆盖 cmd 生效；
+-- 二进制不在 PATH 时仍注册并 enable（不拦截，错误由 Neovim 报）；用户覆盖 cmd 生效；
 -- 它只是「附加」服务器——不接管 filetype，`.php` 该跑扩展还是跑扩展。
 -- 跑法：nvim --headless -u NONE -l tests/lua/native-tailwind.lua
 local root = vim.fn.getcwd()
@@ -205,7 +205,7 @@ local cfg_root = root_for(tw_cfg, cfg_buf)
 check("根目录有 tailwind.config.* 时激活", cfg_root.called == true, vim.inspect(cfg_root))
 check("配置项目激活时的根是项目目录", cfg_root.dir == cfg_proj, vim.inspect(cfg_root))
 
--- ③ 二进制不在 PATH：安静跳成 missing:<命令>，不 enable、不 notify，别的预设照旧。
+-- ③ 二进制不在 PATH：照常注册、enable、状态 enabled，不代报提示，别的预设照旧。
 -- PATH 钉在 sh 所在目录：机器上全局装了 tailwind 时 orig_path 会命中，这里要的是「没有它」。
 vim.env.PATH = vim.fs.dirname(vim.fn.exepath("sh"))
 reset_lsp_config("tailwindcss")
@@ -213,22 +213,19 @@ reset_lsp_config("cssls")
 enable_calls = {}
 notify_calls = {}
 native.setup({ tailwindcss = true, cssls = { cmd = { vim.fs.joinpath(bin, "fake-css-server") } } })
-check("没有服务器时不写 vim.lsp.config", vim.lsp.config.tailwindcss == nil)
+check("没有服务器时仍写 vim.lsp.config", vim.lsp.config.tailwindcss ~= nil)
 check(
-  "状态记成 missing:tailwindcss-language-server",
-  native.state.tailwindcss == "missing:tailwindcss-language-server",
-  vim.inspect(native.state)
+  "注册的 cmd 仍是预设命令",
+  vim.lsp.config.tailwindcss ~= nil and vim.deep_equal(vim.lsp.config.tailwindcss.cmd, expected_cmd),
+  vim.lsp.config.tailwindcss and vim.inspect(vim.lsp.config.tailwindcss.cmd)
 )
+check("状态是 enabled", native.state.tailwindcss == "enabled", vim.inspect(native.state))
 check(
-  "没装时不 enable（只 enable 了旁边装了的那条）",
-  #enable_calls == 1 and enable_calls[1] == "cssls",
+  "没装时仍 enable 了两条",
+  vim.deep_equal(sorted(enable_calls), { "cssls", "tailwindcss" }),
   vim.inspect(enable_calls)
 )
-check(
-  "没装时不 notify（和 gopls 一样安静跳过）",
-  #notify_calls == 0,
-  vim.inspect(notify_calls)
-)
+check("注册时不 notify（不代报提示）", #notify_calls == 0, vim.inspect(notify_calls))
 check("旁边装了的预设不受影响", vim.lsp.config.cssls ~= nil)
 
 -- ④ 用户覆盖：setup 里写的 cmd 原样到达 vim.lsp.config。
